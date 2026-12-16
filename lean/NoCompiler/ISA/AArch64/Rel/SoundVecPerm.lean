@@ -319,7 +319,7 @@ theorem cov_simdExt (C : Ctx ld ρ σ s p) (q : Bool) (rm : BitVec 5) (imm4 : Bi
       have hidx := imm4.isLt
       have hk8 : imm4.toNat * 8 = imm4.toNat * 8 / e0 * e0 :=
         (Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero hmod)).symm
-      rw [NoCompiler.ISA.AArch64.exec, execInstWithSvc]
+      unfold NoCompiler.ISA.AArch64.exec execInstWithSvc
       simp only [Bool.not_true, Bool.false_and, Bool.false_eq_true, if_false, if_true]
       apply cov_wrV C rd (e := e0) he
       intro i hi
@@ -337,7 +337,7 @@ theorem cov_simdExt (C : Ctx ld ρ σ s p) (q : Bool) (rm : BitVec 5) (imm4 : Bi
     simp only [Option.some.injEq] at hv
     subst hv
     have hidx := imm4.isLt
-    rw [NoCompiler.ISA.AArch64.exec, execInstWithSvc]
+    unfold NoCompiler.ISA.AArch64.exec execInstWithSvc
     cases q
     · have h3 : imm4.getLsbD 3 = false := by simpa using hg
       have hlt : imm4.toNat < 8 := by

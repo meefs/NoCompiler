@@ -140,10 +140,39 @@ def InstrOk (P : Perm) (i : Arm64.Instr) (s : Arm64.State) : Prop :=
   | .rd a n => P.canRead a n
   | .wr a n => P.canWrite a n
 
+open Arm64 in
+/-- Binary32/binary64 FCVTN{2} and FCVTL{2}. The Q bit selects the high half
+    of the destination for narrowing and of the source for widening. -/
+def simdFpCvt64Ok (u : Bool) (size : BitVec 2) (opc : BitVec 5) : Bool :=
+  !u && (opc == 0b10110#5 || opc == 0b10111#5) && size == 1#2
+
+open Arm64 in
+def simdFpCvt64 (q narrow : Bool) (vd vn : BitVec 128) : BitVec 128 × BitVec 32 :=
+  if narrow then
+    let a := (getSimdLane vn 64 0).truncate 64
+    let b := (getSimdLane vn 64 1).truncate 64
+    let bits := genSimdLanes q 32 fun i =>
+      if q && i < 2 then getSimdLane vd 32 i
+      else (evalFpCvt64To32 ((getSimdLane vn 64 (if q then i - 2 else i)).truncate 64)).zeroExtend 128
+    (bits, evalFpCvt64To32Flags a ||| evalFpCvt64To32Flags b)
+  else
+    let base := if q then 2 else 0
+    let a := (getSimdLane vn 32 base).truncate 32
+    let b := (getSimdLane vn 32 (base + 1)).truncate 32
+    (genSimdLanes true 64 fun i =>
+      (evalFpCvt32To64 ((getSimdLane vn 32 (base + i)).truncate 32)).zeroExtend 128,
+      evalFpCvt32To64Flags a ||| evalFpCvt32To64Flags b)
+
 /-- Execute one instruction. The handler is upstream's fail-closed `noSyscalls`: `svc #0` steps
     by `Step.svc` instead, under the system-call contract. -/
 def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State :=
-  Arm64.execInstWithSvc Arm64.noSyscalls i s
+  match i with
+  | .simdTwoRegMisc q u size opc rn rd =>
+    if simdFpCvt64Ok u size opc then
+      let (bits, flags) := simdFpCvt64 q (opc == 0b10110#5) (s.readVReg128 rd) (s.readVReg128 rn)
+      ((s.writeVReg128 rd bits).orFpsr flags).advancePC
+    else Arm64.execInstWithSvc Arm64.noSyscalls i s
+  | _ => Arm64.execInstWithSvc Arm64.noSyscalls i s
 
 /-- What an extension instruction accesses. Dot product and multiply by element touch no memory
     (`Ext/Dot.lean`, `Ext/MulElem.lean`: each writes one vector register and the pc), so they are

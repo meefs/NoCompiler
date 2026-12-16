@@ -141,7 +141,7 @@ theorem cov_simdDupScalar (C : Ctx ld ρ σ s p) (imm5 rn rd : BitVec 5) :
   have hk := insIdx_lt imm5
   rw [show exec (.simdDupScalar imm5 rn rd) s =
     (s.writeVReg128 rd (evalSimdDupScalar imm5 (s.readVReg128 rn))).advancePC by
-      rw [NoCompiler.ISA.AArch64.exec, execInstWithSvc]; simp only [h0', Bool.false_eq_true, if_false]]
+      unfold NoCompiler.ISA.AArch64.exec execInstWithSvc; simp only [h0', Bool.false_eq_true, if_false]]
   apply cov_wrV C rd he
   intro i hi
   rw [dupS_eq]
@@ -168,7 +168,7 @@ theorem cov_simdInsDup (C : Ctx ld ρ σ s p) (q op : Bool) (imm5 : BitVec 5) (i
   have hk := insIdx_lt imm5
   have hx := rd64_W C.rep (Reg.fromZRBits rn)
   have hlt : insE imm5 < 128 := by have := okE_le he; omega
-  rw [NoCompiler.ISA.AArch64.exec, execInstWithSvc]
+  unfold NoCompiler.ISA.AArch64.exec execInstWithSvc
   simp only [h0', Bool.false_eq_true, if_false]
   simp only [] at hv
   split at hv
