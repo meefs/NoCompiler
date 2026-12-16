@@ -1,0 +1,17 @@
+[package]
+name = "demo-ndarray"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ndarray = { version = "=0.17.2" }
+
+[profile.release]
+lto = true
+codegen-units = 1

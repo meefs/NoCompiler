@@ -132,6 +132,9 @@ installed ELF files and the scope of each proved region.
 
 ## Hot-path candidates
 
+The [AArch64 Rust crate examples](rust-crates/README.md) measure and prove
+error-bounded rewrites of floating-point functions from public Rust crates.
+
 The library notes give the original and patched ELF recipes, QEMU comparisons and
 loop estimates for the [CMSIS-NN Cortex-M7](cmsis-nn/cortex-m/README.md),
 [CMSIS-DSP Q15](cmsis-dsp/README.md), [TFLM Cortex-M7 signal](tflm/cortex-m/README.md),
