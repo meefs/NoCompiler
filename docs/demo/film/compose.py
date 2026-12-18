@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import json  # noqa: E402
 
-from timeline import CAPTIONS, FPS, H, NFRAMES, SHOTS, TAGS, TOTAL, W  # noqa: E402
+from timeline import CAPTIONS, FPS, H, NFRAMES, POSTER, SHOTS, TAGS, TOTAL, W  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else os.path.join(HERE, "..", "out"))
@@ -212,7 +212,7 @@ def endcard(img, t):
     if kl > 0:
         lw = 520 * kl
         d.rectangle([(W - lw) / 2, 545, (W + lw) / 2, 547], fill=(*RED, int(255 * kl)))
-        for i, tag in enumerate(("Verify and Optimize", "Your Machine Code.")):
+        for i, tag in enumerate(("Let AI Directly Edit", "and Optimize Binaries.")):
             tw = d.textlength(tag, font=SUB)
             d.text(((W - tw) / 2, 576 + 54 * i + (1 - kl) * 10), tag, font=SUB, fill=(*DIM, int(255 * kl)))
     ku = ramp(t, END0 + 3.0, END0 + 3.6)
@@ -286,7 +286,7 @@ def main():
     p.stdin.close()
     p.wait()
     poster = os.path.join(OUT, "poster.png")
-    frame(int(round(43.6 * FPS)) + 1).save(poster)
+    frame(int(round(POSTER * FPS)) + 1).save(poster)
     embed_cover(MP4, poster)
     print("wrote", MP4)
 

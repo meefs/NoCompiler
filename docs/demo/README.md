@@ -1,6 +1,6 @@
 # NoCompiler demo film: Not Only Compilers
 
-A 66-second 3D film, rendered in Blender (EEVEE), with captions read
+A 62-second 3D film, rendered in Blender (EEVEE), with captions read
 aloud by [Kokoro](https://github.com/hexgrad/kokoro). The story is in [SCRIPT.md](SCRIPT.md). The production method follows the
 [h5i film](https://github.com/nocompiler-dev/h5i/tree/main/docs/demo/film): every shot,
 caption and sound is driven from one timeline, and the whole build is
@@ -8,44 +8,40 @@ deterministic.
 
 A workshop. The Compiler, an old craftsman robot in a leather apron (a name
 tag pops up: Compiler, 1951 –), turns sheets of source code into machine-code
-blocks and ships them alone, past an empty inspection bench. His blocks come
-out dented and scratched. One of them, built from safe Rust, reads freed
-memory. The Checker (NoCompiler, 2026 –) rises into the bench and stops the
-block at `lw`. An AI agent darts in and rebuilds an `-O3` block at less than
-half its size, and the bench proves the two equivalent. The camera finds the
-Lean theorem engraved on the bench's base. At the end the Compiler and the
-agent work side by side, every block passes the bench, and the word
-`NoCompiler` opens into `Not Only Compilers`.
+blocks and ships them alone, past a dark inspection bench. He builds the
+`-O3` block for a C function, dented and scratched. Why should optimization
+stop there? An AI agent darts in, scans the block and builds a clean one less
+than half its size. The Compiler squints: is it correct? The Checker
+(NoCompiler, 2026 –) rises into the bench, and the bench proves the two
+blocks equivalent. The camera finds the Lean theorem engraved on the bench's
+base. At the end the Compiler and the agent work side by side, every block
+passes the bench, and the word `NoCompiler` opens into `Not Only Compilers`.
 
-| Time | Shot | Caption |
+| Time | Picture | Caption |
 | --- | --- | --- |
-| 0:00–0:09 | `workshop`: the Compiler builds alone; the bench is dark; tags point out the source code and the machine code | Since 1951, compilers have turned our source code into machine code. / Nearly every program we run has passed through one. |
-| 0:09–0:18 | `build_bug`: a Rust sheet, the block, `lw` pulses red | But compilers have bugs. / A compiler bug can break even a memory-safe language like Rust. |
-| 0:18–0:28 | `gate_reject`: the Checker rises; the capability chip disappears at `dealloc`; red at `lw`; the screen shows `REJECTED` | Our NoCompiler checks memory safety on the machine code itself. / The memory-safety violation is rejected. |
-| 0:28–0:38 | `optimize`: the agent scans the dented `-O3` block and builds a clean one less than half its size; the Compiler squints | Compilers also emit machine code that is not fully optimized. / AI agents can go beyond standard compiler optimization: / up to 2.6× faster machine code. |
-| 0:38–0:47 | `gate_accept`: both blocks on the bench, `≡`, green | Our NoCompiler proves each rewrite equivalent to the original. |
-| 0:47–0:53 | `lean`: a raking light across the engraved theorem | The checker itself is proved sound in Lean 4. |
-| 0:53–1:00 | `together`: both builders; every block through the bench | Compiler, human, or AI agent: verify and optimize the machine code that runs. |
-| 1:00–1:06 | `endcard`: NoCompiler → Not Only Compilers | Verify and Optimize Your Machine Code. / nocompiler.dev |
+| 0:00–0:09 | the Compiler builds alone; the bench is dark; tags point out the source code and the machine code | Since the 1950s, we've relied on compilers to turn source code into machine code. |
+| 0:09–0:17 | the `rdpot.c` sheet; the Compiler builds its `-O3` block | But why should optimization stop at the compiler? |
+| 0:17–0:28 | the agent scans the `-O3` block and builds one less than half its size | AI agents can edit machine code directly and find optimizations compilers miss. / Beyond standard compiler optimizations: up to 2.6× faster. |
+| 0:28–0:32 | the Compiler squints | But how do we know the optimized code is correct? |
+| 0:32–0:35 | the Checker rises into the bench | Our NoCompiler uses Lean 4 to prove that the optimized binary |
+| 0:35–0:44 | both blocks on the bench, `≡`, green, `EQUIVALENT` | preserves the original behavior and is memory safe. |
+| 0:44–0:49 | a raking light across the engraved theorem | |
+| 0:49–0:56 | both builders; every block through the bench | Go beyond compiler optimizations. |
+| 0:56–1:02 | NoCompiler → Not Only Compilers | Let AI Directly Edit and Optimize Binaries. / nocompiler.dev |
 
-The action is authored on a 55-second "story" clock and stretched onto the
-66-second film by `KNOTS` in `film/timeline.py`, so each caption gets time to
-be read without re-authoring the motion.
+The action is authored on a 55-second "story" clock and cut into the film by
+`SEGMENTS` in `film/timeline.py`. Each segment plays a stretch of story time at
+its own pace, so captions get time to be read; the segments are not in story
+order (the Checker's rise is played after the agent's work), and the story's
+compiler-bug scenes are not used.
 
 ## 1. What is real and what is illustrated
 
 `film/content.py` reads everything that appears as code from the repository at
 build time.
 
-- **The bug block** shows the three instructions the pinned nightly emits for
-  `borrowck_soundness_bug`, as recorded in
-  [`examples/typed/rust/fixtures/borrowck_uaf/README.md`](../../examples/typed/rust/fixtures/borrowck_uaf/README.md).
-  The Rust sheet is that fixture's `src/main.rs`; its header names
-  rust-lang/rust#160525.
-- **The rejection** on the bench screen is the output recorded in the same
-  README: `REJECTED …/annotated.s:193: [mem-bounds] no capability provably
-  covers the 4-byte access at q2`. The film did not re-run it (the RV64 Rust
-  frontend's toolchain is not part of the film build).
+- **The sheet in shot 2** is `benchmarks/equivalence/tflm/rdpot.c`, the C source
+  of the blocks.
 - **The `-O3` and AI blocks** are `benchmarks/equivalence/tflm/rdpot_O3.s` (Clang 15
   `-O3`, 12 instructions) and `rdpot_widened.s` (written by `gpt-6.2-sol`,
   8 instructions). [benchmarks/equivalence/tflm/README.md](../../benchmarks/equivalence/tflm/README.md)
@@ -72,13 +68,13 @@ build time.
 
 Illustrated: the characters and their name tags, the workshop, the dents
 and scratches on the Compiler's blocks and the AI block's size (both stand
-for how much each version leaves to be desired, not for a measurement), the
-chip that stands for the heap capability, the scan lines, and the `›` markers and capability line in the
-middle of the rejection screen (the checker prints only the final line).
+for how much each version leaves to be desired, not for a measurement), and
+the scan lines. The caption says NoCompiler proves the optimized binary memory
+safe; the screen shows only the equivalence run.
 The `<function>: checked` lines on the screen in shot 7 are in the checker's
 output format but were not produced by a run.
 
-The shot-4 caption, "up to 2.6× faster machine code", is the
+The caption "up to 2.6× faster" is the
 benchmark's best result: `fix16_sadd` on the SiFive U74, 8.0 → 3.0 modeled
 cycles (−62%, 2.67×; see the README and the
 [blog post](../blog/ai-optimize-beyond-o3.md)). The cycles come from a model of
@@ -86,9 +82,7 @@ the core, not from a measurement. The blocks on screen
 are the `RoundingDivideByPOT` pair, because its code is in `benchmarks/equivalence/tflm`.
 
 Changes from the script: the human hands at the start and end are left out
-(the sheets come down a chute instead); the captions tell the broader story
-(compilers since 1951, their bugs, their missed optimizations) instead of the
-one rustc issue, whose number is on the Rust sheet's header.
+(the sheets come down a chute instead).
 
 ## 2. Building
 
@@ -96,7 +90,7 @@ one rustc issue, whose number is on the Rust sheet's header.
 
 | Step | File | Output |
 | --- | --- | --- |
-| Timing | `film/timeline.py` | Shot times, captions, name tags and story beats, and the story-to-film time map, shared by every step |
+| Timing | `film/timeline.py` | Shot times, captions, name tags and story beats, and the segments that cut the story into the film, shared by every step |
 | Choreography | `film/story.py` | When sheets land, when the hammer strikes, where each block is |
 | Content | `film/content.py` | The code on blocks, sheets, the screen and the engraving, read from the repo |
 | Assets | `film/assets.py` | `out/polyhaven/`: CC0 textures and props, every URL and SHA-256 pinned in `film/assets.lock.json` |
