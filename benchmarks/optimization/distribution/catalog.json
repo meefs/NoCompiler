@@ -113,5 +113,26 @@
       "optimized_function_bytes": 76,
       "source": "person/README.md"
     }
+  },
+  "_ZN6tflite11tflm_signal8MaxAbs16EPKsi": {
+    "library": "TensorFlow Lite Micro (signal)",
+    "version": "dfa2fe57c3cb6bb3460dac5e3d001176349ae8f1",
+    "archive": "libtflm-signal",
+    "member": "max_abs.o",
+    "original_sha256": "345ec4e3705f95c9ff42fab136828e719b91f900f200f16d65d6cab3582ea8c3",
+    "optimized_sha256": "6196b4151d1688a9d5fbadbd993a9190d9ea5882ed112f921ebc5a566725ff2c",
+    "original_contract_sha256": "594725e0a733f1035e722f87f4cd5479735484b968c2c0e74d3fb9206f6a9122",
+    "original_annotations": "tflm/cortex-m/typed/max_abs_original.s",
+    "candidate_annotations": "tflm/cortex-m/typed/max_abs_candidate.s",
+    "candidate_annotation_sha256": "ac3851c99a325ef49d157774721b105bda3b5102696ea7f5705c8fda42c1a97a",
+    "certificate": "tflm/cortex-m/certs/max_abs16_whole.rel",
+    "certificate_sha256": "ba0fcf242473dc0b12425d23107968d898609aa8ee7c4d7d99e471830949c3ed",
+    "require_frame": false,
+    "performance": {
+      "method": "llvm-mca Cortex-M7 estimate for last-sample load scheduling fragment",
+      "original_cycles": 4.0,
+      "optimized_cycles": 3.0,
+      "source": "tflm/cortex-m/README.md"
+    }
   }
 }

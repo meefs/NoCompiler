@@ -34,9 +34,9 @@ def report(command, path, env):
     return json.loads(path.read_text())
 
 
-def extract(archives, name, fn, output):
+def extract(archives, name, member, output):
     with output.open("wb") as file:
-        subprocess.run(["llvm-ar", "p", archives / name, f"{fn}.o"],
+        subprocess.run(["llvm-ar", "p", archives / name, member],
                        check=True, stdout=file)
 
 
@@ -46,8 +46,9 @@ def prepare(archives, fn, out):
         raise ValueError("this function requires --from-sources")
     contract = out / "contract"
     contract.mkdir()
-    extract(archives, spec["archive"] + ".a", fn, out / "original.o")
-    extract(archives, spec["archive"] + "-patched.a", fn, out / "optimized.o")
+    member = spec.get("member", f"{fn}.o")
+    extract(archives, spec["archive"] + ".a", member, out / "original.o")
+    extract(archives, spec["archive"] + "-patched.a", member, out / "optimized.o")
     shutil.copyfile(BENCH / spec["original_annotations"], contract / "original.s")
     candidate = (BENCH / spec["candidate_annotations"]).read_text()
     if symbol := spec.get("candidate_symbol"):

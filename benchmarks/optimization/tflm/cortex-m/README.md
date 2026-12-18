@@ -262,9 +262,18 @@ Verified locally on the original and patched object SHA-256 values
 `345ec4e3705f95c9ff42fab136828e719b91f900f200f16d65d6cab3582ea8c3`
 and `6196b4151d1688a9d5fbadbd993a9190d9ea5882ed112f921ebc5a566725ff2c`.
 Both equal-address and independent-address linked comparisons proved
-`RelCheck.partial_equiv` at function scope. These runs independently check
-the relocated certificate. A reusable total-refinement object proof
-requires the typed safety and termination evidence and placement transport.
+`RelCheck.partial_equiv` at function scope. These runs independently check the relocated certificate.
+
+The same certificate now also establishes `RelCheck.placed_refinement` on
+the two original object members, using the [original annotation](typed/max_abs_original.s)
+and [candidate annotation](typed/max_abs_candidate.s). The signatures
+admit nonnegative signed lengths, naturally aligned Q15 arrays and a
+16-byte stack budget. The typed checker establishes termination and safety;
+the placement theorem uses its permissions and permits independent
+placements and compatible loaded memories. The distribution bundle was
+independently regenerated and bound to archive, executable and shared
+object pairs using the same proof. See the
+[distribution instructions](../../distribution/README.md).
 
 ## Filterbank and PCAN
 

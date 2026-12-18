@@ -1,8 +1,8 @@
 # Reusable optimization bundles
 
-The first catalog packages four CMSIS kernels with existing typed
-whole-function placement proofs and the RV64 TFLM person-detection
-requantization function (`rq`). The four CMSIS proofs predate this catalog.
+The catalog packages four CMSIS kernels with existing typed
+whole-function placement proofs, the RV64 TFLM person-detection
+requantization function (`rq`), and the Thumb-2 TFLM `MaxAbs16` kernel. The four CMSIS proofs predate this catalog.
 The requantization optimization is newly verified as a typed, independently
 placed object pair. Its original instruction bytes match the pinned
 person-detection executable, and the existing certificate and bitvector
@@ -38,6 +38,21 @@ python3 benchmarks/optimization/distribution/bundle.py \
     --tool target/release/nocompiler \
     --function rq --from-sources --out OUT_BUNDLES/rq
 ```
+
+The TFLM signal kernel uses the pinned original and patched `max_abs.o`
+members. Its annotation admits nonnegative signed array lengths, including
+zero, with naturally aligned 16-bit input samples and a 16-byte private
+stack. Negative lengths are outside this contract. Its exact relational
+certificate compares memory with a zero stack observation zone. The
+existing typed checker establishes safety and termination of both functions.
+
+```sh
+python3 benchmarks/optimization/distribution/bundle.py \
+    --tool target/release/nocompiler --archives OUT_ARCHIVES \
+    --function _ZN6tflite11tflm_signal8MaxAbs16EPKsi \
+    --out OUT_BUNDLES/maxabs16
+```
+
 
 The command extracts the real object members, verifies their catalog
 digests, checks the original typed contract and generates a fresh
