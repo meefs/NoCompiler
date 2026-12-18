@@ -90,9 +90,15 @@ CAPTIONS = [
     (18.5, 23.6, "AI agents can edit machine code directly and find optimizations compilers miss."),
     (23.9, 28.6, "Beyond standard compiler optimizations: up to 2.6× faster."),
     (28.85, 31.55, "But how do we know the optimized code is correct?"),
-    (32.0, 36.8, "Our NoCompiler uses Lean 4 to prove that the optimized binary"),
-    (38.8, 43.7, "preserves the original behavior and is memory safe."),
-    (50.0, 54.2, "Go beyond compiler optimizations."),
+    (33.4, 37.6, "Our NoCompiler formally verifies that the optimized binary"),
+    (37.8, 42.8, "preserves the original behavior and is memory safe."),
+    (44.2, 48.6, "These guarantees are backed by Lean 4 theorems."),
+    (49.6, 54.8, "Go beyond compiler optimizations with AI and formal verification."),
+]
+
+# Narration with no caption (film time, text): the end card already shows the words.
+VOICE_ONLY = [
+    (56.9, "No Compiler. Not Only Compilers."),
 ]
 
 # Name tags over the characters and, in shot 1, over the source and the machine

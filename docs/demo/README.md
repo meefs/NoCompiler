@@ -23,11 +23,11 @@ passes the bench, and the word `NoCompiler` opens into `Not Only Compilers`.
 | 0:09–0:17 | the `rdpot.c` sheet; the Compiler builds its `-O3` block | But why should optimization stop at the compiler? |
 | 0:17–0:28 | the agent scans the `-O3` block and builds one less than half its size | AI agents can edit machine code directly and find optimizations compilers miss. / Beyond standard compiler optimizations: up to 2.6× faster. |
 | 0:28–0:32 | the Compiler squints | But how do we know the optimized code is correct? |
-| 0:32–0:35 | the Checker rises into the bench | Our NoCompiler uses Lean 4 to prove that the optimized binary |
+| 0:32–0:35 | the Checker rises into the bench | Our NoCompiler formally verifies that the optimized binary |
 | 0:35–0:44 | both blocks on the bench, `≡`, green, `EQUIVALENT` | preserves the original behavior and is memory safe. |
-| 0:44–0:49 | a raking light across the engraved theorem | |
-| 0:49–0:56 | both builders; every block through the bench | Go beyond compiler optimizations. |
-| 0:56–1:02 | NoCompiler → Not Only Compilers | Let AI Directly Edit and Optimize Binaries. / nocompiler.dev |
+| 0:44–0:49 | a raking light across the engraved theorem | These guarantees are backed by Lean 4 theorems. |
+| 0:49–0:56 | both builders; every block through the bench | Go beyond compiler optimizations with AI and formal verification. |
+| 0:56–1:02 | NoCompiler → Not Only Compilers | Narration: "No Compiler. Not Only Compilers." / Let AI Directly Edit and Optimize Binaries. / nocompiler.dev |
 
 The action is authored on a 55-second "story" clock and cut into the film by
 `SEGMENTS` in `film/timeline.py`. Each segment plays a stretch of story time at
@@ -69,8 +69,11 @@ build time.
 Illustrated: the characters and their name tags, the workshop, the dents
 and scratches on the Compiler's blocks and the AI block's size (both stand
 for how much each version leaves to be desired, not for a measurement), and
-the scan lines. The caption says NoCompiler proves the optimized binary memory
-safe; the screen shows only the equivalence run.
+the scan lines. The captions say NoCompiler verifies that the optimized binary
+is memory safe, and that the guarantees rest on Lean 4 theorems: the
+equivalence on screen is stated as `widened_equiv`, and memory safety comes
+from the checker whose soundness is `Fn.check_sound`. The screen shows only
+the equivalence run.
 The `<function>: checked` lines on the screen in shot 7 are in the checker's
 output format but were not produced by a run.
 

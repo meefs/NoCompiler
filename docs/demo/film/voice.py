@@ -2,7 +2,8 @@
 
     python voice.py OUT_DIR        # needs: pip install kokoro==0.9.4 soundfile
 
-Writes OUT_DIR/voice/NN.wav (24 kHz mono, one per caption) and
+Writes OUT_DIR/voice/NN.wav (24 kHz mono, one per caption and per
+timeline.VOICE_ONLY line) and
 OUT_DIR/voice/voice.json ({"lines": [{"wav", "at", "dur", "text"}]}, film
 seconds), which audio.py mixes under the captions. The model and the voice are
 fetched from Hugging Face at a pinned revision and checked by SHA-256.
@@ -20,7 +21,7 @@ from huggingface_hub import hf_hub_download
 from kokoro import KModel, KPipeline
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from timeline import CAPTIONS  # noqa: E402
+from timeline import CAPTIONS, VOICE_ONLY  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "out"))
 REPO = "hexgrad/Kokoro-82M"
@@ -62,7 +63,8 @@ def main():
     d = os.path.join(OUT, "voice")
     os.makedirs(d, exist_ok=True)
     lines = []
-    for i, (a, b, text) in enumerate(CAPTIONS):
+    spoken_lines = list(CAPTIONS) + [(a - LEAD, a - LEAD, text) for a, text in VOICE_ONLY]
+    for i, (a, b, text) in enumerate(spoken_lines):
         x = np.concatenate([r.audio.numpy() for r in pipe(spoken(text), voice=voice, speed=SPEED)])
         nz = np.nonzero(np.abs(x) > 0.01)[0]
         x = x[max(nz[0] - 240, 0): nz[-1] + 2400]  # trim to 10 ms before, 100 ms after
