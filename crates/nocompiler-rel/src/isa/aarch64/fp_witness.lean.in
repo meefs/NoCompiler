@@ -3,7 +3,13 @@ def witness : Arm64.State := WITNESS_STATE
 def Satisfiable : Prop := ∃ s : Arm64.State, s.pc = eL ∧ RelEntry DL DR s ∧ originalPre s ∧ spec.Pre s ∧
     ∀ l, spec.loop = some l → 0 < (l.n.W (Gen.entryEnv (M := mach) s)).toNat
 theorem pre_satisfiable : Satisfiable := by
-  refine ⟨witness, rfl, ⟨rfl, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  refine ⟨witness, rfl, ⟨rfl, ?_, ?_, ?_⟩, ?entryFacts, ⟨⟨?ranges, ?_⟩, ?_, ?_⟩, ?_⟩
+  case entryFacts =>
+    apply List.all_eq_true.mp
+    decide +kernel
+  case ranges =>
+    apply rangesAt
+    decide +kernel
   all_goals try decide +kernel
   all_goals simp [originalPre, spec, ASpec.Pre, RangesOk, ProxOk, ALoopSpec.Pre, or_imp, forall_and]
   all_goals repeat' apply And.intro
