@@ -27,7 +27,7 @@ Status: produced. The film is built by [film/build.sh](film/build.sh); [README.m
 |---|---|---|---|---|
 | 1 | 0–9.5 | `workshop` | A workshop. Sheets of source code arrive without pause. The Compiler hammers them into machine-code blocks and ships them, alone. The inspection bench is dark. | Since the 1950s, we've relied on compilers to turn source code into machine code. |
 | 2 | 9.5–17 | `build` | A sheet of C (`rounding_divide_by_pot`) lands. The Compiler builds its `-O3` block. The camera rests on the finished block's face. | But why should optimization stop at the compiler? |
-| 3 | 17–28 | `optimize` | The AI agent darts in, scans the `-O3` block and builds a new one, less than half its size. | AI agents can edit machine code directly and find optimizations compilers miss. / Beyond standard compiler optimizations: up to 2.6× faster. |
+| 3 | 17–28 | `optimize` | The AI agent darts in, scans the `-O3` block and builds a new one, less than half its size. | AI agents can edit machine code directly and find optimizations compilers miss. / Their code runs up to 2.6× faster than with standard compiler optimizations. |
 | 4 | 28–32 | `look` | The Compiler squints at the agent's block. | But how do we know the optimized code is correct? |
 | 5 | 32–35 | `checker` | The Checker rises into the inspection bench, and the bench lights up. | Our NoCompiler formally verifies that the optimized binary |
 | 6 | 35–44 | `gate_accept` | Both blocks go onto the bench side by side. They merge at `≡` and pass in green; the screen says `EQUIVALENT`. | preserves the original behavior and is memory safe. |

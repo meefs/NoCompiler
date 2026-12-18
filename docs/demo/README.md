@@ -21,7 +21,7 @@ passes the bench, and the word `NoCompiler` opens into `Not Only Compilers`.
 | --- | --- | --- |
 | 0:00–0:09 | the Compiler builds alone; the bench is dark; tags point out the source code and the machine code | Since the 1950s, we've relied on compilers to turn source code into machine code. |
 | 0:09–0:17 | the `rdpot.c` sheet; the Compiler builds its `-O3` block | But why should optimization stop at the compiler? |
-| 0:17–0:28 | the agent scans the `-O3` block and builds one less than half its size | AI agents can edit machine code directly and find optimizations compilers miss. / Beyond standard compiler optimizations: up to 2.6× faster. |
+| 0:17–0:28 | the agent scans the `-O3` block and builds one less than half its size | AI agents can edit machine code directly and find optimizations compilers miss. / Their code runs up to 2.6× faster than with standard compiler optimizations. |
 | 0:28–0:32 | the Compiler squints | But how do we know the optimized code is correct? |
 | 0:32–0:35 | the Checker rises into the bench | Our NoCompiler formally verifies that the optimized binary |
 | 0:35–0:44 | both blocks on the bench, `≡`, green, `EQUIVALENT` | preserves the original behavior and is memory safe. |
@@ -100,7 +100,7 @@ Changes from the script: the human hands at the start and end are left out
 | Textures | `film/textures.py` | `out/tex/`: block faces, sheets, the theorem, and the bench screen per frame (Pillow) |
 | Characters | `film/robots.py` | The Compiler, the AI agent and the Checker, posed by two-bone IK |
 | 3D frames | `film/scene.py` | `out/frames/NNNN.png`. It builds the workshop and drives everything from `update(t)` |
-| Narration | `film/voice.py` | `out/voice/`: each caption read by Kokoro-82M (voice `af_heart`), model pinned by revision and SHA-256 |
+| Narration | `film/voice.py` | `out/voice/`: each caption read by Kokoro-82M (voice `af_heart`), model pinned by revision and SHA-256; a sentence split over two captions is read as one utterance |
 | Soundtrack | `film/audio.py` | `out/soundtrack.wav`: the score and every sound, synthesized, ducked under the narration |
 | Finish | `film/compose.py` | `out/nocompiler-demo.mp4`: lens effects, bloom, grain, name tags (at the anchors scene.py writes to `out/anchors/`), captions, the end card, the audio |
 

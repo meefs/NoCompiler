@@ -63,15 +63,38 @@ def main():
     d = os.path.join(OUT, "voice")
     os.makedirs(d, exist_ok=True)
     lines = []
-    spoken_lines = list(CAPTIONS) + [(a - LEAD, a - LEAD, text) for a, text in VOICE_ONLY]
-    for i, (a, b, text) in enumerate(spoken_lines):
-        x = np.concatenate([r.audio.numpy() for r in pipe(spoken(text), voice=voice, speed=SPEED)])
+    # A caption that does not end a sentence is read together with the next
+    # one, as one utterance: read apart, each half gets its own falling close.
+    groups = []
+    for a, b, text in CAPTIONS:
+        if groups and not groups[-1][-1][2].rstrip().endswith((".", "?", "!", ":")):
+            groups[-1].append((a, b, text))
+        else:
+            groups.append([(a, b, text)])
+    groups += [[(a - LEAD, a - LEAD, text)] for a, text in VOICE_ONLY]
+    for i, group in enumerate(groups):
+        a, b = group[0][0], group[-1][1]
+        text = " ".join(spoken(t) for _, _, t in group)
+        x, words, off = [], [], 0.0
+        for r in pipe(text, voice=voice, speed=SPEED):
+            x.append(r.audio.numpy())
+            words += [(w.text, off + w.start_ts) for w in r.tokens if w.start_ts is not None]
+            off += len(r.audio) / 24000
+        x = np.concatenate(x)
         nz = np.nonzero(np.abs(x) > 0.01)[0]
-        x = x[max(nz[0] - 240, 0): nz[-1] + 2400]  # trim to 10 ms before, 100 ms after
+        lead = max(nz[0] - 240, 0)
+        x = x[lead: nz[-1] + 2400]  # trim to 10 ms before, 100 ms after
         wav = f"{i:02d}.wav"
         sf.write(os.path.join(d, wav), x, 24000)
-        lines.append({"wav": wav, "at": a + LEAD, "dur": len(x) / 24000, "text": spoken(text)})
-        print(f"{a + LEAD:6.2f}-{a + LEAD + len(x) / 24000:6.2f} (caption to {b:5.2f})  {spoken(text)}")
+        at = a + LEAD
+        lines.append({"wav": wav, "at": at, "dur": len(x) / 24000, "text": text})
+        print(f"{at:6.2f}-{at + len(x) / 24000:6.2f} (caption to {b:5.2f})  {text}")
+        # where each continuation caption's first word is spoken: set its start there
+        k = 0
+        for prev, (_, _, t) in zip(group, group[1:]):
+            k += len(spoken(prev[2]).split())
+            ts = [w for w in words if w[0].strip(".,:;?!")][k][1]
+            print(f"        '{t[:24]}…' is spoken from {at + ts - lead / 24000:6.2f}")
     json.dump({"rate": 24000, "lines": lines}, open(os.path.join(d, "voice.json"), "w"), indent=1)
 
 

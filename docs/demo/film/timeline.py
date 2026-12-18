@@ -87,11 +87,11 @@ POSTER = 40.8  # film seconds: the bench says EQUIVALENT
 CAPTIONS = [
     (0.6, 5.7, "Since the 1950s, we've relied on compilers to turn source code into machine code."),
     (12.2, 16.6, "But why should optimization stop at the compiler?"),
-    (18.5, 23.6, "AI agents can edit machine code directly and find optimizations compilers miss."),
-    (23.9, 28.6, "Beyond standard compiler optimizations: up to 2.6× faster."),
-    (28.85, 31.55, "But how do we know the optimized code is correct?"),
-    (33.4, 37.6, "Our NoCompiler formally verifies that the optimized binary"),
-    (37.8, 42.8, "preserves the original behavior and is memory safe."),
+    (17.25, 22.6, "AI agents can edit machine code directly and find optimizations compilers miss."),
+    (22.65, 28.3, "Their code runs up to 2.6× faster than with standard compiler optimizations."),
+    (28.75, 31.55, "But how do we know the optimized code is correct?"),
+    (33.4, 37.15, "Our NoCompiler formally verifies that the optimized binary"),
+    (37.15, 42.8, "preserves the original behavior and is memory safe."),
     (44.2, 48.6, "These guarantees are backed by Lean 4 theorems."),
     (49.6, 54.8, "Go beyond compiler optimizations with AI and formal verification."),
 ]
