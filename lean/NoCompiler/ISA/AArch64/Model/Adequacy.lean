@@ -13,7 +13,8 @@ fetch the word at pc from memory (4-byte aligned, executable, decodable: upstrea
 `Program.fetchMem`), execute it with upstream's evaluator and a supervisor-call handler `svc`,
 or halt when nothing can be fetched; and, where the word is an instruction of nocompiler's
 extension layer (`fetchExt`, docs/implementation/isa.md), the extension's execution instead of
-the halt. It checks no permission of nocompiler's and knows no image.
+the halt. The decoded FCVTN/FCVTL binary32/binary64 forms use the local conversion evaluator.
+It checks no permission of nocompiler's and knows no image.
 The step is restated here so that upstream's Linux syscall model stays out of the trusted base;
 the restatement is checked against upstream's (scripts/arm64/upstream-step/).
 
@@ -66,11 +67,20 @@ def fetchExt (m : Arm64.Memory) (pc : Word) : Option NoCompiler.ISA.AArch64.Ext.
     | some (.inr i) => some i
     | _ => none
 
-/-- The machine with the extension layer (docs/implementation/isa.md): upstream's machine where
-    the word is not an extension instruction, and the extension's execution where it is (where
-    upstream's machine would halt). -/
+/-- Execute a decoded instruction, supplying a handler for SVC #0. -/
+def execHardware (svc : Arm64.State → Arm64.State) (i : Arm64.Instr)
+    (s : Arm64.State) : Arm64.State :=
+  match i with
+  | .system false 0#16 => svc s
+  | _ => exec i s
+
+/-- The machine with the extension layer (docs/implementation/isa.md). -/
 inductive HwStep (svc : Arm64.State → Arm64.State) : Arm64.State → Arm64.State → Prop
-  | up {s s' : Arm64.State} : HwStepUp svc s s' → fetchExt s.mem s.pc = none → HwStep svc s s'
+  | decoded {s : Arm64.State} {i : Arm64.Instr} :
+      s.status = .Running → fetchMem s.mem s.pc = some i → HwStep svc s (execHardware svc i s)
+  | halt {s : Arm64.State} :
+      s.status = .Running → fetchMem s.mem s.pc = none → fetchExt s.mem s.pc = none →
+      HwStep svc s { s with status := .Halted }
   | ext {s : Arm64.State} {i : NoCompiler.ISA.AArch64.Ext.Instr} :
       s.status = .Running → fetchExt s.mem s.pc = some i → HwStep svc s (NoCompiler.ISA.AArch64.Ext.exec i s)
 
@@ -114,7 +124,7 @@ theorem access_interleaved (isLoad q : Bool) (size : BitVec 2) (n : Nat) (rn : A
 set_option maxHeartbeats 4000000 in
 /-- The supervisor-call handler matters only to SVC, which is outside the profile. -/
 theorem exec_svc {i : Arm64.Instr} {s : Arm64.State} (h : access i s ≠ .none) (svc : Arm64.State → Arm64.State) :
-    execInstWithSvc svc i s = exec i s := by
+    execHardware svc i s = exec i s := by
   cases i
   all_goals first | (exact absurd rfl h) | rfl
 
@@ -340,8 +350,8 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
 def HandlerOk (svc : Arm64.State → Arm64.State) : Prop :=
   ∀ s, (∃ c ∈ sysEnv.calls, xr s 8 = c.num) → sysEnv.step s (svc s)
 
-theorem execInstWithSvc_svc (svc : Arm64.State → Arm64.State) (s : Arm64.State) :
-    Arm64.execInstWithSvc svc (.system false 0#16) s = svc s := rfl
+theorem execHardware_svc (svc : Arm64.State → Arm64.State) (s : Arm64.State) :
+    execHardware svc (.system false 0#16) s = svc s := rfl
 
 /-- What `svc` may change: the bytes of a buffer it writes (writable under `P`), and nothing of
     the permissions. -/
@@ -465,31 +475,28 @@ theorem hwStep_toStep {c : Code} {P : NoCompiler.Perm} {svc : Arm64.State → Ar
     obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
     have hm := fetchMem_eq hl hfw
     cases h with
-    | up h _ =>
-      cases h with
-      | exec _ hf =>
-        rw [hm, hdw] at hf; cases hf
-        have hne : access i s ≠ .none := by
-          intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
-        rw [exec_svc hne]; exact .exec hr hi hok hx
-      | halt _ hf => rw [hm, hdw] at hf; cases hf
+    | decoded _ hf =>
+      rw [hm, hdw] at hf; cases hf
+      have hne : access i s ≠ .none := by
+        intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
+      rw [exec_svc hne]; exact .exec hr hi hok hx
+    | halt _ hf _ => rw [hm, hdw] at hf; cases hf
     | ext _ hf => rw [fetchExt_eq hl hfw, decodeAll_up hdw] at hf; cases hf
   | ext hr hi hok hx =>
     obtain ⟨w, hfw, hdw⟩ := extAt_fetch hi
     cases h with
-    | up _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf
+    | decoded _ hf => rw [fetchMem_eq hl hfw, decode_none_of_ext hdw] at hf; cases hf
+    | halt _ _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf
     | ext _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf; exact .ext hr hi hok hx
   | svc hr hi hok _ =>
     obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
     have hm := fetchMem_eq hl hfw
     cases h with
-    | up h _ =>
-      cases h with
-      | exec _ hf =>
-        rw [hm, hdw] at hf; cases hf
-        rw [execInstWithSvc_svc]
-        exact .svc hr hi hok (hsvc s (by obtain ⟨c, hc, hn, -⟩ := hok; exact ⟨c, hc, hn⟩))
-      | halt _ hf => rw [hm, hdw] at hf; cases hf
+    | decoded _ hf =>
+      rw [hm, hdw] at hf; cases hf
+      rw [execHardware_svc]
+      exact .svc hr hi hok (hsvc s (by obtain ⟨c, hc, hn, -⟩ := hok; exact ⟨c, hc, hn⟩))
+    | halt _ hf _ => rw [hm, hdw] at hf; cases hf
     | ext _ hf => rw [fetchExt_eq hl hfw, decodeAll_up hdw] at hf; cases hf
 
 /-- Where a `P`-step exists, the machine can step, under every supervisor-call handler. -/
@@ -498,15 +505,13 @@ theorem step_toHw {c : Code} {P : NoCompiler.Perm} (svc : Arm64.State → Arm64.
   cases h with
   | exec hr hi _ _ =>
     obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
-    exact ⟨_, .up (.exec hr (by rw [fetchMem_eq hl hfw, hdw]))
-      (by rw [fetchExt_eq hl hfw, decodeAll_up hdw])⟩
+    exact ⟨_, .decoded hr (by rw [fetchMem_eq hl hfw, hdw])⟩
   | ext hr hi _ _ =>
     obtain ⟨w, hfw, hdw⟩ := extAt_fetch hi
     exact ⟨_, .ext hr (by rw [fetchExt_eq hl hfw, hdw])⟩
   | svc hr hi _ _ =>
     obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
-    exact ⟨_, .up (.exec hr (by rw [fetchMem_eq hl hfw, hdw]))
-      (by rw [fetchExt_eq hl hfw, decodeAll_up hdw])⟩
+    exact ⟨_, .decoded hr (by rw [fetchMem_eq hl hfw, hdw])⟩
 
 /-- A `P`-step keeps the image loaded: it writes no code byte (`Protected`) and changes no
     permission. -/

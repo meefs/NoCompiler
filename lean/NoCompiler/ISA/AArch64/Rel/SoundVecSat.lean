@@ -186,7 +186,7 @@ theorem exec_narrowShift0 (q op : Bool) (immh : BitVec 4) (immb : BitVec 3) (opc
       applySimdSatResult s rd (evalSimdImmShiftNonZeroExt q op immh immb opc (s.readVReg128 rd) (s.readVReg128 rn))
         (evalSimdImmShiftNonZeroExtSatFlags q op immh immb opc (s.readVReg128 rn)) := by
   have h0' : (immh == 0#4) = false := by simpa using h0
-  rw [NoCompiler.ISA.AArch64.exec, execInstWithSvc]
+  unfold NoCompiler.ISA.AArch64.exec execInstWithSvc
   rcases ho with rfl | rfl | rfl | rfl <;> cases op <;> simp [h0']
 
 theorem eval_narrowShift (q op : Bool) (immh : BitVec 4) (immb : BitVec 3) (opc : BitVec 5)

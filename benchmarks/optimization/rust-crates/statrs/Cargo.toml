@@ -1,0 +1,17 @@
+[package]
+name = "demo-statrs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+statrs = { version = "=0.18.0", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -502,6 +502,17 @@ def vFp1 (σ : Side) (q u : Bool) (rn rd : VReg) : Side :=
   wrV σ rd.toNat 32 (lowQ q 32 fun i =>
     .uf (fpK 3 false (if u then 2 else 1)) (rdL σ rn.toNat 32 i) (.lit 0) (.lit 0))
 
+/-- The vector conversions reuse the scalar FCVT operations on each lane. -/
+def vFpCvt64 (σ : Side) (q narrow : Bool) (rn rd : VReg) : Side :=
+  if narrow then
+    wrV σ rd.toNat 32 fun i =>
+      if q && i < 2 then rdL σ rd.toNat 32 i
+      else if !q && i ≥ 2 then .lit 0
+      else .uf (fpK 5 true 0) (rdL σ rn.toNat 64 (if q then i - 2 else i)) (.lit 0) (.lit 0)
+  else
+    wrV σ rd.toNat 64 fun i =>
+      .uf (fpK 4 false 0) (rdL σ rn.toNat 32 ((if q then 2 else 0) + i)) (.lit 0) (.lit 0)
+
 /-- `ftype` 00 (single) or 01 (double): `some dbl`; others (half precision) are not covered. -/
 def fpDbl (ftype : BitVec 2) : Option Bool :=
   if ftype = 0#2 then some false else if ftype = 1#2 then some true else none
@@ -688,7 +699,8 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     if simdFpThreeSameOk q u size opc then go (vFp3 σ q u size rm opc rn rd)
     else match vThreeSameAll σ q u size rm opc rn rd with | some σ' => go σ' | none => .stuck
   | .simdTwoRegMisc q u size opc rn rd =>
-    if vFp1Ok size opc then go (vFp1 σ q u rn rd)
+    if simdFpCvt64Ok u size opc then go (vFpCvt64 σ q (opc == 0b10110#5) rn rd)
+    else if vFp1Ok size opc then go (vFp1 σ q u rn rd)
     else match vTwoMiscAll σ q u size opc rn rd with | some σ' => go σ' | none => .stuck
   | .simdPermute q size rm opc rn rd =>
     match vPermute σ q size rm opc rn rd with | some σ' => go σ' | none => .stuck

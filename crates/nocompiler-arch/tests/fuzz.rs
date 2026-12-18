@@ -62,3 +62,38 @@ fn aarch64_simd_structure_loads_and_stores_decode() {
         assert_eq!(i.mnemonic, m, "{w:#x}");
     }
 }
+
+#[test]
+fn aarch64_simd_fp_width_conversion_decode() {
+    use nocompiler_arch::insn::{Lanes, Operand};
+    for (word, name, dst, src) in [
+        (
+            0x0e61_6820,
+            "fcvtn",
+            Operand::Vector(0, Lanes::S2),
+            Operand::Vector(1, Lanes::D2),
+        ),
+        (
+            0x4e61_6862,
+            "fcvtn2",
+            Operand::Vector(2, Lanes::S4),
+            Operand::Vector(3, Lanes::D2),
+        ),
+        (
+            0x0e61_78a4,
+            "fcvtl",
+            Operand::Vector(4, Lanes::D2),
+            Operand::Vector(5, Lanes::S2),
+        ),
+        (
+            0x4e61_78e6,
+            "fcvtl2",
+            Operand::Vector(6, Lanes::D2),
+            Operand::Vector(7, Lanes::S4),
+        ),
+    ] {
+        let i = aarch64::decode_word(word, Addr(0x1000)).unwrap();
+        assert_eq!(i.mnemonic, name);
+        assert_eq!(i.operands(), &[dst, src]);
+    }
+}

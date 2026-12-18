@@ -301,10 +301,60 @@ theorem cov_vFp1 (C : Ctx ld ρ σ s p) (q u : Bool) (rn rd : BitVec 5) :
   · by_cases h2 : i < 2 <;> simp [h2]
   · simp [hi4]
 
+theorem cov_vFpCvt64 (C : Ctx ld ρ σ s p) (q u : Bool) (size : BitVec 2)
+    (opc rn rd : BitVec 5) (h : simdFpCvt64Ok u size opc = true) :
+    Cov ρ (exec (.simdTwoRegMisc q u size opc rn rd) s)
+      (.next { vFpCvt64 σ q (opc == 0b10110#5) rn rd with pc := some (p + 4) }) := by
+  have hex : exec (.simdTwoRegMisc q u size opc rn rd) s =
+      ((s.writeVReg128 rd (simdFpCvt64 q (opc == 0b10110#5)
+          (s.readVReg128 rd) (s.readVReg128 rn)).1).orFpsr
+        (simdFpCvt64 q (opc == 0b10110#5) (s.readVReg128 rd) (s.readVReg128 rn)).2).advancePC := by
+    simp only [NoCompiler.ISA.AArch64.exec, execInstWithSvc, h, ite_true]
+  rw [hex]
+  simp only [vFpCvt64]
+  by_cases hn : (opc == 0b10110#5) = true
+  · simp only [hn, ite_true, simdFpCvt64]
+    refine cov_wrV C rd (e := 32) (by decide) ?_
+    intro i hi
+    rw [laneN_gen (by decide)]
+    cases q
+    · by_cases h2 : i < 2
+      · have h64 := rdL_V C rn (e := 64) (by decide) h2
+        simp [h2, show ¬ i ≥ 2 by omega, uf_W C, fpU, fpK, h64,
+          getSimdLane_trunc64 (e := 64) (by decide)]
+        rw [Nat.mod_eq_of_lt (BitVec.isLt _)]
+        apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_setWidth]
+      · simp [h2, show i ≥ 2 by omega, Tm.W_lit]
+    · by_cases h2 : i < 2
+      · have h32 := rdL_V C rd (e := 32) (by decide) hi
+        simp only [Bool.true_and, Bool.false_eq_true, Bool.false_and, ite_false,
+          decide_eq_true h2, ite_true, h32]
+        have hi' : i < 4 := hi
+        rw [ite_eq_left hi', getSimdLane_laneN (e := 32) (by decide)]
+        simp [laneN]
+      · have h64 := rdL_V C rn (e := 64) (by decide) (i := i - 2) (by omega)
+        simp [h2, hi, uf_W C, fpU, fpK, h64,
+          getSimdLane_trunc64 (e := 64) (by decide)]
+        rw [Nat.mod_eq_of_lt (BitVec.isLt _)]
+        apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_setWidth]
+  · have hn' : (opc == 0b10110#5) = false := Bool.eq_false_iff.mpr hn
+    simp only [hn', Bool.false_eq_true, ite_false, simdFpCvt64]
+    refine cov_wrV C rd (e := 64) (by decide) ?_
+    intro i hi
+    have h32 := rdL_V C rn (e := 32) (by decide) (i := (if q then 2 else 0) + i)
+      (by cases q <;> simp_all <;> omega)
+    rw [laneN_gen (by decide)]
+    simp [hi, uf_W C, fpU, fpK, h32, getSimdLane_trunc32]
+    rw [Nat.mod_eq_of_lt (BitVec.isLt _)]
+    simp
+
 theorem cov_simdTwoRegMisc (C : Ctx ld ρ σ s p) (q u : Bool) (size : BitVec 2) (opc rn rd : BitVec 5) :
     Cov ρ (exec (.simdTwoRegMisc q u size opc rn rd) s)
       (step1 ld p (.simdTwoRegMisc q u size opc rn rd) σ) := by
   simp only [step1]
+  split
+  · rename_i h
+    exact cov_vFpCvt64 C q u size opc rn rd h
   split
   · rename_i h
     have hs : size = 2#2 := by simp [vFp1Ok] at h; exact h.1

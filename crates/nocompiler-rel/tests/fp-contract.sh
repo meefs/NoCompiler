@@ -69,6 +69,20 @@ reject() {
 }
 jq 'del(.options) | .spec={precision:"f64",absolute:"1e-6",exact_outputs:[],
     inputs:["d0:1","d1:1","d2:1"],outputs:["d0"]}' "$contract" > "$tmp/spec"
+# The same fixed stack contract allows buffers on either side of entry SP.
+jq '.spec.stack_disjoint={stack_bytes:16,buffers:[{register:"x0",bytes:128}]}
+    | .witness={sp:4096,gpr:[[0,2048]]}' "$tmp/spec" > "$tmp/stack"
+prove --contract "$tmp/stack" > "$tmp/stack-below"
+jq -e '.verdict == "accept" and .fixed_contract_verified' "$tmp/stack-below"
+jq '.witness.gpr=[[0,8192]]' "$tmp/stack" > "$tmp/above"
+prove --contract "$tmp/above" > "$tmp/stack-above"
+jq -e '.verdict == "accept" and .fixed_contract_verified' "$tmp/stack-above"
+# A witness whose buffer intersects the spill cannot certify satisfiability.
+jq '.witness.gpr=[[0,4088]]' "$tmp/stack" > "$tmp/overlap"
+rc=0
+prove --contract "$tmp/overlap" > "$tmp/stack-overlap" || rc=$?
+[[ $rc == 1 ]]
+jq -e '.verdict == "not-proved" and .pre_satisfiability_verified != true' "$tmp/stack-overlap"
 echo 'hand_goal taut := by goal_unfold; simp_all' > "$tmp/helper.lean.in"
 echo '(goal taut (lits [((.br NoCompiler.BrOp.beq (.lit 0x0#64) (.lit 0x0#64)), false)]) (proof lean helper.lean.in taut))' > "$tmp/helper.lem"
 pin=$(sha256sum "$tmp/spec" | cut -d' ' -f1)

@@ -1,0 +1,17 @@
+[package]
+name = "demo-glam"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+glam = { version = "=0.30.10" }
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -1,11 +1,12 @@
 //! The vector floating-point instructions added to the vendored Arm model (error-bounded
 //! equivalence, docs/specification/equivalence.md): `FADD`/`FSUB`/`FMUL`/`FMLA`/`FMLS`/`FADDP`
-//! (`.2s`/`.4s`/`.2d`), `FMLA`/`FMLS`/`FMUL` by element, scalar `FADDP`, against QEMU.
+//! (`.2s`/`.4s`/`.2d`), `FCVTN{2}`/`FCVTL{2}` (binary32/binary64),
+//! `FMLA`/`FMLS`/`FMUL` by element, scalar `FADDP`, against QEMU.
 //!
 //! QEMU user mode (`-cpu max`, FPCR = 0 as the model assumes) runs a static program that loads all
 //! 32 vector registers from a table, clears FPSR, executes one instruction, and writes the 32
-//! registers and FPSR back; the trusted model's execution of the same word (`a64exec upexec`,
-//! upstream's `exec`) must give the same registers and FPSR, case by case. Lanes are drawn from
+//! registers and FPSR back; the trusted model's execution of the same word (`a64exec upexec`)
+//! must give the same registers and FPSR, case by case. Lanes are drawn from
 //! the cases that matter for IEEE arithmetic: ±0, ±∞, quiet and signalling NaNs with payloads,
 //! the smallest and largest subnormals, the smallest normal, the largest finite value, values
 //! whose sum or product overflows or underflows, and random bit patterns; every register number
@@ -429,4 +430,92 @@ fn a64_vfp_semantics_match_qemu() {
         "the model and QEMU disagree:\n{}",
         bad[..bad.len().min(20)].join("\n")
     );
+}
+
+/// Exercise conversion boundaries explicitly, including both halves and aliased
+/// destinations. All 32 registers and FPSR must agree with the existing oracle.
+#[test]
+fn a64_fp_width_conversion_matches_qemu() {
+    let Some(bin) = setup() else {
+        oracle::skipped("needs clang, ld.lld, llvm-mc, qemu-aarch64-static and a built lean/");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut rng = Rng(0x243f_6a88_85a3_08d3);
+    let mut narrow = vec![
+        0,
+        1,
+        0x000f_ffff_ffff_ffff,
+        0x0010_0000_0000_0000,
+        f64::INFINITY.to_bits(),
+        0x7ff8_1234_5678_9abc,
+        0x7ff0_0000_0000_0001,
+    ];
+    // Adjacent binary64 values around halfway points for binary32:
+    // zero/subnormal, subnormal/normal, rounding near 1, and overflow.
+    for midpoint in [
+        2f64.powi(-150),
+        3.0 * 2f64.powi(-150),
+        2f64.powi(-126) - 2f64.powi(-150),
+        1.0 + 2f64.powi(-24),
+        1.0 + 3.0 * 2f64.powi(-24),
+        2f64.powi(128) - 2f64.powi(103),
+    ] {
+        let bits = midpoint.to_bits();
+        narrow.extend([bits - 1, bits, bits + 1]);
+    }
+    let widen: [u32; 12] = [
+        0,
+        1,
+        2,
+        0x007f_ffff,
+        0x0080_0000,
+        0x0080_0001,
+        0x3f80_0000,
+        0x3f80_0001,
+        0x7f7f_ffff,
+        0x7f80_0000,
+        0x7fc0_1234,
+        0x7f80_0001,
+    ];
+    let mut names = Vec::new();
+    let mut states = Vec::new();
+    for (op, dst, src, narrowing) in [
+        ("fcvtn", "2s", "2d", true),
+        ("fcvtn2", "4s", "2d", true),
+        ("fcvtl", "2d", "2s", false),
+        ("fcvtl2", "2d", "4s", false),
+    ] {
+        for (d, n) in [(0, 31), (31, 0), (5, 5)] {
+            let count = if narrowing { narrow.len() } else { widen.len() };
+            for k in 0..count {
+                let mut regs = random_regs(&mut rng);
+                regs[n] = if narrowing {
+                    let lo = narrow[k] as u128;
+                    let hi = (narrow[(k + 1) % count] ^ (1 << 63)) as u128;
+                    lo | (hi << 64)
+                } else {
+                    (0..4).fold(0u128, |acc, lane| {
+                        let bits = widen[(k + lane) % count] ^ (((lane % 2) as u32) << 31);
+                        acc | ((bits as u128) << (32 * lane))
+                    })
+                };
+                names.push(format!("{op} v{d}.{dst}, v{n}.{src}"));
+                states.push(regs);
+            }
+        }
+    }
+    let words: Vec<u32> = assemble(&names).into_iter().map(Option::unwrap).collect();
+    let expected = qemu_run(tmp.path(), &words, &states);
+    let mut driver = Driver::start(&bin);
+    for (k, (&word, state)) in words.iter().zip(&states).enumerate() {
+        assert_eq!(
+            lean_run(&mut driver, word, state),
+            expected[k],
+            "{} case {k} ({word:08x})",
+            names[k]
+        );
+    }
+    driver.quit();
+    eprintln!("AArch64 FP width conversion: {} QEMU cases", words.len());
 }

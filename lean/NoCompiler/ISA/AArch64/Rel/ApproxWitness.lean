@@ -52,6 +52,16 @@ theorem awayStack (v : Logic.Val) (F : Typed.TokFp) (cs : List Typed.Cap) (r : M
 theorem hasRange (x : Option Rat) (r : Range)
     (h : x = some (x.getD 0) ∧ r.lo ≤ x.getD 0 ∧ x.getD 0 ≤ r.hi) :
     ∃ v, x = some v ∧ r.Mem v := ⟨_, h⟩
+/-- Check a concrete input range list without expanding membership into disjunctions. -/
+theorem rangesAt (ρ : Env) (dbl : Bool) (rng : List (Tm × Range))
+    (h : rng.all (fun p =>
+      let x := valW dbl (p.1.W ρ)
+      decide (x = some (x.getD 0) ∧ p.2.lo ≤ x.getD 0 ∧ x.getD 0 ≤ p.2.hi)) = true) :
+    RangesOk ρ dbl rng := by
+  intro p hp
+  apply hasRange
+  exact of_decide_eq_true (List.all_eq_true.mp h p hp)
+
 theorem hasGap (x y : Option Rat) (d : Rat)
     (h : x = some (x.getD 0) ∧ y = some (y.getD 0) ∧ (x.getD 0 - y.getD 0).abs ≤ d) :
     ∃ v w, x = some v ∧ y = some w ∧ (v - w).abs ≤ d := ⟨_, _, h⟩

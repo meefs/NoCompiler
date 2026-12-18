@@ -37,6 +37,19 @@ theorem vector_result (op : VectorOp) (s : Arm64.State) (hs : s.status = .Runnin
   case simdAcrossLanes q u size opc rn rd _ => exact across_result s hs q u size opc rn rd
   case simdThreeSame q u size rm opc rn rd _ => exact three_same_result s hs q u size rm opc rn rd
   case simdImmShift => exact immediate_shift_result s hs _ _ _ _ _ _ _
+  case simdTwoRegMisc q u size opc rn rd _ =>
+    by_cases hc : simdFpCvt64Ok u size opc = true
+    · simp only [VectorOp.eval, NoCompiler.ISA.AArch64.exec, hc, ite_true, vectorInput,
+        vectorResult, Arm64.State.readVReg128, Arm64.State.writeVReg128,
+        Arm64.State.orFpsr, Arm64.State.advancePC, hs]
+    · simp only [VectorOp.eval, NoCompiler.ISA.AArch64.exec, hc, ite_false, Arm64.execInstWithSvc,
+        vectorInput, Arm64.State.readVReg128, Arm64.State.writeVReg128,
+        Arm64.State.orFpsr, Arm64.State.advancePC, Arm64.applySimdSatResult, hs]
+      simp only [vectorResult, Arm64.State.advancePC, hs, ↓reduceIte]
+      cases u <;> cases q <;> simp only [Bool.not_false, Bool.not_true, Bool.false_and,
+        Bool.true_and, Bool.and_false, Bool.and_true, Bool.false_eq_true, ↓reduceIte]
+      all_goals repeat' (first | rfl | (split <;> try simp_all only
+        [vectorResult, Arm64.State.advancePC, ↓reduceIte, Arm64.ExecStatus.noConfusion]))
   all_goals
     simp only [VectorOp.eval, NoCompiler.ISA.AArch64.exec, Arm64.execInstWithSvc, vectorInput,
       Arm64.State.readVReg128, Arm64.State.readVReg64, Arm64.State.readVReg32,
@@ -54,9 +67,4 @@ theorem vector_result (op : VectorOp) (s : Arm64.State) (hs : s.status = .Runnin
     all_goals repeat' (first | rfl | (split <;> try simp_all only
       [vectorResult, Arm64.State.advancePC, ↓reduceIte, Arm64.ExecStatus.noConfusion]))
 
-  case simdTwoRegMisc q u size opc rn rd _ =>
-    cases u <;> cases q <;> simp only [Bool.not_false, Bool.not_true, Bool.false_and,
-      Bool.true_and, Bool.and_false, Bool.and_true, Bool.false_eq_true, ↓reduceIte]
-    all_goals repeat' (first | rfl | (split <;> try simp_all only
-      [vectorResult, Arm64.State.advancePC, ↓reduceIte, Arm64.ExecStatus.noConfusion]))
 end NoCompiler.ISA.AArch64.Lowering

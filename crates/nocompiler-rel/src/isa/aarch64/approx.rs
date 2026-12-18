@@ -20,6 +20,7 @@ use crate::equivalence::{Opts, Side};
 pub struct ApproxArgs {
     pub contract_file: Option<String>,
     pub(crate) witness: Option<Witness>,
+    pub(crate) stack_disjoint: Vec<String>,
     pub(crate) exact_outputs: Option<Vec<u8>>,
     /// The absolute error bound.
     pub eps: String,
@@ -1036,6 +1037,7 @@ pub fn spec(a: &ApproxArgs) -> Result<String, String> {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Witness {
     valuation: Vec<u64>,
+    sp: Option<u64>,
     gpr: Vec<(u8, u64)>,
     simd: Vec<(u8, u64, u64)>,
     bytes: Vec<(u64, u8)>,
@@ -1064,6 +1066,9 @@ impl Witness {
             mem = format!("({mem}.write8 {address}#64 {byte}#8)");
         }
         let mut state = format!("({{ pc := eL, mem := {mem} }} : Arm64.State)");
+        if let Some(sp) = self.sp {
+            state = format!("({state}.writeReg64 .sp {sp}#64)");
+        }
         for &(r, v) in &gpr {
             if r >= 31 {
                 return Err("expected witness x0..x30".into());
@@ -1110,6 +1115,47 @@ struct FpSpec {
     array_output: Option<String>,
     trip: Option<String>,
     trip_multiple: Option<u64>,
+    stack_disjoint: Option<StackDisjoint>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StackDisjoint {
+    stack_bytes: u64,
+    buffers: Vec<StackBuffer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StackBuffer {
+    register: String,
+    bytes: u64,
+}
+
+impl StackDisjoint {
+    fn predicates(&self) -> Result<Vec<String>, String> {
+        if self.stack_bytes == 0 || self.buffers.is_empty() {
+            return Err("stack_disjoint requires a nonempty stack and buffers".into());
+        }
+        let mut pre = vec![addr(&format!("{} <=u sp", self.stack_bytes))?];
+        for buffer in &self.buffers {
+            let r = xreg(&buffer.register)?;
+            let total = self
+                .stack_bytes
+                .checked_add(buffer.bytes)
+                .filter(|_| buffer.bytes > 0)
+                .ok_or("invalid stack_disjoint buffer size")?;
+            pre.push(addr(&format!(
+                "x{r} <=u {}",
+                0u64.wrapping_sub(buffer.bytes)
+            ))?);
+            pre.push(addr(&format!(
+                "x{r} - sp <=u {}",
+                0u64.wrapping_sub(total)
+            ))?);
+        }
+        Ok(pre)
+    }
 }
 
 impl FpSpec {
@@ -1179,6 +1225,7 @@ fn read_contract(
     l: &Side,
     res: &mut Map<String, Value>,
 ) -> Result<Vec<String>, String> {
+    let mut stack_disjoint = Vec::new();
     let src = if let Some(path) = &a.contract_file {
         if !crate::deployment::image::is_elf_pair(&o.left, &o.right)
             || [&o.left, &o.right]
@@ -1201,7 +1248,12 @@ fn read_contract(
         }
         let c: ElfContract = serde_json::from_slice(&data).map_err(|e| format!("{path}: {e}"))?;
         let options = match (c.spec, c.options) {
-            (Some(spec), None) => spec.declaration()?,
+            (Some(mut spec), None) => {
+                if let Some(stack) = spec.stack_disjoint.take() {
+                    stack_disjoint = stack.predicates()?;
+                }
+                spec.declaration()?
+            }
             (None, Some(legacy)) => legacy,
             _ => return Err("expected exactly one of spec or legacy options".into()),
         };
@@ -1224,6 +1276,7 @@ fn read_contract(
         std::fs::read_to_string(&l.src).map_err(|e| format!("{}: {e}", l.src))?
     };
     let options = contract(a, &src, &l.func)?;
+    a.stack_disjoint = stack_disjoint;
     if !options.is_empty() {
         if o.zone.unwrap_or(0) != 0
             || (o.outs.is_some()
@@ -1388,6 +1441,7 @@ pub fn run(
             assumptions.push(format!("arrays read are {o} or disjoint from it"));
         }
     }
+    assumptions.extend(a.stack_disjoint.iter().cloned());
     res.insert("assumptions".into(), json!(assumptions));
     let spec = match spec(a) {
         Ok(s) => s,
@@ -1397,7 +1451,7 @@ pub fn run(
             return Ok(2);
         }
     };
-    let mut pre = Vec::new();
+    let mut pre = a.stack_disjoint.clone();
     // the trip count at most N (as in the loop's `ALoop.Pre`, for a signed exit test: the vector
     // side's, a map loop's empty case) and a multiple of `--fp-trip-multiple` (the specification's,
     // never the lanes')
@@ -1878,6 +1932,29 @@ theorem total_approx : {prefix}∀ (T : Typed.TokEnv) (s : Arm64.State) (a : Log
 #[cfg(test)]
 mod tests {
     use super::rat;
+
+    #[test]
+    fn stack_disjoint_contract_checks_sizes_and_registers() {
+        let parse = |text| {
+            serde_json::from_str::<super::StackDisjoint>(text)
+                .unwrap()
+                .predicates()
+        };
+        assert_eq!(
+            parse(r#"{"stack_bytes":16,"buffers":[{"register":"x0","bytes":128}]}"#)
+                .unwrap()
+                .len(),
+            3
+        );
+        for invalid in [
+            r#"{"stack_bytes":0,"buffers":[{"register":"x0","bytes":128}]}"#,
+            r#"{"stack_bytes":16,"buffers":[{"register":"sp","bytes":128}]}"#,
+            r#"{"stack_bytes":16,"buffers":[{"register":"x0","bytes":0}]}"#,
+            r#"{"stack_bytes":16,"buffers":[{"register":"x0","bytes":18446744073709551615}]}"#,
+        ] {
+            assert!(parse(invalid).is_err());
+        }
+    }
 
     #[test]
     fn fixed_claim_cannot_be_relaxed() {
