@@ -671,6 +671,7 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     if let Some(cond) = mn
         .strip_prefix("mov")
         .or_else(|| mn.strip_prefix("pop"))
+        .or_else(|| mn.strip_prefix("rsb"))
         .filter(|suffix| suffix.len() == 2)
         .and_then(Cond::parse)
         .filter(|&cond| cond != Cond::Al)
@@ -678,6 +679,9 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         return match parse_instr(&mn[..3], rest)? {
             instr @ (Instr::MovImm { .. }
             | Instr::MovReg { .. }
+            | Instr::RsbImm {
+                set_flags: false, ..
+            }
             | Instr::Pop { pop_pc: true, .. }) => Ok(Instr::Predicated {
                 cond,
                 instr: Box::new(instr),

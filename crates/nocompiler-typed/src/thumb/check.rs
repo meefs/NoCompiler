@@ -117,7 +117,7 @@ fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formu
     }
 }
 
-/// IT blocks: each instruction an `it` covers is a predicated `mov` with the block's condition
+/// IT blocks: each instruction an `it` covers has the block's condition
 /// for its slot, no predicated instruction stands outside a block, and no edge enters a block
 /// except from its `it`. Then the checker's split of a predicated instruction into a taken and a
 /// skipped edge is the Lean checker's IT tracking (`Ty.it`).
@@ -148,6 +148,9 @@ fn check_it_blocks(func: &Func, successors: &[Vec<usize>]) -> Result<(), CheckEr
                         set_flags: false,
                         ..
                     } | Instr::MovReg {
+                        set_flags: false,
+                        ..
+                    } | Instr::RsbImm {
                         set_flags: false,
                         ..
                     }
@@ -1588,7 +1591,7 @@ pub(super) fn function(
                     }
                     Instr::It { .. } | Instr::Nop => {}
                     Instr::Predicated { cond, instr } => {
-                        // Taken: the move with the condition's fact; skipped: the state with the
+                        // Taken: the update with the condition's fact; skipped: the state with the
                         // negated fact. Both continue at the next instruction (flags unchanged).
                         let (rd, value) = match **instr {
                             Instr::MovImm { rd, imm, .. } => {
@@ -1597,6 +1600,12 @@ pub(super) fn function(
                             Instr::MovReg { rd, rm, .. } if rm < SP => {
                                 (rd, state.regs.get(&rm).cloned())
                             }
+                            Instr::RsbImm {
+                                rd,
+                                rn,
+                                set_flags: false,
+                                ..
+                            } if rn < SP => (rd, Some(Lin::var(names.fresh("x")))),
                             _ => (PC, None),
                         };
                         let value = value.filter(|_| rd < SP).ok_or_else(|| {
@@ -1673,6 +1682,10 @@ pub(super) fn function(
                                     left: left.clone(),
                                     right: right.clone(),
                                 });
+                    }
+                    Instr::CmnImm { .. } | Instr::CmnReg { .. } => {
+                        // CMN sets flags from addition, not subtraction.
+                        state.extra = None;
                     }
                     Instr::Load {
                         rt,
