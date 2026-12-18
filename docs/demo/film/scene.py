@@ -913,6 +913,12 @@ def set_fan(i, blk, line, color, alpha):
     f.color = (*color, alpha)
 
 
+def scan_sweep(t):
+    """The agent's scan over the -O3 block: top to bottom and back, smoothly
+    (a sawtooth snapped its head from the last line to the first)."""
+    return 0.5 - 0.5 * math.cos(2 * math.pi * (t - BEAT["ai_scan"]) / 1.4)
+
+
 def update_pair(t):
     b = BEAT
     if not (shot("optimize")[0] <= t < shot("lean")[0] + 1.0):
@@ -942,7 +948,7 @@ def update_pair(t):
              rim_glow=0.2 + 0.7 * pulse(t, b["ai_build"], b["ai_done"], 0.2) + 0.7 * acc, hidden=not vis)
     # the agent scans the -O3 block
     if b["ai_scan"] <= t < b["ai_build"]:
-        u = ((t - b["ai_scan"]) / 0.7) % 1.0
+        u = scan_sweep(t)
         B_O3.bar(0, u * (len(B_O3.lines) - 1), CYAN, 0.6)
     # the bench scans both, line by line
     if b["pair_scan"] <= t < b["equiv"]:
@@ -1187,7 +1193,7 @@ def update_agent(t):
     target = None
     beam = 0.0
     if b["ai_scan"] <= t < b["ai_build"]:
-        u = ((t - b["ai_scan"]) / 0.7) % 1.0
+        u = scan_sweep(t)
         target = B_O3.face_point(u * (len(B_O3.lines) - 1))
         beam = pulse(t, b["ai_scan"] + 0.1, b["ai_build"] - 0.15, 0.15)
     elif b["ai_build"] <= t < b["ai_done"]:
