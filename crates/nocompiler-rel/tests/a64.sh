@@ -47,9 +47,9 @@ run() {
     v=$(printf '%s' "$j" | jq -r '.verdict // "none"' 2> /dev/null)
     p=$(printf '%s' "$j" | jq -r '.proof // "-"' 2> /dev/null)
     local got=$v
-    if [ "$v" = accept ] && [ "$p" != partial ] && [ "$p" != total ] && [ "$p" != total-left ] && [ "$p" != approx-partial ] && [ "$p" != approx-total ]; then got="accept-unproved"; fi
+    if [ "$v" = accept ] && [ "$p" != partial ] && [ "$p" != total ] && [ "$p" != total-left ] && [ "$p" != approx-partial ] && [ "$p" != approx-total ] && [ "$p" != approx-perturbation-partial ] && [ "$p" != approx-perturbation-total ]; then got="accept-unproved"; fi
     # `approx-total`: accepted with the typed total theorem (ApproxSig.lean, approx_of_sig)
-    if [ "$expect" = approx-total ] && [ "$v" = accept ] && [ "$p" = approx-total ]; then got=approx-total; fi
+    if [ "$v" = accept ] && [[ "$expect" == approx-* ]] && [ "$p" = "$expect" ]; then got=$p; fi
     if [ "$got" = "$expect" ]; then
         ok=$((ok + 1))
         echo "ok   $name: $got ($p, $((SECONDS - t0)) s)"
@@ -373,9 +373,9 @@ VRDOT=(--outs "" --fp32 --fp-out x3 --fp-trip x2:1000 --fp-array x0:1 --fp-array
 run accept fp_vdot_l.s:dotf fp_vrdot_r.s:dotrem --approx 0.25 "${VRDOT[@]}"
 run reject fp_vdot_l.s:dotf fp_vrdot_r.s:dotrem --approx 0.2 "${VRDOT[@]}"
 run reject fp_vdot_l.s:dotf fp_vrdot_r.s:dotrembad --approx 1 "${VRDOT[@]}"
-# the accumulator initialised from a .rodata constant pool (+0, -0): assumed from the image
-# (rodata_zeros); a pool holding 1.0 rejected
-run accept fp_vdot_l.s:dotf fp_vpool_r.s:dotpool --approx 0.25 "${VRDOT[@]}"
+# An assembly pair has no loader premise connecting .rodata to the entry
+# memory. Both pool contents must be rejected without this binding.
+run reject fp_vdot_l.s:dotf fp_vpool_r.s:dotpool --approx 0.25 "${VRDOT[@]}"
 run reject fp_vdot_l.s:dotf fp_vpool_r.s:dotpoolbad --approx 1 "${VRDOT[@]}"
 # with a .4s loop: four lanes merged (bound 0.49)
 run accept fp_vdot_l.s:dotf fp_vrdot_r.s:dotrem4 --approx 0.5 "${VRDOT[@]/1:2/1:4}"
@@ -385,18 +385,18 @@ run accept fp_vdot_l.s:dotf fp_vrdot_r.s:dotu2 --approx 0.13 --outs "" --fp32 --
     --fp-array x0:1 --fp-array x1:1 --fp-unroll 2
 run reject fp_vdot_l.s:dotf fp_vrdot_r.s:dotu2bad --approx 1 --outs "" --fp32 --fp-out x3 --fp-trip x2:1000 \
     --fp-array x0:1 --fp-array x1:1 --fp-unroll 2
-# the sum divided by the count (CMSIS's arm_mean_f32: `ucvtf s1, w1; fdiv`, a count from 1 to N
-# assumed): the accumulators' difference through the division by the same count (pairOutL), the
-# loop counting down a copy of n (ctrL); the count n + 1 on the right rejected
+# The original domain includes n = 0. The mean divides zero by zero in
+# that case, so even self-comparison cannot satisfy the finite FP output
+# condition. Never infer a positive lower bound from the conversion.
 MEAN=(--outs "" --fp32 --fp-out x2 --fp-trip x1:1000 --fp-array x0:1)
-run accept fp_mean_l.s:meanf fp_mean_l.s:meanf --approx 0.25 "${MEAN[@]}"
+run reject fp_mean_l.s:meanf fp_mean_l.s:meanf --approx 0.25 "${MEAN[@]}"
 run reject fp_mean_l.s:meanf fp_mean_r.s:meanbad --approx 1 "${MEAN[@]}"
 # clang -O3/-O2 forms (the remainder loop branching back to the exit block, a `ret` ending the
 # path: no loop there): unrolled twice with the pointer one element ahead, and a .2s accumulator
 # merged before the division (pairOutD: the numerators' bound, then the division); the second
 # element's load one element too far rejected
-run accept fp_mean_l.s:meanf fp_mean_u.s:meanu2 --approx 0.13 "${MEAN[@]}" --fp-unroll 2
-run accept fp_mean_l.s:meanf fp_mean_u.s:meanv2 --approx 0.25 "${MEAN[@]}" --fp-lanes 1:2
+run reject fp_mean_l.s:meanf fp_mean_u.s:meanu2 --approx 0.13 "${MEAN[@]}" --fp-unroll 2
+run reject fp_mean_l.s:meanf fp_mean_u.s:meanv2 --approx 0.25 "${MEAN[@]}" --fp-lanes 1:2
 run reject fp_mean_l.s:meanf fp_mean_u.s:meanv2 --approx 0.2 "${MEAN[@]}" --fp-lanes 1:2
 run reject fp_mean_l.s:meanf fp_mean_u.s:meanu2bad --approx 1 "${MEAN[@]}" --fp-unroll 2
 # two .4s accumulators (clang -O3): eight lanes merged before the remainder
@@ -461,12 +461,17 @@ run approx-total fp_typed_t.s:dotf fp_typed_r.s:dotf --outs "" --approx 1e-2
 run cert-error fp_typed_t.s:dotf fp_typed_r.s:dotf --outs "" --approx 1e-2 --fp-array x0:2
 # x / d against x · (1 / d) with the contract's refinement types x: f32[-1,1], d: f32[0.5,1]
 # (recipCongr: bound 3.6e-7); below the bound, and with d: f32[-1,1] (0 in range), rejected
+# Source contracts are closed to additional CLI constraints, even for a new operand.
+run cert-error fp_recip_l.s:recip fp_recip_r.s:recip --target aarch64 --outs "" --approx 1e-6 --fp-in s2:0
+for empty in 0.1..0.1 2^-1100..2^-1099; do
+    run cert-error fp_lip_l.s:g fp_lip_r.s:g --target aarch64 --outs "" --approx 1 --fp-out d0 --fp-in "d0:$empty"
+done
 run approx-total fp_recip_l.s:recip fp_recip_r.s:recip --target aarch64 --outs "" --approx 1e-6
-run reject fp_recip_l.s:recip fp_recip_r.s:recip --target aarch64 --outs "" --approx 3e-7
+run cert-error fp_recip_l.s:recip fp_recip_r.s:recip --target aarch64 --outs "" --approx 3e-7
 run reject fp_recip_z.s:recip fp_recip_r.s:recip --target aarch64 --outs "" --approx 1
 # a Lipschitz-style contract: g against g on a perturbed argument (|d0 - d1| <= 1/1000, lipDiff:
 # bound 5e-3 = K·δ, K = 5); below it, and without the gap, rejected
-run accept fp_lip_l.s:g fp_lip_r.s:g --target aarch64 --outs "" --fp-out d0 \
+run approx-perturbation-partial fp_lip_l.s:g fp_lip_r.s:g --target aarch64 --outs "" --fp-out d0 \
     --fp-in d0:-1..1 --fp-in d1:-1..1 --fp-near d0:d1:1/1000 --approx 1e-2
 run reject fp_lip_l.s:g fp_lip_r.s:g --target aarch64 --outs "" --fp-out d0 \
     --fp-in d0:-1..1 --fp-in d1:-1..1 --fp-near d0:d1:1/1000 --approx 4e-3

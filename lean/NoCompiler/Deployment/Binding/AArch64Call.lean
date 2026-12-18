@@ -147,4 +147,23 @@ theorem placedTerminal {base target : Word} {left right : Array (BitVec 32)} {de
   intro u v leftRun rightRun
   exact checked u v leftRun (sameDom ▸ rightRun)
 
+/-- A checked canonical prefix and its terminal call preserve the input SIMD state and FPSR. -/
+theorem terminalPreservesVector {base target : Word} {words : Array (BitVec 32)} {delta : BitVec 28}
+    {s result : Arm64.State}
+    (checked : AArch64Canonical.checkedWords words = true) (fit : words.size * 4 < 2^64)
+    (outsideTarget : ¬ (callDomain base words.size).mem target)
+    (align : delta &&& 3 = 0)
+    (reaches : callAddress base words.size + delta.signExtend 64 = target)
+    (run : Rel.Run (callImage base words delta) (callDomain base words.size) s result) :
+    result.vregs = s.vregs ∧ result.fpsr = s.fpsr := by
+  have outsideBody : ¬ (AArch64Canonical.dom base words).mem (callAddress base words.size) := by
+    simp only [AArch64Canonical.dom, Machine.Dom.mem, List.any_cons, List.any_nil,
+      Bool.or_false, decide_eq_true_eq, callOffset fit, Nat.lt_irrefl, not_false_eq_true]
+  obtain ⟨middle, prefixRun, endState⟩ := Link.AArch64Call.splitCallRun
+    (callDomainIn base words) outsideBody outsideTarget (fun _ => prefixFetch)
+    (terminalFetch fit) align reaches run
+  have inherited := AArch64Canonical.runPreservesVector checked prefixRun
+  rw [endState]
+  split <;> exact inherited
+
 end NoCompiler.Deployment.Binding.AArch64Call

@@ -10,6 +10,7 @@ import NoCompiler.Rel.Checker.Gen.Reason
 import NoCompiler.Rel.Checker.Gen.Observe
 import NoCompiler.Rel.Checker.Gen.InferPoints
 import NoCompiler.Rel.Checker.Gen.Sound
+import NoCompiler.Rel.Checker.Gen.Segment
 import NoCompiler.Rel.Checker.Gen.Frame
 import NoCompiler.Rel.Checker.Gen.Progress
 import NoCompiler.Rel.Checker.Smt
@@ -17,6 +18,7 @@ import NoCompiler.Rel.Checker.TypeGuided
 import NoCompiler.Rel.Checker.TypeView
 import NoCompiler.Rel.Checker.TypedPointView
 import NoCompiler.Rel.Symbolic.Arithmetic.Decide
+import NoCompiler.Rel.Symbolic.Arithmetic.BitCount
 import NoCompiler.Rel.Symbolic.DagNMath
 import NoCompiler.Rel.Symbolic.Exec
 import NoCompiler.Rel.Symbolic.HandGoal

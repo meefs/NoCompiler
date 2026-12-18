@@ -5,7 +5,7 @@ pre r2 <=u 0xfffffff8
 sep r2, 8, sp - 8, 8
 sep r2 + 4, 4, sp - 4, 4
 
-cut L 0x80008f8 R 0x80008f8
+cut L arm_power_q15+0x10 R arm_power_q15+0x10
   vars src n count lo hi
   fact sp <=u 0xffffffff
   fact 8 <=u sp

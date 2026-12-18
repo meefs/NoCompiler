@@ -1,0 +1,201 @@
+outs
+zone 20
+frame 20
+
+cut L arm_mult_q15+0x10 R arm_mult_q15+0x10
+  vars a b dst n count
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L r12 = count
+  R r12 = count
+  L free r4 r5 r6 r7 r14
+  R free r4 r5 r6 r7 r14
+
+cut L arm_mult_q15+0x66 R arm_mult_q15+0x66
+  vars a b dst n
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L free r4 r5 r6 r7 r12 r14
+  R free r4 r5 r6 r7 r12 r14
+
+
+cut L arm_mult_q15+0x32 R arm_mult_q15+0x32
+  vars a b d n c e f g h j
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = d
+  R r2 = d
+  L r3 = n
+  R r3 = n
+  L r4 = c
+  R r4 = c
+  L r5 = e
+  R r5 = e
+  L r6 = f
+  R r6 = f
+  L r7 = g
+  R r7 = g
+  L r12 = h
+  R r12 = h
+  L r14 = j
+  R r14 = j
+
+cut L arm_mult_q15+0x48 R arm_mult_q15+0x48
+  vars a b d n c e f g h j
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = d
+  R r2 = d
+  L r3 = n
+  R r3 = n
+  L r4 = c
+  R r4 = c
+  L r5 = e
+  R r5 = e
+  L r6 = f
+  R r6 = f
+  L r7 = g
+  R r7 = g
+  L r12 = h
+  R r12 = h
+  L r14 = j
+  R r14 = j
+
+cut L arm_mult_q15+0x7c R arm_mult_q15+0x7c
+  vars a b dst n val
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L r7 = val
+  R r7 = val
+  L free r4 r5 r6 r12 r14
+  R free r4 r5 r6 r12 r14
+
+cut L arm_mult_q15+0x82 R arm_mult_q15+0x82
+  vars a b dst n
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L free r4 r5 r6 r7 r12 r14
+  R free r4 r5 r6 r7 r12 r14
+
+cut L arm_mult_q15+0x92 R arm_mult_q15+0x92
+  vars a b dst n val
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L r7 = val
+  R r7 = val
+  L free r4 r5 r6 r12 r14
+  R free r4 r5 r6 r12 r14
+
+cut L arm_mult_q15+0x9a R arm_mult_q15+0x9a
+  vars a b dst n
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L free r4 r5 r6 r7 r12 r14
+  R free r4 r5 r6 r7 r12 r14
+
+cut L arm_mult_q15+0xaa R arm_mult_q15+0xaa
+  vars a b dst n
+  fact sp <=u 0xffffffff
+  fact 20 <=u sp
+  L sp = sp - 20
+  R sp = sp - 20
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  L r0 = a
+  R r0 = a
+  L r1 = b
+  R r1 = b
+  L r2 = dst
+  R r2 = dst
+  L r3 = n
+  R r3 = n
+  L free r4 r5 r6 r7 r12 r14
+  R free r4 r5 r6 r7 r12 r14

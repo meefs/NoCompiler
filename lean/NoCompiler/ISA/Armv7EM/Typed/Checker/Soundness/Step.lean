@@ -905,6 +905,19 @@ theorem CallTransition.toReach {prof : Profile} {c : Code} {f : Fn} {E : Env32} 
     subst u
     exact Core.Reach.done (.inr (tr.resume s2 hDone hFrame))
 
+/-- A checked return is taken only when its IT predicate passes. -/
+def returnOp : Instr → Bool
+  | .bx .. => true
+  | .pop rl _ | .ldm _ rl _ _ => rl.getLsbD 15
+  | _ => false
+
+def exitsAt (c : Code) (s : State) : Bool :=
+  !(s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) &&
+    (c.instr s.pc).any returnOp
+
+def CheckedFlow (c : Code) (D : Dom32) (entry s t : State) : Prop :=
+  if exitsAt c s then t.pc = returnPc (entry.reg Reg4.lr) else InD D t
+
 /-- A local checked transition or a resolved single-step call transition.
     A leaf can only take the first case. -/
 inductive PointProgressWith (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
@@ -912,6 +925,7 @@ inductive PointProgressWith (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D 
   | one (inside : InD D s) {t : State}
       (step : Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t)
       (post : PointPost f E D a t)
+      (flow : CheckedFlow c D E.s0 s t)
   | call (tr : CallTransition prof c f E D resolved a s)
 
 abbrev PointProgress (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
@@ -922,7 +936,7 @@ theorem PointProgressWith.toReach {prof c f E D resolved a s}
     (h : PointProgressWith prof c f E D resolved a s) :
     Reach prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D a) s := by
   cases h with
-  | one hd hs hp => exact Core.Reach.one hd ⟨_, hs⟩ (fun _ ht => Step.det hs ht ▸ hp)
+  | one hd hs hp _ => exact Core.Reach.one hd ⟨_, hs⟩ (fun _ ht => Step.det hs ht ▸ hp)
   | call tr => exact tr.toReach
 
 /-- Lift a single non-call instruction step landing at `k'` with checked edge `f.edgeOk k k' S'`
@@ -933,14 +947,16 @@ theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hk : k < f.size) (hd : InD D s)
     (hstep : Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s s')
+    (hD : Machine.Dom.sub [(f.entry,f.byteSize)] D) (localPc : exitsAt c s = false)
     (hpc' : s'.pc = f.pcOf k') (hholds' : Holds f E S' s' ι')
     (hlow : ∀ x < f.fresh, ι' x = ι x)
     (hedge : f.edgeOk k k' S' = true) :
     PointProgressWith prof c f E D resolved (k, ι) s := by
-  refine .one hd hstep ?_
   obtain ⟨hk', S'', ι'', hS'', hholds'', hrk⟩ := edgeOk_sound sf he hpre hk hholds' hedge
   rw [rank_congr sf hlow] at hrk
-  exact .inr ⟨(k', ι''), ⟨hk', hpc', S'', hS'', hholds''⟩, hrk⟩
+  refine .one hd hstep (.inr ⟨(k', ι''), ⟨hk', hpc', S'', hS'', hholds''⟩, hrk⟩) ?_
+  simp only [CheckedFlow, localPc, Bool.false_eq_true, ↓reduceIte]
+  exact ⟨by rw [hpc']; exact hD _ (pcOf_mem sf hk'), hholds'.live⟩
 
 /-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into a local checked transition. -/
 theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
@@ -949,11 +965,12 @@ theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hd : InD D s)
     (hstep : Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s s')
+    (returning : exitsAt c s = true)
     (hpc' : s'.pc = returnPc (E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.lr)) (hit' : s'.itState = 0#8)
     (hholds' : Holds f E S s' ι')
     (hret : f.retOk S = true) :
     PointProgressWith prof c f E D resolved (k, ι) s := by
-  refine .one hd hstep ?_
+  refine .one hd hstep ?_ (by simpa [CheckedFlow, returning] using hpc')
   obtain ⟨hpres, hpost⟩ := retOk_sound sf he hpre hholds' hret
   refine .inl ⟨?_, ⟨hholds'.live, hpc', hit', hpres, hpost⟩, hholds'.frame⟩
   intro ⟨hmem, _⟩

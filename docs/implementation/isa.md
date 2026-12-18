@@ -141,7 +141,7 @@ and the typed checker accepts an SP write only of a value it proves a multiple o
 
 ### 3.2 Not in the model (no step)
 
-- RRX, TEQ, ADC/SBC with an immediate;
+- RRX, TEQ, SBC with an immediate;
 - DSP instructions beyond the modelled ones (APSR.GE is not modelled);
 - division by zero, unaligned loads and stores;
 - floating point, system instructions, exceptions and `EXC_RETURN`;

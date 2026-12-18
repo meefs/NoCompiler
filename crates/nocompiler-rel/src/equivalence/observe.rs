@@ -246,6 +246,7 @@ pub fn exit_reason(res: &Map<String, Value>, code: u8) -> String {
     let get = |k: &str| res.get(k).and_then(Value::as_str).unwrap_or_default();
     match (get("status"), get("verdict"), code) {
         ("proved", _, _) => "proved".into(),
+        (s @ ("function-proved" | "region-proved" | "unchanged"), _, 0) => s.into(),
         (_, "timeout", _) => "timeout at stage 1".into(),
         (_, "not-proved", _) => format!(
             "not proved at stage 2 ({})",

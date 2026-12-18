@@ -88,7 +88,9 @@ lowered AArch64 step the context checker uses (`Ctx.step`). From `main` entered 
 one of the patched program's, and conditional total refinement holds; the two ends are related by
 `Rel`. A run finishes when it leaves `.text` (a call into libc through the PLT, `main`'s tail call
 returning into libc) or the process stops. Outside `.text` the related states are the same but
-x9, x10 and crc32's bytes (`rel_out`).
+x9, x10 and crc32's bytes (`rel_out`). Given an original execution proved total
+up to this boundary, `unzip_text_total` gives `Core.TotalRefine` for the same
+two executions. It uses the same reachable-state hypotheses `Hyps`.
 
 `gen/ctx.py` builds the table from the two files: for each of the 25 214 shared pcs, which
 registers may differ there (only x9 and x10: after crc32 returns, and where libc may enter `.text`, below), and for the 406 dynamic jumps

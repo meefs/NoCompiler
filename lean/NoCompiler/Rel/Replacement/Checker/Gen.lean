@@ -143,6 +143,30 @@ theorem regionRefines_of_gen (hI : Sym M I) (hdec : DecSound dec)
   exact ⟨fun _ l r _ hl hr => checkWith_sound_split hI hdec hck hpc hlive hxi hL hR hok ht hpre hl hr,
     fun _ => totR t hPR⟩
 
+
+/-- Lift an accepted relational certificate to a function using a typed
+original execution and checked connections at the region boundaries. -/
+theorem totalRefineFunction_of_gen (hI : Sym M I) (hdec : DecSound dec)
+    (hck : checkWith I dec keep cL DL eL cR DR eR X = true)
+    {PreR wholeL wholeR prefixL prefixR : M.S → Prop}
+    {obs : M.S → M.S → Prop} {s t : M.S}
+    (totR : ∀ u, PreR u → Core.Exec (M.step cR) (M.inD DR) (fun _ => True) u)
+    (prefixInL : ∀ u, prefixL u → wholeL u)
+    (prefixInR : ∀ u, prefixR u → wholeR u)
+    (regionInL : ∀ u, M.inD DL u → wholeL u)
+    (regionInR : ∀ u, M.inD DR u → wholeR u)
+    (detL : Core.Det (M.step cL) wholeL) (detR : Core.Det (M.step cR) wholeR)
+    (original : Core.Exec (M.step cL) wholeL (fun _ => True) s)
+    (matchPrefix : ∀ a, Core.Run (M.step cL) prefixL s a →
+      ∃ b, Core.Run (M.step cR) prefixR t b ∧ (genContract keep I X DL DR eL eR PreR).Rin a b)
+    (continuation : ∀ a b l r f,
+      Core.Run (M.step cL) prefixL s a → Core.Run (M.step cR) prefixR t b →
+      (genContract keep I X DL DR eL eR PreR).Rout a b l r → Core.Run (M.step cL) wholeL l f →
+      ∃ g, Core.Run (M.step cR) wholeR r g ∧ obs f g) :
+    Core.TotalRefine (M.step cL) (M.step cR) wholeL wholeR obs s t :=
+  (regionRefines_of_gen hI hdec hck totR).totalRefineFunction
+    prefixInL prefixInR regionInL regionInR detL detR original matchPrefix continuation
+
 end
 
 end NoCompiler.Rel.Gen

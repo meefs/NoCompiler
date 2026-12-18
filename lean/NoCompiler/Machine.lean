@@ -11,6 +11,8 @@ import NoCompiler.Machine.MOp.Frame
 import NoCompiler.Machine.MOp.AccessTrace
 import NoCompiler.Machine.Lowering
 import NoCompiler.Machine.Bytes
+import NoCompiler.Machine.Bytes.LittleEndian
+import NoCompiler.Machine.Bytes.Packed
 import NoCompiler.Machine.BytesMul
 import NoCompiler.Machine.Memory.NoWrap
 import NoCompiler.Machine.Memory.Lemmas

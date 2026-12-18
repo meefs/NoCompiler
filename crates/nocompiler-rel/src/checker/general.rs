@@ -82,7 +82,7 @@ pub(crate) fn rel_line<'a>(out: &'a str, key: &str) -> Option<&'a str> {
 pub(crate) enum GoalProof {
     /// `(proof lean FILE THEOREM)`.
     Named(String, String),
-    /// By a tactic of GOAL_TACTICS: the theorem's text (`RelGoal.NAME`) and the tactic.
+    /// By a tactic of GOAL_TACTICS: the compiled module import and the tactic.
     Auto(String, String),
     /// Not proved (assumed by the checker): the tactics' reasons.
     Open(Vec<String>),
@@ -131,6 +131,9 @@ pub(crate) fn auto_goal(
     } else {
         AxiomPolicy::Native(&["bv_decide"])
     };
+    let key = format!("{:x}", Sha256::digest(format!("{name}\n{lits}\n{kernel}")));
+    let module_root = tmp.join("hand");
+    std::fs::create_dir_all(&module_root).map_err(|e| e.to_string())?;
     Ok(
         match auto_prove(
             &format!("RelGoal.{name}"),
@@ -138,8 +141,9 @@ pub(crate) fn auto_goal(
             &GOAL_IMPORTS,
             tactics,
             policy,
-            &format!("goal_{name}"),
-            tmp,
+            &format!("NcAutoGoal_{key}"),
+            &module_root,
+            true,
         )? {
             Ok((thm, tac)) => GoalProof::Auto(thm, tac),
             Err(why) => GoalProof::Open(why),
@@ -172,22 +176,145 @@ pub(crate) fn load_goals_from(f: &Path, kernel: bool, tmp: &Path) -> Result<Vec<
             found: None,
         });
     }
+    audit_named(&out, kernel, tmp)?;
     Ok(out)
 }
 
-/// The header with the goals: the proof files (each in a namespace of its own, their imports at
-/// the top) and the tactic proofs, then per goal `hg_NAME` (its literals) and, for a proved goal,
-/// `hg_NAME_ok : HandGoal hg_NAME := PROOF` (Lean checks that the named theorem states this
-/// goal), `hand : HandRefs` (all goals), and `hand_ok : HandOk hand` when every goal is proved.
-pub(crate) fn goals_head(head: &str, goals: &[GoalItem]) -> Result<String, String> {
-    goals_head_in(head, goals, "RelCheck")
+/// Keep submitted code in its own module even during local search.
+fn audit_named(goals: &[GoalItem], kernel: bool, tmp: &Path) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut refs = Vec::new();
+    let mut lits = Vec::new();
+    for g in goals {
+        if let GoalProof::Named(file, thm) = &g.proof {
+            let index = files.iter().position(|f| f == file).unwrap_or_else(|| {
+                files.push(file.clone());
+                files.len() - 1
+            });
+            refs.push(format!("@RelGoalProof{index}.{thm}"));
+            lits.push(g.lits.as_str());
+        }
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut imports = String::from("import NoCompiler.Rel.Symbolic.HandGoal\n");
+    let mut bodies = String::new();
+    for (i, f) in files.iter().enumerate() {
+        let src = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        bodies.push_str(&format!(
+            "namespace RelGoalProof{i}\nopen NoCompiler NoCompiler.Rel\n"
+        ));
+        for line in src.lines() {
+            let t = line.trim();
+            if t.starts_with("import ") {
+                imports.push_str(line);
+                imports.push('\n');
+            } else if let Some(item) = t.strip_prefix("hand_goal ") {
+                let (name, body) = item
+                    .split_once(" := ")
+                    .ok_or("expected hand_goal NAME := PROOF")?;
+                for goal in goals {
+                    if matches!(&goal.proof,GoalProof::Named(path,thm) if path == f && thm==name) {
+                        bodies.push_str(&format!(
+                            "theorem {name} : HandGoal {} := {body}\n",
+                            goal.lits
+                        ));
+                    }
+                }
+            } else {
+                bodies.push_str(line);
+                bodies.push('\n');
+            }
+        }
+        bodies.push_str(&format!("end RelGoalProof{i}\n"));
+    }
+    let proof = refs.iter().rev().fold("HandOk.nil".to_string(), |acc, r| {
+        format!("(HandOk.cons ({r}) {acc})")
+    });
+    let statement = format!("HandOk [{}]", lits.join(", "));
+    audit_facts(
+        tmp,
+        &crate::equivalence::lean_dir(),
+        kernel,
+        FactKind::Goal,
+        &format!("{imports}{bodies}"),
+        statement,
+        proof,
+    )?;
+    Ok(())
 }
 
-pub(crate) fn goals_head_in(
-    head: &str,
-    goals: &[GoalItem],
-    namespace: &str,
-) -> Result<String, String> {
+pub(crate) fn independent_audit(kernel: bool) -> bool {
+    kernel || std::env::var_os("NOCOMPILER_AUDIT_HAND").is_some()
+}
+pub(crate) enum FactKind {
+    Goal,
+    Rewrite,
+    CheckRewrite,
+}
+pub(crate) fn audit_facts(
+    tmp: &Path,
+    lean_dir: &Path,
+    kernel: bool,
+    kind: FactKind,
+    source: &str,
+    statement: String,
+    proof: String,
+) -> Result<Vec<String>, String> {
+    use nocompiler_proof::{
+        check::{CheckRequest, ExpectedStatement, check_and_export},
+        report::{Property, Scope, Trust},
+    };
+    let dir = tmp.join("hand/NcCheck");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join("Proof.lean");
+    let (module, defs) = if matches!(kind, FactKind::Goal) {
+        (
+            "NoCompiler.Rel.Symbolic.HandGoal",
+            "open NoCompiler NoCompiler.Rel\nset_option maxRecDepth 200000\nset_option maxHeartbeats 0",
+        )
+    } else {
+        (
+            "NoCompiler.ISA.RV64.Machine",
+            "open NoCompiler NoCompiler.ISA.RV64",
+        )
+    };
+    std::fs::write(
+        &file,
+        format!("{source}\n{defs}\ntheorem submittedGoals : {statement} := {proof}\n"),
+    )
+    .map_err(|e| e.to_string())?;
+    let req = CheckRequest {
+        lean_dir: lean_dir.into(),
+        file,
+        theorem: "submittedGoals".into(),
+        trust: if kernel { Trust::Kernel } else { Trust::Native },
+        expected: Some(ExpectedStatement {
+            imports: vec![module.into()],
+            definitions: defs.into(),
+            statement,
+            artifacts: vec![],
+            property: Property::Equivalence,
+            scope: Scope::Region,
+            target: None,
+            guarantees: Default::default(),
+        }),
+        timeout_secs: None,
+        memory: None,
+    };
+    if !independent_audit(kernel) && !matches!(kind, FactKind::CheckRewrite) {
+        nocompiler_proof::check::compile_dependency(&req, &tmp.join("hand"))?;
+        return Ok(Vec::new());
+    }
+    let report = check_and_export(&req, Some(&dir.join("Proof.olean")));
+    if !report.is_proved() {
+        return Err(format!("hand goal audit failed: {}", report.to_json()));
+    }
+    Ok(report.proof.ok_or("missing audit evidence")?.axioms)
+}
+
+pub(crate) fn goals_head(head: &str, goals: &[GoalItem]) -> Result<String, String> {
     let mut files: Vec<String> = Vec::new();
     for g in goals {
         if let GoalProof::Named(f, _) = &g.proof {
@@ -197,40 +324,15 @@ pub(crate) fn goals_head_in(
         }
     }
     let mut imports: Vec<String> = GOAL_IMPORTS.iter().map(|x| x.to_string()).collect();
-    // the RV64 namespaces exist only in an RV64 module
-    let opens = if head.contains("import NoCompiler.ISA.RV64") {
-        "open NoCompiler NoCompiler.ISA.RV64 NoCompiler.Rel NoCompiler.ISA.RV64.Rel"
-    } else {
-        "open NoCompiler NoCompiler.Rel"
-    };
-    let mut bodies = String::new();
-    for (i, f) in files.iter().enumerate() {
-        let src = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
-        let mut body = String::new();
-        for line in src.lines() {
-            let t = line.trim();
-            if t.starts_with("import ") {
-                if !imports.iter().any(|x| x == t) && !head.contains(&format!("{t}\n")) {
-                    imports.push(t.to_string());
-                }
-            } else {
-                body.push_str(line);
-                body.push('\n');
-            }
-        }
-        bodies.push_str(&format!(
-            "namespace RelGoalProof{i}\n{opens}\n{body}\nend RelGoalProof{i}\n\n"
-        ));
+    if !files.is_empty() {
+        imports.push("import NcCheck.Proof".to_owned());
     }
-    let autos: Vec<&str> = goals
-        .iter()
-        .filter_map(|g| match &g.proof {
-            GoalProof::Auto(thm, _) => Some(thm.as_str()),
-            _ => None,
-        })
-        .collect();
-    if !autos.is_empty() {
-        bodies.push_str(&format!("section\n{opens}\n{}\nend\n\n", autos.join("\n")));
+    for goal in goals {
+        if let GoalProof::Auto(import, _) = &goal.proof
+            && !imports.contains(import)
+        {
+            imports.push(import.clone());
+        }
     }
     let mut defs =
         String::from("\n-- goals proved by hand (docs/implementation/relational-checker.md)\n");
@@ -256,13 +358,7 @@ pub(crate) fn goals_head_in(
         });
         defs += &format!("theorem hand_ok : HandOk hand := {ok}\n");
     }
-    let declaration = format!("namespace {namespace}");
-    let head = if bodies.is_empty() {
-        head.to_string()
-    } else {
-        head.replacen(&declaration, &format!("{bodies}{declaration}"), 1)
-    };
-    Ok(imports.join("\n") + "\n" + &head + &defs)
+    Ok(imports.join("\n") + "\n" + head + &defs)
 }
 
 /// The lemma file with every goal (the given file, then each goal found here as
@@ -371,21 +467,13 @@ impl Gen<'_> {
             );
         } else {
             thms += &format!("\n    @[irreducible] def cert : Cert := {cert}\n\n    ");
-            if !typed && self.goals {
-                thms +=
-                    "theorem rel_ok : checkH codeL DL eL codeR DR eR cert hand = true := by nocompiler_kernel
-    theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
-        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkH_soundU rel_ok hand_ok
-    ";
-            } else if !typed {
-                thms +=
-                    "theorem rel_ok : check codeL DL eL codeR DR eR cert = true := by nocompiler_kernel
-    theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
-        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := check_soundU rel_ok
-    ";
-            }
         }
-        if !typed {
+        if !typed && !o.kernel {
+            thms += &crate::equivalence::path::Path::linked(
+                crate::certificate::Target::Riscv64,
+                self.goals,
+            );
+        } else if !typed {
             thms += &format!(
                 "theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR cert.Pre cert.obs :=
       rel_equiv.noUni (by {dec})
@@ -533,7 +621,14 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         } else {
             PARTIAL_EQUIV
         };
-        let module = format!("{}{thms}\nend RelCheck\n", self.head);
+        let (head, theorem) = typed_placement(
+            o,
+            nocompiler_format::relocatable::Isa::Rv64,
+            &self.head,
+            &mut thms,
+            theorem,
+        )?;
+        let module = format!("{head}{thms}\nend RelCheck\n");
         let module = if o.replacement {
             format!(
                 "import NoCompiler.Rel.Replacement\nimport NoCompiler.ISA.RV64.Rel.Replacement.Spec\n{module}"
@@ -543,15 +638,10 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         };
         let evidence = Evidence {
             theorem,
-            // a native proof's hand-proved goals may use bv_decide
-            policy: if self.goals && !o.kernel {
-                AxiomPolicy::Native(&["native_decide", "bv_decide"])
-            } else {
-                relational_policy(o.kernel)
-            },
+            policy: path_policy(o.kernel, self.goals),
         };
         write(&f2, &evidence.module(&module))?;
-        let lr = run_lean_with_mem(&f2, !o.kernel, None, o.replacement);
+        let (lr, pending) = run_stage2(&f2, !o.kernel, o.replacement, None)?;
         res.insert("kernel_seconds".into(), json!(lr.secs));
         if let Some(c) = rel_cert(&lr.out) {
             match crate::certificate::format_certificate(
@@ -607,6 +697,9 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
             json!(if o.kernel { "kernel" } else { "native" }),
         );
         let good = evidence.accepts(&lr, axioms.as_deref()) && errs.is_empty();
+        if good && let Some(proof) = pending {
+            proof.publish(evidence.theorem, axioms.as_deref().unwrap_or_default(), res)?;
+        }
         if let (false, Some(axioms)) = (o.replacement, &axioms) {
             res.insert("axioms".into(), json!(axioms));
         }
@@ -614,8 +707,8 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
             // an earlier attempt's error (the fast route) does not describe this theorem
             res.remove("error");
         }
-        if good && o.replacement {
-            res.insert("theorem".into(), json!(REPLACEMENT));
+        if good && (o.replacement || o.typed_images.is_some()) {
+            res.insert("theorem".into(), json!(theorem));
         }
         res.insert(
             "proof".into(),
@@ -991,8 +1084,34 @@ pub(crate) fn general(
             // the point types asked about the undecided goals first (`uniAsk`), then every
             // unary candidate (`uniFor`); `REL_UNI_ASK=0`: only the latter (the ablation)
             let ask = sty && nocompiler_typed::toolchain::env_or("REL_UNI_ASK", "1") != "0";
+            // Lean elaborates both branches of an if. Untyped pairs have no
+            // fnL/fnR exports, so omit the signature-dependent code entirely.
+            let ask_stage = if ask {
+                r#"  let ask : Cert → IO (Cert × Bool) := fun (Y0 : Cert) => do
+    let mut Y := prep false Y0
+    let mut ok := false
+    for _ in [0:8] do
+      log.last.set none
+      if chk Y then
+        ok := true
+        break
+      match ← log.last.get with
+      | some ((c, _) :: P) =>
+        -- the undecided condition and the path's conditions (a branch the type refutes)
+        let Z := P.foldl (fun (Z : Cert) (q : Tm × Bool) => uniAsk fnL fnR Z q.1) (uniAsk fnL fnR Y c)
+        if Z.cuts.map (fun (C : Cut) => C.uniL.length + C.uniR.length) == Y.cuts.map (fun (C : Cut) => C.uniL.length + C.uniR.length) then
+          IO.println s!"REL unasked {tmLean c}"
+          break
+        Y := Z
+      | _ => break
+    pure (Y, ok)
+  let r ← if r0.2 then pure r0 else cands.foldlM (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then pure acc else ask Y0) r0
+"#
+            } else {
+                "  let r := r0\n"
+            };
             format!(
-                "let A := {pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, chk Y)) ({base}, false)\n  let r0 := first false\n  let ask : Cert → IO (Cert × Bool) := fun (Y0 : Cert) => do\n    let mut Y := prep false Y0\n    let mut ok := false\n    for _ in [0:8] do\n      log.last.set none\n      if chk Y then\n        ok := true\n        break\n      match ← log.last.get with\n      | some ((c, _) :: P) =>\n        -- the undecided condition and the path's conditions (a branch the type refutes)\n        let Z := P.foldl (fun (Z : Cert) (q : Tm × Bool) => uniAsk fnL fnR Z q.1) (uniAsk fnL fnR Y c)\n        if Z.cuts.map (fun (C : Cut) => C.uniL.length + C.uniR.length) == Y.cuts.map (fun (C : Cut) => C.uniL.length + C.uniR.length) then\n          IO.println s!\"REL unasked {{tmLean c}}\"\n          break\n        Y := Z\n      | _ => break\n    pure (Y, ok)\n  let r ← if r0.2 || !{ask} then pure r0 else cands.foldlM (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then pure acc else ask Y0) r0\n  IO.println s!\"REL uniask {{if r0.2 then \"plain\" else if r.2 then \"asked\" else \"eager\"}}\"\n  let (X, ok) := if r.2 || !{sty} then r else first true\n{}",
+                "let A := {pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, chk Y)) ({base}, false)\n  let r0 := first false\n{ask_stage}  IO.println s!\"REL uniask {{if r0.2 then \"plain\" else if r.2 then \"asked\" else \"eager\"}}\"\n  let (X, ok) := if r.2 || !{sty} then r else first true\n{}",
                 cands.join(", "),
                 if o.kernel {
                     "  let X := if ok then withTableH hand codeL DL eL codeR DR eR X else X"

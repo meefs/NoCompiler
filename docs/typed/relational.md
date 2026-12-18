@@ -53,7 +53,9 @@ and `--export-json` (the same content as data). Rust inference reads the JSON
   16 s), rejected before.
 
 `--no-sty` turns the first two off. Regression pairs: `crates/nocompiler-rel/tests/typed-hints/`
-(`typed-hints.sh`, no Lean).
+(`typed-hints.sh`). The test checks the Rust inference report, proves typed total
+equivalence in Lean with Rust inference, and replays the accepted certificate.
+The negative control must return sampled divergence without typed exports.
 
 ### Measurements (2026-12-15, `equiv prove`, one run each)
 

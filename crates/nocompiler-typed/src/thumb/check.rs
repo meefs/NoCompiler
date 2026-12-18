@@ -1,6 +1,6 @@
 //! Lower the Thumb profile and check it with the shared point walker.
 
-use super::parse::{AddrMode, Cond, Func, Instr, it_conditions};
+use super::parse::{AddrMode, Cond, DspEffect, Func, Instr, it_conditions};
 use crate::checker::cfg::{Step, check_points};
 use crate::checker::diagnostic::{CheckError, Rule};
 use crate::checker::point::{Point, StackSlots, slots_after_write};
@@ -33,6 +33,7 @@ pub(super) type Ty =
 /// The operands of the last comparison, at their 32-bit width.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Compare {
+    pub(super) zero_only: bool,
     pub(super) left: Lin,
     pub(super) right: Lin,
 }
@@ -73,6 +74,9 @@ fn in_word(state: &Ty, base: &[Formula], value: &Lin) -> bool {
 
 fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formula)> {
     let cmp = state.extra.as_ref()?;
+    if cmp.zero_only && !matches!(cond, Cond::Eq | Cond::Ne) {
+        return None;
+    }
     let (a, b) = (&cmp.left, &cmp.right);
     let bounded = in_word(state, base, a) && in_word(state, base, b);
     match cond {
@@ -86,6 +90,18 @@ fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formu
                 equal,
                 cond == Cond::Eq,
             ))
+        }
+        Cond::Lt | Cond::Ge
+            if bounded
+                && [a, b].into_iter().all(|x| {
+                    Formula::lt(x, &Lin::konst(WORD / 2)).is_some_and(|f| entails(state, base, &f))
+                }) =>
+        {
+            Some(if cond == Cond::Lt {
+                (Formula::lt(a, b)?, Formula::le(b, a)?)
+            } else {
+                (Formula::le(b, a)?, Formula::lt(a, b)?)
+            })
         }
         Cond::Cs | Cond::Cc if bounded => Some(if cond == Cond::Cs {
             (Formula::le(b, a)?, Formula::lt(a, b)?)
@@ -120,6 +136,11 @@ fn check_it_blocks(func: &Func, successors: &[Vec<usize>]) -> Result<(), CheckEr
             (Instr::Predicated { cond, instr }, Some((_, slot))) => {
                 if cond != slot {
                     return bad("predicated instruction does not match its IT condition");
+                }
+                if matches!(**instr, Instr::Pop { pop_pc: true, .. })
+                    && !slots.contains_key(&(index + 1))
+                {
+                    continue;
                 }
                 if !matches!(
                     **instr,
@@ -477,7 +498,7 @@ fn stack_block(
     Some(target)
 }
 
-fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
+fn effect(instr: &Instr, state: &Ty, base: &[Formula]) -> Option<(u8, AddSub<u8>)> {
     use Operand::{Immediate, Register, ScaledRegister};
     let (rd, lhs, rhs, subtract) = match *instr {
         Instr::MovImm { rd, imm, .. } => (
@@ -512,6 +533,14 @@ fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
                 None => Register(rm),
                 Some((super::parse::ShiftKind::Lsl, amount)) if *amount < 32 => {
                     ScaledRegister(rm, 1i128 << amount)
+                }
+                Some((super::parse::ShiftKind::Lsr, _))
+                    if state
+                        .regs
+                        .get(&rm)
+                        .is_some_and(|x| equivalent(state, base, x, &Lin::konst(0))) =>
+                {
+                    Immediate(0)
                 }
                 _ => return None,
             };
@@ -1062,6 +1091,11 @@ pub(super) fn function(
     for (index, p) in func.instrs.iter().enumerate() {
         let annotation = match (layout.bodies.get(&index), p.annots.as_slice()) {
             (None, []) => continue,
+            (None, [(_, crate::language::syntax::Annot::Inv(inv))])
+                if !inv.is_loop && inv.decreases.is_none() =>
+            {
+                inv
+            }
             (Some(_), [(_, crate::language::syntax::Annot::Inv(inv))]) if inv.is_loop => inv,
             _ => {
                 return Err(error(
@@ -1077,10 +1111,15 @@ pub(super) fn function(
             .filter(|(var, _)| sig.params.contains(var))
             .map(|(&var, name)| (name.clone(), var))
             .collect::<crate::language::sig::Scope>();
+        for &(reg, var) in &kept {
+            scope
+                .entry(format!("entry_{}", Target::Thumb.reg_name(Reg(reg))))
+                .or_insert(var);
+        }
         let vars = crate::language::sig::bind_point_variables(&annotation.vars, &mut scope, names);
         let (mut facts, measure) = crate::language::sig::point_constraints(annotation, &scope)
             .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
-        if measure.is_none() && !sig.partial {
+        if annotation.is_loop && measure.is_none() && !sig.partial {
             return Err(error(
                 Rule::LoopDecreases,
                 p.line,
@@ -1128,6 +1167,15 @@ pub(super) fn function(
                     )
                 })?;
             wide.insert(offset, binding(slot_binding, &mut facts)?);
+        }
+        // A spilled incoming value remains available in its stack slot.
+        for &(reg, var) in &kept {
+            if reg != SP
+                && wide.values().any(|v| *v == Lin::var(var))
+                && !annotation.regs.iter().any(|r| r.reg.0 == reg)
+            {
+                regs.remove(&reg);
+            }
         }
         let explicit_owned = annotation
             .owns
@@ -1430,7 +1478,22 @@ pub(super) fn function(
                     }
                     Ok(())
                 };
-                match &p.instr {
+                // POP to PC in the final IT slot has two successors. Check
+                // the taken return normally and propagate the skipped state.
+                let (operation, skipped) = match &p.instr {
+                    Instr::Predicated { cond, instr }
+                        if matches!(**instr, Instr::Pop { pop_pc: true, .. }) =>
+                    {
+                        let mut skipped = state.clone();
+                        if let Some((yes, no)) = condition(&state, &base, *cond) {
+                            state.facts.insert(0, yes);
+                            skipped.facts.insert(0, no);
+                        }
+                        (&**instr, Some(skipped))
+                    }
+                    other => (other, None),
+                };
+                match operation {
                     Instr::Bx { rm: LR, cond: None } => {
                         if !state
                             .regs
@@ -1501,7 +1564,10 @@ pub(super) fn function(
                                     "popped pc does not hold the return address",
                                 ));
                             }
-                            return Ok(Step::Return(state));
+                            return Ok(match skipped {
+                                Some(next) => Step::ConditionalReturn(state, index + 1, next),
+                                None => Step::Return(state),
+                            });
                         }
                     }
                     Instr::B { target } => {
@@ -1520,7 +1586,7 @@ pub(super) fn function(
                         });
                         return Ok(conditional_edges(&state, target, index + 1, guards));
                     }
-                    Instr::It { .. } => {}
+                    Instr::It { .. } | Instr::Nop => {}
                     Instr::Predicated { cond, instr } => {
                         // Taken: the move with the condition's fact; skipped: the state with the
                         // negated fact. Both continue at the next instruction (flags unchanged).
@@ -1591,6 +1657,7 @@ pub(super) fn function(
                     }
                     Instr::CmpImm { rn, imm } => {
                         state.extra = state.regs.get(rn).map(|left| Compare {
+                            zero_only: false,
                             left: left.clone(),
                             right: Lin::konst((*imm as i128).rem_euclid(WORD)),
                         });
@@ -1602,6 +1669,7 @@ pub(super) fn function(
                                 .get(rn)
                                 .zip(state.regs.get(rm))
                                 .map(|(left, right)| Compare {
+                                    zero_only: false,
                                     left: left.clone(),
                                     right: right.clone(),
                                 });
@@ -1692,7 +1760,9 @@ pub(super) fn function(
                             state.regs.insert(reg, value);
                         }
                     }
-                    Instr::MulLong { lo, hi } if *lo < SP && *hi < SP && lo != hi => {
+                    Instr::MulLong { lo, hi, .. }
+                        if (*lo < SP || *lo == LR) && (*hi < SP || *hi == LR) && lo != hi =>
+                    {
                         // As the Lean transfer (`wideMultiply`, `writeUnknowns`): two fresh
                         // words in [0, 2^32); the flags are unchanged.
                         for reg in [*lo, *hi] {
@@ -1703,7 +1773,9 @@ pub(super) fn function(
                             state.regs.insert(reg, value);
                         }
                     }
-                    Instr::Strd { rt, rt2, mode } if *rt < SP && *rt2 < SP => {
+                    Instr::Strd { rt, rt2, mode }
+                        if (*rt < SP || *rt == LR) && (*rt2 < SP || *rt2 == LR) =>
+                    {
                         // As the Lean `storeDual`: a word store at the address (4-aligned), one
                         // at address + 4, then the writeback (the base must be neither source).
                         let (address, writeback) = memory_address(&state, &base, mode, *rt)
@@ -1727,7 +1799,104 @@ pub(super) fn function(
                     Instr::PureOp {
                         rd,
                         set_flags,
-                        dsp: false,
+                        shift_imm:
+                            Some((
+                                super::parse::ShiftKind::Lsr | super::parse::ShiftKind::Asr,
+                                rn,
+                                bits,
+                            )),
+                        ..
+                    }
+                    | Instr::PureOp {
+                        rd,
+                        set_flags,
+                        zero_mask: Some((rn, bits)),
+                        ..
+                    } if (*rd < SP || *rd == LR)
+                        && *rn < SP
+                        && state.regs.get(rn).is_some_and(|v| {
+                            in_word(&state, &base, v)
+                                && (!matches!(
+                                    p.instr,
+                                    Instr::PureOp {
+                                        shift_imm: Some((super::parse::ShiftKind::Asr, ..)),
+                                        ..
+                                    }
+                                ) || Formula::lt(v, &Lin::konst(WORD / 2))
+                                    .is_some_and(|f| entails(&state, &base, &f)))
+                        }) =>
+                    {
+                        let n = state.regs[rn].clone();
+                        let q = if matches!(
+                            p.instr,
+                            Instr::PureOp {
+                                shift_imm: Some((super::parse::ShiftKind::Asr, _, 31..)),
+                                ..
+                            }
+                        ) {
+                            Lin::konst(0)
+                        } else {
+                            Lin::var(names.fresh("bits"))
+                        };
+                        let d = 1i128 << *bits;
+                        let mut facts = Formula::unsigned_bounds(&q, WORD).unwrap().to_vec();
+                        let overflow = || error(Rule::Syntax, p.line, "overflow in bit slice");
+                        if matches!(
+                            p.instr,
+                            Instr::PureOp {
+                                shift_imm: Some(_),
+                                ..
+                            }
+                        ) {
+                            let low = q.scale(d).ok_or_else(overflow)?;
+                            facts.push(Formula::le(&low, &n).ok_or_else(overflow)?);
+                            facts.push(
+                                Formula::lt(&n, &low.add_const(d).ok_or_else(overflow)?)
+                                    .ok_or_else(overflow)?,
+                            );
+                            if matches!(
+                                p.instr,
+                                Instr::PureOp {
+                                    shift_imm: Some((super::parse::ShiftKind::Asr, ..)),
+                                    ..
+                                }
+                            ) {
+                                facts.push(
+                                    Formula::lt(&low, &Lin::konst(WORD / 2))
+                                        .ok_or_else(overflow)?,
+                                );
+                            }
+                        } else if matches!(
+                            p.instr,
+                            Instr::PureOp {
+                                clear_mask: true,
+                                ..
+                            }
+                        ) {
+                            facts.push(Formula::Dvd(d, q.clone()));
+                            facts.push(Formula::le(&q, &n).ok_or_else(overflow)?);
+                            facts.push(
+                                Formula::lt(&n, &q.add(&Lin::konst(d)).ok_or_else(overflow)?)
+                                    .ok_or_else(overflow)?,
+                            );
+                        } else {
+                            facts.push(Formula::lt(&q, &Lin::konst(d)).ok_or_else(overflow)?);
+                            facts.push(Formula::Dvd(d, n.sub(&q).ok_or_else(overflow)?));
+                        }
+                        state.facts.splice(0..0, facts);
+                        if *set_flags {
+                            state.extra = Some(Compare {
+                                zero_only: true,
+                                left: q.clone(),
+                                right: Lin::konst(0),
+                            });
+                        }
+                        state.regs.insert(*rd, q);
+                    }
+                    Instr::PureOp {
+                        rd,
+                        set_flags,
+                        dsp: None,
                         shift_imm: Some((kind, rn, amount)),
                         ..
                     } if (*rd < SP || *rd == LR) && *rn < SP => {
@@ -1754,10 +1923,15 @@ pub(super) fn function(
                         }
                         state.regs.insert(*rd, value);
                     }
+                    Instr::Saturate { rd } => {
+                        // Q cannot affect an IT/branch condition. The lowered Lean
+                        // transfer checks both clamp branches and the in-range case.
+                        state.regs.insert(*rd, Lin::var(names.fresh("sat")));
+                    }
                     Instr::PureOp {
                         rd,
                         set_flags,
-                        dsp: false,
+                        dsp: None | Some(DspEffect::Packed),
                         divide: false,
                         ..
                     } if *rd < SP || *rd == LR => {
@@ -1772,7 +1946,7 @@ pub(super) fn function(
                         state.regs.insert(*rd, value);
                     }
                     instr => {
-                        let (dest, lowered) = effect(instr).ok_or_else(|| {
+                        let (dest, lowered) = effect(instr, &state, &base).ok_or_else(|| {
                             error(
                                 Rule::Profile,
                                 p.line,
@@ -1797,6 +1971,18 @@ pub(super) fn function(
                             ));
                         }
                         match instr {
+                            Instr::SubImm {
+                                rn,
+                                imm,
+                                set_flags: true,
+                                ..
+                            } => {
+                                state.extra = state.regs.get(rn).map(|left| Compare {
+                                    zero_only: false,
+                                    left: left.clone(),
+                                    right: Lin::konst((*imm as i128).rem_euclid(WORD)),
+                                });
+                            }
                             Instr::MovImm {
                                 set_flags: true, ..
                             }
@@ -1804,9 +1990,6 @@ pub(super) fn function(
                                 set_flags: true, ..
                             }
                             | Instr::AddImm {
-                                set_flags: true, ..
-                            }
-                            | Instr::SubImm {
                                 set_flags: true, ..
                             }
                             | Instr::AddReg {

@@ -323,6 +323,30 @@ pub fn parse_goals(src: &str, dir: &std::path::Path) -> Result<Vec<Goal>, String
             }
         }
         let lits = lits.ok_or(format!("{name}: (lits …) needed"))?;
+        // This fragment also goes into the independently compiled expected
+        // statement. Accept only generated constructor terms and literals.
+        let ident =
+            |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let token = |x: &str| {
+            matches!(x, "true" | "false")
+                || x.strip_prefix('.').is_some_and(ident)
+                || x.strip_prefix("NoCompiler.")
+                    .is_some_and(|q| q.split('.').all(ident))
+                || (x.starts_with(|c: char| c.is_ascii_digit())
+                    && x.bytes()
+                        .all(|c| c.is_ascii_hexdigit() || matches!(c, b'x' | b'#')))
+        };
+        if !ident(name)
+            || proof
+                .as_ref()
+                .is_some_and(|(_, t)| !t.split('.').all(ident))
+            || !lits
+                .split([' ', '(', ')', '[', ']', ','])
+                .filter(|x| !x.is_empty())
+                .all(token)
+        {
+            return Err(format!("{name}: invalid hand goal syntax"));
+        }
         out.push(Goal {
             name: name.clone(),
             lits,
@@ -628,63 +652,48 @@ thread_local! {
     pub static LEAN_AXIOMS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Have Lean check the claimed proofs (`lake env lean` in `lean_dir`, under an 8 GiB memory cap
-/// when `systemd-run` is available). Marks the lemmas whose proofs Lean accepts; the error
-/// output otherwise.
-pub fn lean_check(lemmas: &mut [Lemma], lean_dir: &std::path::Path) -> Result<(), String> {
+/// Compile named rewrites outside the checker and independently compare
+/// their conjunction with the propositions derived from parsed patterns.
+pub(crate) fn audit_rules(
+    explicit_check: bool,
+    lemmas: &[Lemma],
+    lean_dir: &std::path::Path,
+    tmp: &std::path::Path,
+) -> Result<Vec<String>, String> {
     let Some(text) = lean_check_file(lemmas)? else {
-        return Ok(());
+        return Ok(vec![]);
     };
-    let path = std::env::temp_dir().join(format!("rel_lemmas_{}.lean", std::process::id()));
-    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
-    let capped = std::process::Command::new("systemd-run")
-        .arg("--version")
-        .output()
-        .is_ok();
-    let mut cmd = if capped {
-        let mut c = std::process::Command::new("systemd-run");
-        c.args([
-            "--user",
-            "--scope",
-            "-q",
-            "-p",
-            "MemoryMax=8G",
-            "lake",
-            "env",
-            "lean",
-        ]);
-        c
-    } else {
-        let mut c = std::process::Command::new("lake");
-        c.args(["env", "lean"]);
-        c
-    };
-    let out = cmd
-        .arg(&path)
-        .current_dir(lean_dir)
-        .output()
-        .map_err(|e| format!("lake in {}: {e}", lean_dir.display()))?;
-    let _ = std::fs::remove_file(&path);
-    let msg = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if !out.status.success() || msg.contains("error") || msg.contains("sorry") {
-        return Err(msg);
-    }
-    // the axioms the proofs rest on: Lean prints `'X' depends on axioms: [a, b, …]` per lemma
-    let mut axioms: Vec<String> = Vec::new();
-    for line in msg.lines() {
-        if let Some((_, rest)) = line.split_once("depends on axioms: [") {
-            for a in rest.trim_end_matches(']').split(',') {
-                let a = a.trim().to_string();
-                if !a.is_empty() && !axioms.contains(&a) {
-                    axioms.push(a);
-                }
-            }
+    let mut statement = "True".to_owned();
+    let mut proof = "True.intro".to_owned();
+    for lm in lemmas.iter().rev().filter(|l| l.proof.is_some()) {
+        if std::iter::once(&lm.name)
+            .chain(&lm.vars)
+            .any(|id| id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        {
+            return Err("invalid rewrite identifier".into());
         }
+        statement = format!("({}) ∧ {statement}", lean_prop(lm));
+        proof = format!("And.intro (@RelLemma.{}) ({proof})", lm.name);
     }
+    use crate::checker::general::{FactKind, audit_facts};
+    audit_facts(
+        tmp,
+        lean_dir,
+        nocompiler_proof::axioms::kernel_only(),
+        if explicit_check {
+            FactKind::CheckRewrite
+        } else {
+            FactKind::Rewrite
+        },
+        &text,
+        statement,
+        proof,
+    )
+}
+
+pub fn lean_check(lemmas: &mut [Lemma], lean_dir: &std::path::Path) -> Result<(), String> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let axioms = audit_rules(true, lemmas, lean_dir, tmp.path())?;
     LEAN_AXIOMS.with(|a| *a.borrow_mut() = axioms);
     for lm in lemmas.iter_mut() {
         if lm.proof.is_some() {

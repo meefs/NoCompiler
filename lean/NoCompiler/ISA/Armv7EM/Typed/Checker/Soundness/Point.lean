@@ -181,7 +181,7 @@ theorem PointFrame.checkedStep {a : PointFrame} {prof : Profile} {T : TokEnv32} 
   have sf := structOk_spec hst
   obtain ⟨pt, hat⟩ := point
   cases point_progress_with sf domSub hck entry calls pre prot (itTypesWf_spec sf.itWf) pt s hat with
-  | one _ hs hp =>
+  | one _ hs hp _ =>
     have eq := Step.det hs (Step.restrict hs step)
     subst t
     rcases hp with hret | ⟨a', hat', _⟩

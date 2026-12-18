@@ -68,11 +68,11 @@ pub fn header(l: &Side, r: &Side, typed: bool, import: &str) -> String {
         let (_, nr, ir) = r.export.as_ref().unwrap();
         parts.push(format!("open {nl} in\ndef sigL : Typed.Sig := sig_{il}"));
         parts.push(format!(
-            "open {nl} in\ndef fnL : ISA.RV64.Typed.Fn := fn_{il}"
+            "open {nl} in\ndef fnL : ISA.RV64.Typed.Fn := {{ fn_{il} with entry := 0x{:x}#64, size := {} }}", l.entry,l.size/4
         ));
         parts.push(format!("open {nr} in\ndef sigR : Typed.Sig := sig_{ir}"));
         parts.push(format!(
-            "open {nr} in\ndef fnR : ISA.RV64.Typed.Fn := fn_{ir}"
+            "open {nr} in\ndef fnR : ISA.RV64.Typed.Fn := {{ fn_{ir} with entry := 0x{:x}#64, size := {} }}", r.entry,r.size/4
         ));
     }
     parts.push(code_def("L", l, typed));
@@ -91,12 +91,31 @@ pub(crate) fn run_lean_with_mem(
     secs: Option<u64>,
     replacement: bool,
 ) -> Run {
+    run_lean_with_extra(
+        path,
+        native,
+        secs,
+        replacement,
+        lean_runtime::Extra {
+            lean_args: vec![],
+            lean_path: path.parent().and_then(hand_path),
+        },
+    )
+}
+
+pub(crate) fn run_lean_with_extra(
+    path: &Path,
+    native: bool,
+    secs: Option<u64>,
+    replacement: bool,
+    extra: lean_runtime::Extra,
+) -> Run {
     let memory = env_or("REL_MEM", if replacement { "4G" } else { "8G" });
     let wall = secs.map_or_else(
         || env_or("REL_TIMEOUT", "3600").parse().unwrap_or(3600),
         |secs| secs.saturating_add(60),
     );
-    lean_runtime::run(
+    lean_runtime::run_with(
         &lean_dir(),
         path,
         if native { Mode::Build } else { Mode::Env },
@@ -106,6 +125,7 @@ pub(crate) fn run_lean_with_mem(
             memory: Some(&memory),
             ..Limits::default()
         },
+        &extra,
     )
 }
 
@@ -134,7 +154,11 @@ pub(crate) fn record_proof_failure(
         Completion::Success if audit.is_none() => ("missing-axiom-audit", 1),
         Completion::Success => ("theorem-not-established", 1),
     };
-    res.insert("checker_verdict".into(), json!("accept"));
+    // Some routes run the checker only inside the audited theorem. A failed
+    // or interrupted proof supplies no separate checker verdict in that case.
+    if res.get("verdict").and_then(Value::as_str) == Some("accept") {
+        res.insert("checker_verdict".into(), json!("accept"));
+    }
     res.insert("verdict".into(), json!("not-proved"));
     res.insert(
         "proof_failure".into(),
@@ -176,7 +200,16 @@ pub(crate) fn lean_diagnostic(out: &str) -> &str {
 
 pub(crate) const PARTIAL_EQUIV: &str = "RelCheck.partial_equiv";
 pub(crate) const TOTAL_EQUIV: &str = "RelCheck.total_equiv";
+pub(crate) const PLACED_REFINEMENT: &str = "RelCheck.placed_refinement";
 pub(crate) const TOTAL_EQUIV_LEFT: &str = "RelCheck.total_equiv_left";
+
+pub(crate) fn path_policy(kernel: bool, hand: bool) -> AxiomPolicy<'static> {
+    if hand && !kernel {
+        AxiomPolicy::Native(&["native_decide", "bv_decide"])
+    } else {
+        relational_policy(kernel)
+    }
+}
 
 pub(crate) fn relational_policy(kernel: bool) -> AxiomPolicy<'static> {
     if kernel {
@@ -213,7 +246,121 @@ pub(crate) fn prove_module(
 /// A native run of the module `path` whose imports are also looked up under `root` (the
 /// modules of a split proof), its `.olean` written to `out` if given.
 pub(crate) fn run_lean_in(path: &Path, root: &Path, out: Option<&Path>) -> Run {
-    let memory = env_or("REL_MEM", "8G");
+    compile_module(path, root, out, true, false, Mode::Build)
+}
+
+/// Keep compiler output private until the caller accepts the named theorem's audit.
+pub(crate) struct PendingProof {
+    dir: tempfile::TempDir,
+    source: PathBuf,
+}
+
+impl PendingProof {
+    pub(crate) fn publish(
+        self,
+        theorem: &str,
+        axioms: &[String],
+        res: &mut Map<String, Value>,
+    ) -> Result<(), String> {
+        let object = self.dir.path().join("Stage2.olean");
+        let digest = |p: &Path| -> Result<String, String> {
+            let mut file = std::fs::File::open(p).map_err(|e| e.to_string())?;
+            let mut hash = Sha256::new();
+            std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+            Ok(format!("{:x}", hash.finalize()))
+        };
+        let module = digest(&object)?;
+        let source = std::fs::read_to_string(&self.source).map_err(|e| e.to_string())?;
+        let imports = crate::api::reuse::local_imports(&source);
+        let root = self.source.parent().ok_or("missing proof directory")?;
+        let dependencies = imports
+            .iter()
+            .map(|name| {
+                digest(&crate::api::reuse::dependency_path(root, name))
+                    .map(|hash| (name.clone(), hash))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let hand = dependencies
+            .iter()
+            .find(|(n, _)| n == "NcCheck/Proof.olean")
+            .map(|(_, h)| h);
+        let bundle = crate::api::reuse::dependency_digest(&module, &dependencies);
+        let manifest = self.source.with_extension("imports.json");
+        std::fs::write(
+            manifest,
+            serde_json::to_vec(&imports).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let receipt = json!({"theorem":theorem, "axioms":axioms,"hand_sha256":hand,"bundle_sha256":bundle,
+            "source_sha256":digest(&self.source)?, "olean_sha256":module});
+        std::fs::rename(object, self.source.with_extension("olean")).map_err(|e| e.to_string())?;
+        res.insert("audited_module".into(), receipt);
+        Ok(())
+    }
+}
+
+pub(crate) fn invalidate_stage2(dir: &Path) -> Result<(), String> {
+    for name in [
+        "Stage2.olean",
+        "Stage2.imports.json",
+        "hand/NcCheck/Proof.olean",
+        "RelSHead.olean",
+    ] {
+        if let Err(e) = std::fs::remove_file(dir.join(name))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_stage2(
+    path: &Path,
+    native: bool,
+    replacement: bool,
+    imports: Option<&Path>,
+) -> Result<(Run, Option<PendingProof>), String> {
+    let root = path.parent().ok_or("missing proof workspace")?;
+    // Earlier stages just produced the audited imports needed below.
+    if let Err(e) = std::fs::remove_file(root.join("Stage2.olean"))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e.to_string());
+    }
+    let dir = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
+    let out = dir.path().join("Stage2.olean");
+    let run = compile_module(
+        path,
+        imports.unwrap_or(root),
+        Some(&out),
+        imports.is_some(),
+        replacement,
+        if native { Mode::Build } else { Mode::Env },
+    );
+    Ok((
+        run,
+        Some(PendingProof {
+            dir,
+            source: path.to_owned(),
+        }),
+    ))
+}
+
+fn hand_path(root: &Path) -> Option<PathBuf> {
+    let hand = root.join("hand");
+    hand.is_dir().then_some(hand)
+}
+
+fn compile_module(
+    path: &Path,
+    root: &Path,
+    out: Option<&Path>,
+    split: bool,
+    replacement: bool,
+    mode: Mode,
+) -> Run {
+    let memory = env_or("REL_MEM", if replacement { "4G" } else { "8G" });
     let wall: u64 = env_or("REL_TIMEOUT", "3600").parse().unwrap_or(3600);
     let mut root_arg = std::ffi::OsString::from("--root=");
     root_arg.push(root);
@@ -225,7 +372,7 @@ pub(crate) fn run_lean_in(path: &Path, root: &Path, out: Option<&Path>) -> Run {
     lean_runtime::run_with(
         &lean_dir(),
         path,
-        Mode::Build,
+        mode,
         Limits {
             wall_secs: (wall != 0).then_some(wall),
             scope_secs: Some(wall).filter(|&s| s != 0),
@@ -234,7 +381,7 @@ pub(crate) fn run_lean_in(path: &Path, root: &Path, out: Option<&Path>) -> Run {
         },
         &lean_runtime::Extra {
             lean_args,
-            lean_path: Some(root.to_owned()),
+            lean_path: split.then(|| root.to_owned()).or_else(|| hand_path(root)),
         },
     )
 }
@@ -282,6 +429,14 @@ pub(crate) fn prove_split(
         .filter(|l| l.starts_with("import "))
         .map(|l| format!("{l}\n"))
         .collect();
+    // The split proof imports all its parts from the same private root.
+    for relative in crate::api::reuse::local_imports(head) {
+        let dest = tmp.join(&relative);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(tmp.join("hand").join(&relative), dest).map_err(|e| e.to_string())?;
+    }
     let fh = write("RelSHead", head)?;
     let run = run_lean_in(&fh, tmp, Some(&tmp.join("RelSHead.olean")));
     let mut secs = Map::new();
@@ -359,13 +514,10 @@ pub(crate) fn prove_module_at(
     let f2 = tmp.join("Stage2.lean");
     let evidence = Evidence { theorem, policy };
     std::fs::write(&f2, evidence.module(module)).map_err(|e| e.to_string())?;
-    let run = match root {
-        Some(root) => run_lean_in(&f2, root, None),
-        None => run_lean(&f2, !kernel, None),
-    };
+    let (run, pending) = run_stage2(&f2, !kernel, false, root)?;
     res.insert("kernel_seconds".into(), json!(run.secs));
     let errs = errors(&run.out);
-    let audit = evidence.report(&run).filter(|a| !a.is_empty());
+    let audit = evidence.report(&run);
     res.insert(
         "mode".into(),
         json!(if kernel { "kernel" } else { "native" }),
@@ -379,6 +531,9 @@ pub(crate) fn prove_module_at(
         res.insert("error".into(), json!(e));
     }
     let good = evidence.accepts(&run, audit.as_deref()) && errs.is_empty();
+    if good && let Some(proof) = pending {
+        proof.publish(evidence.theorem, audit.as_deref().unwrap_or_default(), res)?;
+    }
     Ok(Proved { good, run, audit })
 }
 
@@ -530,4 +685,80 @@ pub(crate) fn sig_inputs(s: &Side) -> Vec<String> {
     b.iter()
         .map(|((r, o), m)| format!("({r}, {o}#64, {m})"))
         .collect()
+}
+
+/// Audit both artifact checks together with the original typed theorem.
+pub(crate) const BOUND_TYPED: &str = "RelCheck.bound_typed";
+pub(crate) const BIND_IMPORTS: &str =
+    "import NoCompiler.Deployment.ELF.FilePath\nimport NoCompiler.Deployment.Binding.ObjectCode\n";
+
+pub(crate) fn bind_typed(opts: &Opts, thms: &mut String, theorem: &str) {
+    thms.push_str(&opts.artifact_checks);
+    thms.push_str(&format!("\ntheorem bound_typed : bindsL = true ∧ bindsR = true ∧ (type_of% {theorem}) := ⟨by nocompiler_kernel, by nocompiler_kernel, {theorem}⟩\n"));
+}
+
+pub(crate) fn typed_placement<'a>(
+    opts: &Opts,
+    isa: nocompiler_format::relocatable::Isa,
+    head: &'a str,
+    thms: &mut String,
+    theorem: &'static str,
+) -> Result<(std::borrow::Cow<'a, str>, &'static str), String> {
+    use nocompiler_format::relocatable::Isa;
+    if opts.typed_images.is_none() {
+        return Ok((head.into(), theorem));
+    }
+    if theorem != TOTAL_EQUIV_LEFT {
+        return Err("typed image binding requires an original-signature proof".into());
+    }
+    if !opts.require_refinement {
+        bind_typed(opts, thms, theorem);
+        return Ok((format!("{BIND_IMPORTS}{head}").into(), BOUND_TYPED));
+    }
+    let (module, proof) = match isa {
+        Isa::Rv64 => (
+            "RV64Canonical",
+            include_str!("../isa/rv64/placement.lean.in"),
+        ),
+        Isa::AArch64 => (
+            "AArch64Canonical",
+            include_str!("../isa/aarch64/placement.lean.in"),
+        ),
+        Isa::Thumb => (
+            "ThumbFramed",
+            include_str!("../isa/armv7em/placement.lean.in"),
+        ),
+    };
+    thms.push_str(&opts.artifact_checks);
+    thms.push_str(proof);
+    Ok((
+        format!("import NoCompiler.Deployment.ELF.FilePath\nimport NoCompiler.Deployment.Binding.ObjectCode\nimport NoCompiler.Deployment.Binding.{module}\n{head}").into(),
+        PLACED_REFINEMENT,
+    ))
+}
+
+#[cfg(test)]
+mod stage2_tests {
+    use super::*;
+
+    #[test]
+    fn kernel_stage2_publishes_a_compiled_module() {
+        if std::env::var_os("NOCOMPILER_LEAN_TESTS").as_deref() != Some("1".as_ref()) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut report = Map::new();
+        let result = prove_module(
+            "import Lean\ntheorem verified : True := trivial\n",
+            "verified",
+            AxiomPolicy::Kernel,
+            true,
+            tmp.path(),
+            &mut report,
+        )
+        .unwrap();
+        assert!(result.good, "{}", result.run.diagnostic());
+        assert!(tmp.path().join("Stage2.olean").is_file());
+        assert!(report["audited_module"]["bundle_sha256"].is_string());
+    }
 }

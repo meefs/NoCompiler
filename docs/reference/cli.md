@@ -68,6 +68,35 @@ Usage errors exit **2**; `--help` exits **0**.
 **`equiv check`**: the checker's verdict on two functions, without a Lean theorem (`checker-accepted` at best). `equiv check --sides` reports the linked images and labels only. **`equiv cert infer --json`** reports a sampled divergence when it sees one; without `--json` it prints certificate text.
 
 **`equiv prove`**: one versioned JSON object.
+- Explicit ELF ranges give `region-proved` for a successful slice proof. This is conditional evidence at the selected entry, with no guarantee about the continuation.
+- For two matching linked AArch64 ranges or named functions in exact mode, `--scope function` replays the enclosing function under the fixed register, SIMD, NZCV and memory observation contract. Each selection must identify one enclosing function. Named functions may differ in size and address unless `--in-place` is requested. Explicit address ranges always require matching placement and size and agreement outside the selected window. A successful replay reports `function-proved` for changed code and `unchanged` otherwise. The theorem compares finished runs from the function entry. It does not establish termination, memory safety or whole-program correctness.
+- For straight-line AArch64 leaf functions, request `--scope function --property refinement` on two linked function symbols or matching edit windows. Lean checks the same fixed observations, the decoded steps from each entry through a return via x30, and exact FPSR preservation. The resulting `RelCheck.contextual_refinement` theorem includes a matching candidate execution for every finished original execution. Both sides must terminate under the modeled common entry and unrestricted memory permissions. A failed return proof cannot fall back to partial equivalence. This route requires each intermediate step to advance by four bytes and preserve x30 and FPSR. The placement checker currently accepts register-only operations and returns. Its theorem quantifies over independent aligned load biases and separate loaded memories. The return address must lie outside both link-time and runtime function domains. Loops, calls and data accesses are unsupported here. Memory safety, timing and redistribution remain unverified.
+- For relocation-free AArch64 leaf functions in `.o` and regular `.a` files,
+  combine `--in-place --scope function --property refinement`. The path
+  checker verifies the canonical function once. Lean transports its runs
+  to independent aligned section placements under byte-loading hypotheses.
+  The common LR must lie outside both placed and both canonical domains.
+  The supported instruction subset excludes external calls and data references.
+  With `--keep DIR`, the proof module exposes `ObjectProof.canonical`.
+  The Lean theorem `AArch64Canonical.linkRefinement` applies it to linked
+  executable bytes at independent virtual addresses and load biases.
+  Each execution starts with its own loaded memory. The checked instruction
+  subset preserves each memory separately. The result uses `Core.TotalRefine`.
+  See `crates/nocompiler-rel/tests/region-context.sh` for a two-ELF and shared
+  object example. A successful object proof alone certifies no final link.
+  Dynamic symbol resolution and whole-library redistribution remain unverified.
+- Compare two independent leaf functions directly with `equiv prove original.o:f edited.a:f`.
+  The canonical path requires supported instructions and relocation-free code.
+  It checks partial equivalence and leaves bytes outside the functions unconstrained.
+  To check a patch window instead, use `equiv prove original.a:f edited.a:f --in-place --object-offset 4 --object-size 4 --scope function`. The offset and size restrict the writable bytes. The proof covers the entire symbol, including the prefix and continuation. The canonical checker supports a subset of AArch64, uncompressed RV64 and Thumb leaf functions with a modeled return. The certificate must observe all general-purpose registers and memory, with no added input conditions. The two placements can differ. The return address must lie outside the placed and canonical functions. The default guarantee is partial and conditional on the modeled placement and entry state. It does not certify a final link or redistribution.
+- The ordinary path checker uses the same certificate and soundness rules
+  for linked and relocatable input on RV64, Thumb and AArch64. File readers
+  supply code, entry addresses and domains. Placement lemmas restrict which
+  instruction sequences and contracts can be transported. Annotated typed placement is described below. Floating-point and loop reordering
+  proofs do not yet have ET_REL transport.
+  For Thumb shared images, select a named, sized Thumb function in `.text`.
+  The reader rejects relocation tables and ARM-mode functions. This checks
+  the code under the Armv7E-M model at its link-time address.
 - Read `status` first: `proved` means a Lean theorem; `checker-accepted` means checker evidence only (that is `equiv check`).
 - `scope` (`function`, `region`, `program`, `deployment`) and `property` (`equivalence`, `refinement`) say what the theorem is about ([scopes](#9-equivalence-scopes)); the proof class (`partial`, `total`, `total-left`) and the `mode` (`native` or `kernel`) say how. With `--kernel-only` a theorem not in kernel mode is `proof-mode-mismatch`.
 - If the checker accepts but Lean does not establish the theorem, `checker_verdict: accept` and `verdict: not-proved` distinguish the two stages, and `proof_failure` names the stage and reason.
@@ -165,8 +194,10 @@ nocompiler equiv check examples/equivalence/sum.s examples/equivalence/sum_wrong
 | `--fp32` | with `--approx`: binary32 values (`s0`) instead of binary64 |
 | `--fp-trip xR:N` | with `--approx`: one reduction loop; its trip-count register, assumed at most `N` (the bound grows with `N`) |
 | `--fp-trip sig` (or `xR:sig`) | a typed pair: `N` is the bound the left signature's precondition gives the trip-count register's value (`where n ≤ 256`); the proof checks that the signature entails it (report: `trip_from_sig`) |
-| `#~ fp FUNC OPTIONS` (in the left file) | the function's floating-point contract in the options' syntax, and FP refinement types: `sJ:f32[LO,HI]` (an input, `--fp-in sJ:LO..HI`), `ρ:f32[LO,HI]` (the elements of the signature's borrowed region `ρ`, the array its `in` register points to: `--fp-array xR:LO..HI`) (`--fp-in`, `--fp-out`, `--fp-array`, `--fp-elem`, `--fp-aout`, `--fp-trip`, `--fp32`; the type checker ignores the line): an option not given on the command line is taken from it, one that is given must agree with it (else `cert-error`); report: `fp_contract` |
-| `--fp-near A:B:DELTA` | with `--approx`, straight-line code: the left reads input `A`, the right `B`, `|A − B| ≤ DELTA` (repeatable): a Lipschitz-style contract of a function against itself on a perturbed argument (`lipDiff`, the two terms compared operation by operation); report: `input gap` among the assumptions |
+| `--contract FILE` | Use the FP contract bound to a named original ELF function. See below. |
+| `#~ fp FUNC OPTIONS` | Fixed specification in the original assembly. Include `--approx EPS` for any default tolerance, including array outputs. The relative default is zero. Typed bounds such as `s0:f32[-1,1]` and `ρ:f32[-1,1]` are supported. |
+| `--full-observations` | AArch64 exact path proof with every general register, NZCV, all SIMD bits, and all memory observed at exit. The common entry conditions are fixed. A certificate can provide cuts. For linked inputs the theorem also binds the ELF bytes under the reported loading conditions. The report marks the fixed contract as verified for changed, ELF-bound code. |
+| `--fp-near A:B:DELTA` | with `--approx`, straight-line code: the left reads input `A`, the right `B`, `|A − B| ≤ DELTA` (repeatable): a Lipschitz-style contract of a function against itself on a perturbed argument (`lipDiff`, the two terms compared operation by operation); report: `approximate-input-perturbation` property and `input gap` assumptions |
 | `--fp-array xR:B` or `xR:LO..HI` | with `--fp-trip`: an array the loop reads (base register), each element a finite float of magnitude at most `B` (in `[LO, HI]`) (repeatable) |
 | `--fp-acc J` | with `--fp-trip`: the vector register holding the accumulator (default 0) |
 | `--fp-elem B` | with `--fp-trip` and no `--fp-array`: every array the loop reads (the base registers of its floating-point loads, on either side) has elements bounded by `B`; with `--fp-trip N` (no register) the trip-count register is the one the loop's `subs xR, xR, #k` counts down, and without `--fp-acc`/`--fp-lanes` a reduction's accumulator and lanes are read from its `fadd`/`fmla`/`fmadd`. What was inferred is in the report's `inferred` |
@@ -178,6 +209,215 @@ nocompiler equiv check examples/equivalence/sum.s examples/equivalence/sum_wrong
 | `--sext REGS`, `--range r:lo:hi` | sign-extended 32-bit arguments; signed entry ranges |
 | `--target riscv64\|aarch64\|thumb` | force the target (otherwise from the ELF or the source) |
 | `--keep DIR`, `--mem`, `--timeout` | keep generated files; limits (each checker stage gets a share of `--timeout`) |
+
+#### Typed function comparisons on binary inputs
+
+```sh
+nocompiler equiv prove original.a:kernel.o:sum candidate.so:sum \
+  --annotations original.s,candidate.s --strategy path
+```
+
+Local runs can omit the two digest pins. For independent verification
+with `NOCOMPILER_AUDIT_HAND=1`, set `NOCOMPILER_ORIGINAL_SHA256`
+to the digest of the complete original file and `NOCOMPILER_ANNOTATIONS_SHA256`
+to the digest of the approved original assembly including its signature
+and FP contract. Both pins are checked whenever supplied and use lowercase hex SHA-256. Supply these values from
+trusted configuration outside the candidate workspace. A digest chosen by
+the optimizer establishes no approval. The two assembly snapshots supply
+signatures, invariants and labels. Their machine bytes must match the
+selected functions. The usual typed
+pipeline checks both signatures and the relational certificate. It must
+prove the result from the original signature. RV64, AArch64 and Thumb-2 support
+this comparison on standalone, sized functions. Thumb-2 uses halfwords
+so that narrow and wide instructions can occur in the same function. AArch64 also supports
+`--approx` with a fixed assembly contract and a joint witness. Object
+sections with unresolved relocations are rejected. Plain `--require-typed`
+continues to require exports from the supplied assembly inputs.
+
+The status `typed-code-proved` identifies a Lean proof over instruction
+bytes extracted from the selected files. Both typed and relational checks
+use each linked symbol's virtual address or entry zero for a relocatable
+function. The integer comparison rejects FP/SIMD instructions. For AArch64
+approximation, only the approved contract's FP outputs and the checker's
+preserved state are observed. Exact signature satisfiability is unchecked. The separate `typed_image_binding` records
+both source hashes, file hashes and function byte hashes. Its status
+`tool-checked` means that the reader compared the complete instruction
+bytes and target of each selected symbol. The typed comparison rejects patch and deployment options.
+
+For integer functions add `--property refinement` to the annotated
+comparison to audit `RelCheck.placed_refinement`. This requires the ISA's
+placement check to succeed. It transports the typed runs to independent
+aligned offsets using each signature's permissions. For AArch64 and Thumb,
+the new code must also be protected against writes under those permissions.
+The return address must lie outside both the original and relocated domains.
+Thumb also proves hardware-fetch refinement for separate memories that
+agree outside the code ranges and on bytes accessible under candidate
+permissions. Each image must load and protect its own code. The hardware
+observation excludes only changed text bytes from data comparison. The theorem
+does not establish dynamic relocation or replacement in a caller.
+
+Every successful annotated comparison checks both input snapshots in Lean.
+Ordinary exact and approximate proofs audit `RelCheck.bound_typed`, which
+pairs both byte checks with the original theorem. The report records
+`typed_image_binding.artifact_bytes_verified` independently of placement.
+For linked
+files it checks executable bytes at the symbol address with `rvBind` or
+`thumbBind`. For a relocatable object it parses the selected member's
+section and checks that the bytes match outside relocation fields. Rust
+still selects symbols and archive member boundaries. No runtime loader
+or independent memory maps are certified by these checks.
+
+A Thumb `frame` certificate can be used for an annotated comparison if
+Lean establishes the frame condition. For stores through a non-SP base, Lean uses
+the reachable instruction's typed borrow capability and stack offset to
+check that the write misses the active frame. Unsupported addressing modes
+or insufficient capability and stack information fail this check.
+
+Native relational proofs saved with `--keep DIR` include `Stage2.olean`
+beside the generated Lean source after a successful axiom audit. The
+`audited_module` record names the theorem and lists the axioms and SHA-256
+digests of both files. Check those digests before import. Reusing a proof
+workspace invalidates the previous module. Import only from a trusted
+build and audit the resulting theorem when applying it to another image.
+The module alone provides no guarantee about that image's layout.
+
+#### Local iteration and independent verification
+
+With named hand goals, `equiv prove` normally reports `hand_proof_check: local`.
+It compiles the submitted module once and checks the generated theorem.
+The expensive independent statement check and native Boolean replay are
+reserved for verification. No extra hand module is needed without named facts.
+
+For a standalone check of the submitted facts in an isolated environment, use
+
+```sh
+nocompiler proof check proof-dir/hand/NcCheck/Proof.lean --theorem submittedGoals
+```
+
+This checks the facts as submitted. To validate the actual replacement,
+rebuild from the independently approved original, annotations or contract,
+candidate and certificate in a clean workspace on the verifier's machine.
+Use the same selectors and flags as the original verification, for example
+
+```sh
+NOCOMPILER_AUDIT_HAND=1 nocompiler equiv prove original.o:f edited.o:f \
+  --annotations left.s,right.s --property refinement --cert f.rel \
+  --lemmas f.lem --keep verified
+```
+
+Check the verifier's own result and theorem, and require
+`hand_proof_check: independent` for named hand facts. The evaluator must
+supply the original and annotation pins. Only use a bundle digest from
+the verified build. Kernel-only verification also requires independent
+checking and disallows native axioms.
+
+#### Bind a typed placement proof
+
+```sh
+nocompiler equiv prove original.o:f edited.o:f --annotations left.s,right.s \
+  --property refinement --keep proof-dir
+# Set NOCOMPILER_PROOF_SHA256 from the approved build's audited_module.bundle_sha256.
+nocompiler proof bind proof-dir original.a:f edited.so:f
+```
+
+Pass `--keep LINK-DIR` to save the checked `LinkProof.lean`, binary snapshots,
+pinned imported modules, their manifest, and `report.json` in a new directory.
+The saved directory can serve as the proof input to another `proof bind`
+invocation with the same approved digest. To rebuild the link theorem directly,
+add the directory and its `hand/` subdirectory to `LEAN_PATH` and compile
+`LinkProof.lean` with the reported Lean toolchain and matching NoCompiler
+library. The verifier establishes trust in the imported proof digest
+independently.
+
+
+The same command accepts RV64, AArch64 and Thumb functions in objects, archives,
+executables and shared objects. Keep the proof directory intact. The trusted
+pin covers Stage2 and its recorded proof dependencies. Source the pin
+from an independent verifier. Reading it from an untrusted submission allows
+the submitter to choose the contract and import arbitrary Lean code.
+
+The checker verifies the bytes and specializes the saved placement theorem
+under its original signature, placement and loader assumptions. The link
+report identifies the tool version, Lean toolchain, inputs and audited axioms.
+Only the Thumb theorem includes hardware execution. The caller must establish
+the loading conditions. Symbol selection, dynamic relocation, and deployment
+of the whole library are outside this result.
+
+#### Fixed FP contracts
+
+For example, use `nocompiler equiv prove left.elf:f right.elf:f --contract f.contract`.
+An independent reviewer or CI policy must pin the contract file's digest.
+Independent verification with `NOCOMPILER_AUDIT_HAND=1` requires
+`NOCOMPILER_CONTRACT_SHA256` for an external FP contract. The evaluator sets it
+to the digest of the approved file
+for the invocation. Missing or changed contracts then fail before proof search. The
+original ELF digest alone cannot authenticate the choice of specification.
+Replace the example digest with the lowercase SHA-256 of the entire original ELF.
+
+```json
+{"original_sha256":"<64 hex digits>","function":"f","spec":{"precision":"f64","absolute":"1e-6","exact_outputs":[],"inputs":["d0:1"],"outputs":["d0"]}}
+```
+
+Use `exact_outputs: ["x0"]` for an integer return. Optional fields include
+`relative`, `near`, `arrays`, `array_output`, `trip` and `trip_multiple`.
+Search parameters such as lane counts and unrolling stay outside the spec.
+Legacy contracts may supply an `options` string in place of `spec`.
+
+The file fixes the inputs, output set, precision, tolerances and loop domain.
+Specify array bases and the trip register explicitly in fixed contracts.
+Use `--fp-array xR:B` and `--fp-trip xR:N`. Typed assembly may use
+`--fp-trip xR:sig` and named regions. Inference of the input domain via
+`--fp-elem` or a bare trip limit is restricted to exploratory CLI runs.
+Use `--outs x0,x1` inside the contract for exact integer results or
+`--outs none` for no additional integer outputs. All fixed FP contracts
+require this explicit choice. Preserved registers remain exact. Repeated
+CLI declarations must agree. Mixed input precisions and relative tolerance
+on array outputs are unsupported.
+
+For two linked ELF symbols add `--scope function --property refinement`
+to require a matching returning execution of a straight-line candidate.
+The Lean proof uses the fixed approximate observations, including exact GPR
+outputs. It requires candidate progress even without a terminating original
+run. A memory operation that might fault can prevent this proof.
+The common initial data state remains separate from the ELF loading hypotheses.
+
+`--fp-acc`, `--fp-lanes`, `--fp-unroll` and `--approx-bound` guide search.
+FP proofs reject `--pre` and external certificates. The audited theorem uses
+the original entry predicate and observations independently of inferred cuts.
+The CLI reports the effective `fp_spec`, contract source and, for a file,
+`contract_sha256`. Keep the audited `Stage2.lean` with `--keep DIR` to check
+`proof_sha256`. CLI-only specifications remain available for exploration.
+
+The audited ELF and assembly contract theorems also require a concrete state satisfying
+the entry and FP predicates. The default starts at the original entry PC with zero
+registers and bytes, except for the trip counter described below. For a nonzero input you can add, for example,
+`"witness":{"simd":[[0,4607182418800017408,0]],"gpr":[[1,8]],"bytes":[[8,1]]}`.
+Assembly accepts the same witness object after `#~ witness FUNCTION`.
+For typed contracts, `"maps":[[0,4],[4096,4]]` maps two four-byte writable
+ranges in the witness before byte assignments. Lean checks both entries,
+the original signature, both mappings and code protections, the floating-point
+inputs and any positive trip requirement together. The `valuation` array specifies logical parameters by index independently
+of `gpr`. Omitted parameters default to zero. Token footprints are empty.
+Signatures requiring nontrivial tokens may fail this witness check.
+The signature checker requires all declared integer results even with `--outs none`.
+SIMD triples give the register number and low and high 64-bit words. The
+other pairs assign a register or byte address and an unsigned value.
+A failed witness leaves the proof unverified. It does not establish that the
+domain is empty. The witness does not constrain the equivalence theorem.
+For a loop, the witness must have a positive trip count. Its default is the
+specified multiple, or one. Lean verifies the element bounds and output
+separation for that count. The report records `positive_trip_verified`.
+Zero-trip inputs remain part of the equivalence claim wherever allowed by
+the contract. This check concerns the modeled entry predicates and does not
+prove reachability from the ELF loader.
+
+The checker rejects known overlapping scalar loads at distinct offsets.
+This conservative check can reject compatible overlaps and does not establish
+joint satisfiability for arbitrary typed memory predicates. A partial proof
+compares finished runs. Only the typed total FP theorem also constructs a
+matching candidate run for each original run, subject to its entry, signature
+and memory assumptions. Neither result measures speed or certifies deployment.
+
 
 Certificates: `equiv cert infer` (propose one for two linked ranges), `equiv cert explore CERT --elf ELF --side L|R [--block N] [--exit-cert C2]` (run one side of a replay certificate), `equiv cert replay` (a replay bundle for a linked range, checked in Lean), `equiv cert explain FILE`, `equiv cert convert --to lean|text FILE`, `equiv cert refute FILE`. Developer tools are under the hidden `equiv dev` (`segment`, `link`, `sig`, `solvers`, `lemmas`, `fn-mask`, `addr-origins`, `check-ranges`).
 
@@ -208,7 +448,7 @@ nocompiler proof export ORIG.elf CAND.s --function F --modules      # the Lean m
 flowchart TD
   IN[equiv prove ORIG CAND] --> Q{two functions?}
   Q -->|yes| REL[relational checker: path, shared-graph or bit-vector]
-  REL --> FN[scope function: PartialEquiv, total if typed]
+  REL --> FN[scope function: partial, typed total or leaf refinement]
   Q -->|ELF + --function, --certificate, --in-place, --region-proof| REP[replacement route]
   REP --> R1[region theorems + unchanged context]
   R1 --> DEP[scope program / deployment: refinement under listed assumptions]
@@ -224,3 +464,13 @@ The JSON report has:
 - `status`: `proved`, `generated` (`proof export --modules`), or a failure status (`invalid-input`, `not-established`, `unsupported`, …).
 
 On the `typed-replacement` route (two typed RV64 functions with total signatures) the theorem `RelCheck.verified_replacement` assumes only the original's entry condition and gives: the candidate's precondition holds; both runs finish and all finished runs agree; the candidate runs under the original's permissions and meets the original's postcondition. The proof is about the decoded words of the selected symbols; the CLI hashes those bytes and re-checks them before reporting success. Relinking, deployment and the loader are out of scope.
+
+### Check against a verifier-owned Lean statement
+
+Run `nocompiler proof check Proof.lean --theorem NAME --expect Approved.lean`
+when the verifier supplies the final specification directly. Put any Lean
+imports at the top of `Approved.lean` and define `approvedStatement : Prop`
+after them. The checker compiles the specification separately, then compares
+the submitted theorem's type against it and audits the theorem's dependencies.
+The specification must define the desired contract and bind it to the desired
+artifacts. The verifier owns this file and its imports.

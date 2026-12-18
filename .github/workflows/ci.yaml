@@ -168,8 +168,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm qemu-user
       - name: Lean (elan and the Tests cached build)
         id: lean
         uses: ./.github/actions/lean
@@ -216,8 +215,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm qemu-user
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -261,8 +259,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64, qemu-aarch64)
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm qemu-user
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -313,8 +310,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user ripgrep time
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm qemu-user ripgrep time
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -355,6 +351,22 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
           REL_MEM: 4G
+      # For PRs, run one full container-binding matrix per ISA and one real
+      # CMSIS refinement. The full Cartesian product and the other CMSIS
+      # kernels run on main and workflow_dispatch.
+      - name: Typed image comparisons, FP contracts and linked refinement
+        run: |
+          bash crates/nocompiler-rel/tests/typed-images.sh target/release/nocompiler
+          fixtures=--fixtures
+          if [[ "$NOCOMPILER_REL_SMOKE" == 1 ]]; then fixtures=--dot-only; fi
+          CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
+            NOCOMPILER=target/release/nocompiler bash benchmarks/optimization/test_thumb_relinked.sh "$fixtures"
+          bash crates/nocompiler-rel/tests/fp-contract.sh target/release/nocompiler
+          bash crates/nocompiler-rel/tests/region-context.sh target/release/nocompiler
+        env:
+          NOCOMPILER_TYPED: ${{ github.workspace }}/target/release/nocompiler-typed
+          NOCOMPILER_REL_SMOKE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          REL_MEM: 4G
 
   # The required check of the old single job: passes when every part of it passed or was
   # skipped by `changes` (a failed job fails it; a job skipped because the one it needs failed
@@ -387,8 +399,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Thumb oracles
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld qemu-user
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang lld qemu-user
           qemu-arm --version
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
@@ -425,8 +436,7 @@ jobs:
       # checked-in generated files their recorded command reproduces (the script lists them)
       - name: clang and ld.lld (regen-check rebuilds person's typed-export objects)
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang lld
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang lld
       - run: cargo build --locked --release -p nocompiler-rel -p nocompiler-typed && scripts/ci/regen-check.sh
 
   # macOS: the release ships darwin binaries and `cargo install` builds there,
@@ -498,8 +508,7 @@ jobs:
       #   z3                     nocompiler-rel's SMT bridge unit test (smt::answers)
       - name: Install the oracles
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang llvm binutils qemu-user-static golang-go z3 \
+          bash scripts/ci/install-ubuntu.sh clang llvm binutils qemu-user-static golang-go z3 \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: Build the fixture corpus
         run: ./scripts/toolkit/build-fixtures.sh
@@ -555,8 +564,7 @@ jobs:
       # The cross gcc because this runner is x86-64 and a `.a64` fixture
       # has to be AArch64; qemu because several of them are executed.
       - run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang binutils \
+          bash scripts/ci/install-ubuntu.sh clang binutils \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
       - run: ./scripts/toolkit/build-fixtures.sh
       # Release: the numbers have to come from the code path a user runs.
@@ -614,7 +622,7 @@ jobs:
           diff -u install.sh docs/install.sh || true
           exit 1
       - run: sh -n install.sh
-      - run: sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q && sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y shellcheck
+      - run: bash scripts/ci/install-ubuntu.sh shellcheck
       - run: shellcheck --shell=sh install.sh
       # The one thing syntax cannot see: that the script still knows where the
       # release puts things. `build-release.sh` names the archive and the
@@ -680,11 +688,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Rust frontend and integration-test dependencies
         run: |
-          # the runner image's packages.microsoft.com source is not needed here and its 403 / unsigned
-          # InRelease fails apt-get update (exit 100)
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm python3 ripgrep z3
           rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf,aarch64-unknown-none-softfloat,thumbv7em-none-eabihf
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
@@ -736,11 +740,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Rust frontend and integration-test dependencies
         run: |
-          # the runner image's packages.microsoft.com source is not needed here and its 403 / unsigned
-          # InRelease fails apt-get update (exit 100)
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm python3 ripgrep z3
           rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf,aarch64-unknown-none-softfloat,thumbv7em-none-eabihf
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean

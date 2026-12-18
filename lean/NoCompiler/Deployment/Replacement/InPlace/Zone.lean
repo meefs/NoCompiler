@@ -78,19 +78,4 @@ theorem _root_.NoCompiler.Deployment.ELF.Elf.sameOutsideZ_sound {L R : Elf} {Z :
   · simp only [Elf.writable, hat x]
   · simp only [Elf.executable, hat x]
 
-/-- **In place over `Z` (`ET_DYN`, the file images)**: outside the ranges `Z` the two images give
-    the same byte and permissions at every link-time address, and they have the same entry and
-    program headers. -/
-theorem _root_.NoCompiler.Deployment.ELF.Image.Image.sameOutsideZ_inPlace {L R : Image}
-    {Z : List (Nat × Nat)} (ok : L.sameOutsideZ R Z none = true) :
-    L.entry = R.entry ∧ L.phdrs = R.phdrs ∧
-    ∀ a : Nat, inZ Z a = false →
-      L.byte a = R.byte a ∧ L.readable a = R.readable a ∧ L.writable a = R.writable a ∧
-        L.executable a = R.executable a := by
-  obtain ⟨he, hb⟩ := Image.sameOutsideZ_sound ok
-  have hp : L.phdrs = R.phdrs := by
-    simp only [Image.sameOutsideZ, Bool.and_eq_true, phdrsOk, beq_iff_eq] at ok
-    exact ok.1.2
-  exact ⟨he, hp, hb⟩
-
 end NoCompiler.Deployment.Replacement.InPlace

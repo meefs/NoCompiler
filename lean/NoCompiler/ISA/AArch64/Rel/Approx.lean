@@ -132,13 +132,12 @@ def outVal (S : AFull) (s0 s : Arm64.State) (A : Tm) : Option Rat :=
 /-- The observation: `Obs.Eq` with the memory comparison exempting the outputs, and the outputs
     finite and within `eps`. -/
 def ObsEq (o : Obs) (S : AFull) (s0 sL sR : Arm64.State) : Prop :=
-  sL.pc = sR.pc ∧ sL.status = sR.status ∧
-    (∀ r ∈ o.outs ++ preservedRegs, NoCompiler.ISA.AArch64.reg sL r = NoCompiler.ISA.AArch64.reg sR r) ∧
-    (∀ x, ¬ (Spec.stackRegion s0 o.zone).mem x →
+  o.withState sL sR <|
+    (o.memory s0 sL sR fun x eq =>
       (∀ A ∈ S.outs, S.w ≤ (x - A.W (entryEnv (M := mach) s0)).toNat) →
       (∀ p, S.aout = some p → ¬ inArr S.w (p.2.W (entryEnv (M := mach) s0)).toNat
         (p.1.W (entryEnv (M := mach) s0)) x) →
-      NoCompiler.ISA.AArch64.mem sL x = NoCompiler.ISA.AArch64.mem sR x) ∧
+      eq) ∧
     (∀ A ∈ S.outs, ∃ vL vR, outVal S s0 sL A = some vL ∧ outVal S s0 sR A = some vR ∧
       (S.tolM A).Ok vL vR) ∧
     (∀ q ∈ S.vouts, ∃ vL vR, valW S.dbl (laneN (vreg sL q.1) S.e q.2) = some vL ∧

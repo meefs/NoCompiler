@@ -1,0 +1,31 @@
+open NoCompiler.ISA.AArch64.Rel NoCompiler.ISA.AArch64.Rel.Approx NoCompiler.Rel.Approx
+def witness : Arm64.State := WITNESS_STATE
+def tokens : Typed.TokEnv := fun _ => { inv := fun _ _ => False, local_ := by intros; contradiction }
+def valuation : Logic.Val × Typed.TokFp :=
+  (fun n => (LOGICAL_VALUES : List Nat)[n]?.getD 0, fun _ => [])
+def Satisfiable : Prop :=
+  ∃ (T : Typed.TokEnv) (s : Arm64.State) (a : Logic.Val × Typed.TokFp),
+    ISA.AArch64.Entry DL eL s ∧
+    (ISA.AArch64.Typed.Sig.spec sigL T).pre a s ∧
+    ISA.AArch64.Mapped ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s) s.mem ∧
+    ISA.AArch64.Entry DR eR (s.setPC eR) ∧
+    ISA.AArch64.Mapped ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)) s.mem ∧
+    ISA.AArch64.Protected codeL ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s) ∧
+    ISA.AArch64.Protected codeR ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)) ∧
+    spec.PreFP s ∧
+    ∀ l, spec.loop = some l → 0 < (l.n.W (Gen.entryEnv (M := mach) s)).toNat
+
+theorem pre_satisfiable : Satisfiable := by
+  refine ⟨tokens, witness, valuation, ⟨rfl,rfl,?_,?_,?_⟩, ⟨?_,?_,?_,?_,?_,?_⟩, ?_, ⟨rfl,rfl,?_,?_,?_⟩, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals try decide +kernel
+  all_goals try apply mappedAt <;> decide +kernel
+  all_goals try apply protectedAt <;> decide +kernel
+  all_goals try apply separateCaps <;> decide +kernel
+  all_goals try apply awayStack <;> decide +kernel
+  all_goals simp [ISA.AArch64.Typed.Sig.RegsHave, Typed.Sig.entryCaps, Typed.Cap.valid, Typed.HasInt, Logic.Constr.holds, ASpec.PreFP, spec, RangesOk, ProxOk, sigL, ORIGINAL_SIG, or_imp, forall_and]
+  all_goals repeat' apply And.intro
+  all_goals first
+    | decide +kernel
+    | apply allFinite; decide +kernel
+    | apply hasRange; decide +kernel
+    | apply hasGap; decide +kernel

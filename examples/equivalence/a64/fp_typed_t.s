@@ -4,7 +4,8 @@
 #:   borrow ρ ↦ bytes[4n] ro, σ ↦ bytes[4n] ro, ω ↦ bytes[4] rw
 #:   where  n ≤ 256
 #:   stack  0
-#~ fp dotf ρ:f32[-1,1] σ:f32[-1,1] --fp-out x3 --fp-trip x2:sig
+#~ witness dotf {"valuation":[8192,8192,1,4096],"gpr":[[0,8192],[1,8192],[3,4096],[30,65536]],"maps":[[8192,4],[4096,4]]}
+#~ fp dotf ρ:f32[-1,1] σ:f32[-1,1] --outs none --fp-out x3 --fp-trip x2:sig --approx 1e-2
 	.text
 	.globl dotf
 	.p2align 2

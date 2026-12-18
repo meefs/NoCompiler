@@ -810,7 +810,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .extendAdd .. | .extend16 .. | .pkh ..
   | .umull .. | .smull .. | .umlal .. | .smlal .. | .smlalxy .. | .smlald .. =>
     fullViaLowering prof ld i σ
-  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => nestedViaLowering prof ld i σ
+  | .shiftReg .. | .adcImm .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => nestedViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -829,7 +829,7 @@ def itLowered (i : Instr) : Bool :=
   | _ => plainData i
 
 def itNested : Instr → Bool
-  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => true
+  | .shiftReg .. | .adcImm .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => true
   | _ => false
 
 def itGuarded (i : Instr) : Bool :=

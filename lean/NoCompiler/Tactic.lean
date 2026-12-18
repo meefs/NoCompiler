@@ -1,3 +1,4 @@
+import NoCompiler.Tactic.Packed
 import NoCompiler.Tactic.Safe
 import NoCompiler.Tactic.Equiv
 import NoCompiler.Tactic.Symbolic

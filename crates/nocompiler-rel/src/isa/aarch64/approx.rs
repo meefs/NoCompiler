@@ -10,6 +10,7 @@
 //! is assumed at most N and the bound grows with it (`ALoop`). Binary64 unless `--fp32`.
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::equivalence::{Opts, Side};
@@ -17,6 +18,9 @@ use crate::equivalence::{Opts, Side};
 /// The options of an approximate check.
 #[derive(Clone, Debug, Default)]
 pub struct ApproxArgs {
+    pub contract_file: Option<String>,
+    pub(crate) witness: Option<Witness>,
+    pub(crate) exact_outputs: Option<Vec<u8>>,
     /// The absolute error bound.
     pub eps: String,
     pub outs: Vec<String>,
@@ -46,80 +50,18 @@ pub struct ApproxArgs {
     /// `--fp-unroll K`: the right loop unrolled `K` times (K of its lanes' elements per
     /// iteration, the left loop run `K` times per iteration).
     pub unroll: Option<u32>,
+    pub(crate) require_same_inputs: bool,
     /// With `unroll`: the right loop's counter register (`subs`, found by `fill`).
     pub ctr_r: Option<u8>,
     /// The right's remainder loop entered also from before its vector loop (`second_entry`).
     pub two_entry: bool,
     /// The left loop's counter when it is a copy of the trip count's register (`mov w8, w1`).
     pub ctr_l: Option<u32>,
-    /// Read-only words of the images (`.rodata*`) whose lanes are `±0` (an accumulator
-    /// initialised from a constant pool): their addresses, given the input range `[0, 0]`
-    /// (`rodata_zeros`; read by this tool from the linked images, listed in `assumptions`).
-    pub rom_zero: Vec<u64>,
-    /// A reduction whose output divides by the trip count as binary32 (`ucvtf s1, w1`,
-    /// CMSIS's `arm_mean_f32`): the count's register and bound `N`; the term's range
-    /// `[1 - 2^-20, (N + 1)(1 + 2^-20)]` (a count from 1 to `N`) added to the specification and
-    /// listed in `assumptions`.
-    pub cvt_trip: Option<(u32, u64)>,
-}
-
-/// The 8-byte words of the images' read-only data whose lanes (binary32 with `fp32`, else the
-/// word) are `+0` or `-0`, at an address where both images agree (a word the images disagree on
-/// is left out: assuming both would make the precondition unsatisfiable).
-fn rodata_zeros(l: &Side, r: &Side, fp32: bool) -> Vec<u64> {
-    let words = |s: &Side| -> std::collections::BTreeMap<u64, u64> {
-        let mut m = std::collections::BTreeMap::new();
-        let Ok(bytes) = std::fs::read(&s.elf) else {
-            return m;
-        };
-        let Ok(e) = nocompiler_format::elf64::Elf::parse(&bytes) else {
-            return m;
-        };
-        for sec in &e.sections {
-            // SHT_PROGBITS, SHF_ALLOC, neither SHF_WRITE nor SHF_EXECINSTR; small pools only
-            if !sec.name.starts_with(".rodata")
-                || sec.kind != 1
-                || sec.flags & 7 != 2
-                || sec.size > 4096
-            {
-                continue;
-            }
-            let b = e.bytes(sec);
-            for (i, c) in b.chunks_exact(8).enumerate() {
-                let w = u64::from_le_bytes(c.try_into().unwrap());
-                if (sec.addr + 8 * i as u64) % 8 == 0 {
-                    m.insert(sec.addr + 8 * i as u64, w);
-                }
-            }
-        }
-        m
-    };
-    let (wl, wr) = (words(l), words(r));
-    let zero = |w: u64| {
-        if fp32 {
-            [w as u32, (w >> 32) as u32]
-                .iter()
-                .all(|&h| h & 0x7fff_ffff == 0)
-        } else {
-            w & 0x7fff_ffff_ffff_ffff == 0
-        }
-    };
-    let mut out: Vec<u64> = wl
-        .iter()
-        .chain(wr.iter())
-        .filter(|(a, w)| {
-            zero(**w) && wl.get(a).is_none_or(|x| x == *w) && wr.get(a).is_none_or(|x| x == *w)
-        })
-        .map(|(a, _)| *a)
-        .collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 /// The left file's floating-point contract for function `func`: `#~ fp FUNC OPTIONS` lines (read
 /// by this tool only; the type checker ignores them), in the options' syntax (`--fp-in`,
-/// `--fp-out`, `--fp-array`, `--fp-elem`, `--fp-aout`, `--fp-trip`, `--fp32`). An option the
+/// `--fp-out`, `--fp-array`, `--fp-aout`, `--fp-trip`, `--fp32`). An option the
 /// command line leaves out is taken from the contract; one it gives must agree with it (a
 /// conflict is an error). Returns the contract's options, for the report.
 pub fn contract(a: &mut ApproxArgs, src: &str, func: &str) -> Result<Vec<String>, String> {
@@ -130,9 +72,39 @@ pub fn contract(a: &mut ApproxArgs, src: &str, func: &str) -> Result<Vec<String>
         };
         let mut it = rest.split_whitespace();
         if it.next() == Some(func) {
+            if it.clone().next().is_none() {
+                return Err("empty FP contract".into());
+            }
             toks.extend(it.map(str::to_owned));
         }
     }
+    if toks.is_empty() {
+        if a.contract_file.is_some() {
+            return Err("empty FP contract".into());
+        }
+        output_tolerances(&a.outs, a.fp32)?;
+        return Ok(toks);
+    }
+    // Parse the source in isolation. A CLI argument may repeat a declaration
+    // but must never add a conjunct to the original input predicate.
+    let cli = a.clone();
+    let mut declared = ApproxArgs::default();
+    let fp32 = toks.iter().any(|t| {
+        t == "--fp32"
+            || t.split_once(':')
+                .is_some_and(|(_, ty)| ty.starts_with("f32["))
+    });
+    if fp32
+        && toks.iter().any(|t| {
+            t.split_once(':')
+                .is_some_and(|(_, ty)| ty.starts_with("f64["))
+        })
+    {
+        return Err("mixed f32/f64 contract precision is unsupported".into());
+    }
+    let cli_outs = output_tolerances(&a.outs, fp32)?;
+    let mut contract_outs = std::collections::HashSet::new();
+    let mut needs_eps = false;
     let mut i = 0;
     let conflict = |k: &str, cli: &str, c: &str| {
         format!("{k} {cli} conflicts with the contract's {k} {c} (#~ fp {func})")
@@ -178,27 +150,51 @@ pub fn contract(a: &mut ApproxArgs, src: &str, func: &str) -> Result<Vec<String>
             .ok_or(format!("#~ fp {func}: {k} needs a value"))?
             .clone();
         match k {
-            "--fp-in" | "--fp-out" | "--fp-array" | "--fp-near" => {
-                let xs = match k {
-                    "--fp-in" => &mut a.ins,
-                    "--fp-out" => &mut a.outs,
-                    "--fp-near" => &mut a.near,
-                    _ => &mut a.arrays,
-                };
-                // the same term with another value conflicts; a term the command line leaves out
-                // is added
-                let key = |x: &str| x.rsplit_once(':').map_or(x.to_owned(), |p| p.0.to_owned());
-                match xs.iter().find(|x| key(x) == key(&v)) {
-                    Some(x) if *x != v => return Err(conflict(k, x, &v)),
-                    Some(_) => {}
-                    None => xs.push(v),
+            "--fp-out" => {
+                let (operand, tol) = output_tolerance(&v, fp32)?;
+                if !contract_outs.insert(operand.clone()) {
+                    return Err(format!("--fp-out {v}: duplicate contract output"));
                 }
+                match cli_outs.get(&operand) {
+                    Some((text, cli_tol)) if *cli_tol != tol => return Err(conflict(k, text, &v)),
+                    Some(_) => {}
+                    None => {}
+                }
+                needs_eps |= tol.is_none();
+                declared.outs.push(v);
             }
-            "--fp-elem" | "--fp-aout" | "--fp-trip" => {
-                let slot = match k {
-                    "--fp-elem" => &mut a.elem,
-                    "--fp-aout" => &mut a.aout,
-                    _ => &mut a.trip,
+            "--approx" if declared.eps.is_empty() => declared.eps = v,
+            "--approx-rel" if declared.rel.is_none() => declared.rel = Some(v),
+            "--fp-trip-multiple" if declared.trip_mul.is_none() => {
+                declared.trip_mul = Some(v.parse().map_err(|_| "invalid trip multiple")?);
+            }
+            "--outs" if declared.exact_outputs.is_none() => {
+                let mut regs = Vec::new();
+                if v != "none" {
+                    for reg in v.split(',') {
+                        let index = xreg(reg)? as u8;
+                        if regs.contains(&index) {
+                            return Err(format!("duplicate exact output {reg}"));
+                        }
+                        regs.push(index);
+                    }
+                }
+                declared.exact_outputs = Some(regs);
+            }
+            "--fp-in" => declared.ins.push(v),
+            "--fp-array" => declared.arrays.push(v),
+            "--fp-near" => declared.near.push(v),
+            "--fp-elem" => {
+                return Err("fixed FP contracts require explicit --fp-array bases".into());
+            }
+            "--fp-trip" if !v.contains(':') => {
+                return Err("fixed FP contracts require an explicit trip register".into());
+            }
+            "--fp-aout" | "--fp-trip" => {
+                let slot = if k == "--fp-aout" {
+                    &mut declared.aout
+                } else {
+                    &mut declared.trip
                 };
                 match slot {
                     Some(x) if *x != v => return Err(conflict(k, x, &v)),
@@ -210,6 +206,103 @@ pub fn contract(a: &mut ApproxArgs, src: &str, func: &str) -> Result<Vec<String>
         }
         i += 2;
     }
+    if cli.fp32 && !fp32
+        || cli
+            .trip_mul
+            .is_some_and(|m| m != declared.trip_mul.unwrap_or(1))
+    {
+        return Err(format!(
+            "precision or trip multiple conflicts with #~ fp {func}"
+        ));
+    }
+    for (k, given, fixed) in [
+        ("--fp-elem", &cli.elem, &declared.elem),
+        ("--fp-trip", &cli.trip, &declared.trip),
+        ("--fp-aout", &cli.aout, &declared.aout),
+    ] {
+        if let Some(v) = given
+            && given != fixed
+        {
+            return Err(conflict(k, v, fixed.as_deref().unwrap_or("<absent>")));
+        }
+    }
+    for (k, given, fixed) in [
+        ("--fp-in", &cli.ins, &declared.ins),
+        ("--fp-array", &cli.arrays, &declared.arrays),
+        ("--fp-near", &cli.near, &declared.near),
+    ] {
+        let keys = |args: &[String]| {
+            let mut map = std::collections::HashMap::new();
+            for arg in args {
+                let (name, value) = arg
+                    .rsplit_once(':')
+                    .ok_or(format!("{k} {arg}: missing bound"))?;
+                let key = match k {
+                    "--fp-array" => (OutputOperand::Lane(xreg(name)?, 0), None),
+                    "--fp-near" => {
+                        let (l, r) = name.split_once(':').ok_or("--fp-near needs two inputs")?;
+                        (input_key(l, fp32)?, Some(input_key(r, fp32)?))
+                    }
+                    _ => (input_key(name, fp32)?, None),
+                };
+                if map.insert(key, value.to_owned()).is_some() {
+                    return Err(format!("{k} {arg}: duplicate input"));
+                }
+            }
+            Ok::<_, String>(map)
+        };
+        let expected = keys(fixed)?;
+        for (key, value) in keys(given)? {
+            if expected.get(&key) != Some(&value) {
+                return Err(conflict(k, &given.join(" "), &fixed.join(" ")));
+            }
+        }
+    }
+    for (operand, (text, _)) in cli_outs {
+        if !contract_outs.contains(&operand) {
+            return Err(format!(
+                "--fp-out {text}: output not declared by #~ fp {func}"
+            ));
+        }
+    }
+    if declared.exact_outputs.is_none() {
+        return Err("fixed FP contracts must declare --outs x0,... or --outs none".into());
+    }
+    if declared.eps.is_empty() {
+        if needs_eps || declared.aout.is_some() {
+            return Err(format!(
+                "#~ fp {func}: declare --approx for outputs using the default tolerance"
+            ));
+        }
+        declared.eps = "0".into();
+    }
+    let same = |left: &str, right: &str| -> Result<bool, String> {
+        rat(left)?;
+        rat(right)?;
+        Ok(compare_rationals(&rational_value(left)?, &rational_value(right)?).is_eq())
+    };
+    if !cli.eps.is_empty() && !same(&cli.eps, &declared.eps)? {
+        return Err(conflict("--approx", &cli.eps, &declared.eps));
+    }
+    if let Some(r) = &cli.rel {
+        let expected = declared.rel.as_deref().unwrap_or("0");
+        if !same(r, expected)? {
+            return Err(conflict("--approx-rel", r, expected));
+        }
+    }
+    // Construct the claim from the original alone. Only search controls cross
+    // this boundary, even if the CLI repeats an equivalent spelling.
+    *a = ApproxArgs {
+        fp32,
+        acc: cli.acc,
+        lanes: cli.lanes,
+        unroll: cli.unroll,
+        bound: cli.bound,
+        require_same_inputs: cli.require_same_inputs,
+        contract_file: cli.contract_file,
+        witness: cli.witness,
+        ..declared
+    };
     Ok(toks)
 }
 
@@ -240,40 +333,6 @@ pub fn fill(a: &mut ApproxArgs, l: &Side, r: &Side) -> Result<Map<String, Value>
         return Ok(inf);
     };
     iter_counter(a, r, &mut inf)?;
-    if a.aout.is_none() {
-        a.rom_zero = rodata_zeros(l, r, a.fp32);
-        if !a.rom_zero.is_empty() {
-            inf.insert(
-                "rodata_zeros".into(),
-                json!(
-                    a.rom_zero
-                        .iter()
-                        .map(|x| format!("{x:#x}"))
-                        .collect::<Vec<_>>()
-                ),
-            );
-        }
-    }
-    // the count as binary32 (`ucvtf sD, wR` of the trip count's register, `0x1e230000`)
-    if a.aout.is_none() && a.fp32 {
-        let rn = t.split_once(':').and_then(|(r, n)| {
-            Some((
-                r.trim().strip_prefix('x')?.parse::<u32>().ok()?,
-                n.trim().parse::<u64>().ok()?,
-            ))
-        });
-        if let Some((rn, n)) = rn {
-            let uses = |s: &Side| {
-                s.words
-                    .iter()
-                    .any(|w| w & 0xffff_fc00 == 0x1e23_0000 && (w >> 5) & 31 == rn)
-            };
-            if uses(l) || uses(r) {
-                a.cvt_trip = Some((rn, n));
-                inf.insert("count_as_binary32".into(), json!(format!("ucvtf of w{rn}")));
-            }
-        }
-    }
     // the left loop counting down a copy of the trip count (`mov w8, w1; ... subs w8, w8, #1`)
     if let (Some(sl), Some((rn, _))) = (
         super::approx_shape::shape(l),
@@ -300,19 +359,13 @@ pub fn fill(a: &mut ApproxArgs, l: &Side, r: &Side) -> Result<Map<String, Value>
     if need_trip {
         let c = sl
             .counter
-            .or(sr.counter)
             .ok_or("--fp-trip N: no counter (subs xN, xN, #k) in the loop; give xR:N")?;
         a.trip = Some(format!("x{c}:{}", t.trim()));
         inf.insert("trip".into(), json!(format!("x{c}")));
     }
     if need_arrays {
         let b = a.elem.clone().unwrap_or_default();
-        let mut bases = sl.arrays.clone();
-        for x in &sr.arrays {
-            if !bases.contains(x) {
-                bases.push(*x);
-            }
-        }
+        let bases = &sl.arrays;
         if bases.is_empty() {
             return Err("--fp-elem: the loop loads no floats".into());
         }
@@ -396,7 +449,13 @@ fn lanes(a: &ApproxArgs) -> Result<(u32, u32), String> {
     Ok((l, r))
 }
 
-const APPROX_EQUIV: &str = "RelCheck.approx_equiv";
+fn approx_theorem(total: bool) -> &'static str {
+    if total {
+        "RelCheck.total_approx"
+    } else {
+        "RelCheck.approx_equiv"
+    }
+}
 
 /// A non-negative rational as a Lean `Rat` term: `N`, `N/M`, a decimal (`0.25`, `1e-9`), or a power
 /// of two (`2^-30`, `2**-30`).
@@ -428,11 +487,11 @@ pub fn rat(text: &str) -> Result<String, String> {
     let num = format!("{ip}{fp}");
     let num = num.trim_start_matches('0');
     let num = if num.is_empty() { "0" } else { num };
-    let e = exp - fp.len() as i64;
+    let e = exp.checked_sub(fp.len() as i64).ok_or_else(bad)?;
     Ok(if e >= 0 {
         format!("(({num} : Rat) * 10 ^ {e})")
     } else {
-        format!("(({num} : Rat) / 10 ^ {})", -e)
+        format!("(({num} : Rat) / 10 ^ {})", e.unsigned_abs())
     })
 }
 
@@ -444,21 +503,131 @@ pub fn srat(text: &str) -> Result<String, String> {
     }
 }
 
-/// A rough value of a number `srat` accepts (to check that a range is not empty).
-fn approx_value(text: &str) -> Option<f64> {
+type ExactRat = (num_bigint::BigInt, num_bigint::BigInt);
+
+fn compare_rationals(left: &ExactRat, right: &ExactRat) -> std::cmp::Ordering {
+    (&left.0 * &right.1).cmp(&(&right.0 * &left.1))
+}
+
+/// Parse a validated bound for exact comparison by cross multiplication.
+fn rational_value(text: &str) -> Result<ExactRat, String> {
+    use num_bigint::BigInt;
+
     let t = text.trim();
-    let (neg, t) = match t.strip_prefix('-') {
-        Some(r) => (true, r.trim()),
-        None => (false, t),
+    let (sign, t) = t.strip_prefix('-').map_or((1, t), |t| (-1, t.trim()));
+    let bad = || format!("{text}: invalid rational or exponent out of range");
+    let integer = |n: &str| n.parse::<BigInt>().map_err(|_| bad());
+    let scale = |n: BigInt, radix: u32, exponent: i64| {
+        // Bound the allocation made for powers of two and ten from command-line input.
+        let power = u32::try_from(exponent.unsigned_abs())
+            .ok()
+            .filter(|&power| power <= 100_000)
+            .ok_or_else(bad)?;
+        let factor = BigInt::from(radix).pow(power);
+        Ok::<_, String>(if exponent < 0 {
+            (sign * n, factor)
+        } else {
+            (sign * n * factor, BigInt::from(1))
+        })
     };
-    let v = if let Some(e) = t.strip_prefix("2^").or_else(|| t.strip_prefix("2**")) {
-        2f64.powi(e.parse::<i32>().ok()?)
-    } else if let Some((n, d)) = t.split_once('/') {
-        n.parse::<f64>().ok()? / d.parse::<f64>().ok()?
-    } else {
-        t.parse::<f64>().ok()?
+    if let Some(e) = t.strip_prefix("2^").or_else(|| t.strip_prefix("2**")) {
+        return scale(BigInt::from(1), 2, e.parse().map_err(|_| bad())?);
+    }
+    if let Some((n, d)) = t.split_once('/') {
+        return Ok((sign * integer(n)?, integer(d)?));
+    }
+    let (mant, exp) = match t.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().map_err(|_| bad())?),
+        None => (t, 0),
     };
-    Some(if neg { -v } else { v })
+    let (ip, fp) = mant.split_once('.').unwrap_or((mant, ""));
+    let exponent = exp.checked_sub(fp.len() as i64).ok_or_else(bad)?;
+    scale(integer(&format!("{ip}{fp}"))?, 10, exponent)
+}
+
+// Signed magnitude encodings ordered by value, with both zeros mapped to 0.
+// Decode directly to rationals so even subnormal endpoints never round.
+fn finite_limit(fp32: bool) -> i64 {
+    if fp32 { 0x7f7fffff } else { 0x7fefffffffffffff }
+}
+
+fn finite_value(bits: i64, fp32: bool) -> ExactRat {
+    use num_bigint::BigInt;
+    let (width, bias) = if fp32 { (23u32, 127) } else { (52, 1023) };
+    let magnitude = bits.abs();
+    let exponent = (magnitude >> width) as i32;
+    let hidden = 1i64 << width;
+    let mantissa = (magnitude & (hidden - 1)) + if exponent == 0 { 0 } else { hidden };
+    let scale = exponent.max(1) - bias - width as i32;
+    (
+        BigInt::from(bits.signum() * mantissa) << scale.max(0) as usize,
+        BigInt::from(1) << (-scale).max(0) as usize,
+    )
+}
+
+fn least_finite(lo: &ExactRat, hi: &ExactRat, fp32: bool) -> Result<ExactRat, String> {
+    let mut right = finite_limit(fp32);
+    let mut left = -right;
+    while left < right {
+        let mid = left + ((right as i128 - left as i128) / 2) as i64;
+        if compare_rationals(&finite_value(mid, fp32), lo).is_lt() {
+            left = mid + 1;
+        } else {
+            right = mid;
+        }
+    }
+    let value = finite_value(left, fp32);
+    if compare_rationals(&value, lo).is_lt() || compare_rationals(&value, hi).is_gt() {
+        return Err(format!(
+            "no finite binary{} value satisfies the input constraints",
+            if fp32 { 32 } else { 64 }
+        ));
+    }
+    Ok(value)
+}
+
+type Domains = std::collections::HashMap<OutputOperand, (ExactRat, ExactRat)>;
+
+// Each gap gives two lower bounds x >= y - delta. Start at the smallest
+// possible values and propagate along simple paths. Since delta >= 0 and
+// each source is representable, traversing a cycle cannot raise a bound.
+fn validate_gaps(
+    mut domains: Domains,
+    gaps: &[(OutputOperand, OutputOperand, ExactRat)],
+    fp32: bool,
+) -> Result<(), String> {
+    if gaps.is_empty() {
+        return Ok(());
+    }
+    for (x, y, _) in gaps {
+        for key in [x, y] {
+            domains.entry(key.clone()).or_insert_with(|| {
+                let limit = finite_limit(fp32);
+                (finite_value(-limit, fp32), finite_value(limit, fp32))
+            });
+        }
+    }
+    for (lo, hi) in domains.values_mut() {
+        *lo = least_finite(lo, hi, fp32)?;
+    }
+    for _ in 0..domains.len() {
+        let mut changed = false;
+        for (x, y, (n, d)) in gaps {
+            for (src, dst) in [(x, y), (y, x)] {
+                let (a, b) = &domains[src].0;
+                let bound = (a * d - n * b, b * d);
+                let (lo, hi) = domains.get_mut(dst).unwrap();
+                if compare_rationals(lo, &bound).is_lt() {
+                    *lo = least_finite(&bound, hi, fp32).map_err(|e| format!("--fp-near: {e}"))?;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+    }
+    Err("could not establish consistent FP input gaps".into())
 }
 
 /// An input's range as a Lean `Range`: `BOUND` (`[-BOUND, BOUND]`) or `LO..HI`.
@@ -466,11 +635,10 @@ pub fn range(text: &str) -> Result<String, String> {
     match text.split_once("..") {
         Some((lo, hi)) => {
             let (l, h) = (srat(lo)?, srat(hi)?);
-            if let (Some(a), Some(b)) = (approx_value(lo), approx_value(hi)) {
-                if a > b {
-                    return Err(format!("{text}: an empty range (LO > HI)"));
-                }
+            if compare_rationals(&rational_value(lo)?, &rational_value(hi)?).is_gt() {
+                return Err(format!("{text}: an empty range (LO > HI)"));
             }
+            least_finite(&rational_value(lo)?, &rational_value(hi)?, false)?;
             Ok(format!("⟨{l}, {h}⟩"))
         }
         None => {
@@ -478,6 +646,44 @@ pub fn range(text: &str) -> Result<String, String> {
             Ok(format!("⟨-{b}, {b}⟩"))
         }
     }
+}
+
+/// Reject an empty intersection of the declared ranges for one operand.
+fn add_range<K: Eq + std::hash::Hash>(
+    ranges: &mut std::collections::HashMap<K, (ExactRat, ExactRat)>,
+    fp32: bool,
+    operand: K,
+    text: &str,
+) -> Result<(), String> {
+    use std::collections::hash_map::Entry;
+
+    let (lo, hi) = if let Some((lo, hi)) = text.split_once("..") {
+        (rational_value(lo)?, rational_value(hi)?)
+    } else {
+        let (n, d) = rational_value(text)?;
+        ((-n.clone(), d.clone()), (n, d))
+    };
+    match ranges.entry(operand) {
+        Entry::Vacant(entry) => {
+            least_finite(&lo, &hi, fp32)?;
+            entry.insert((lo, hi));
+        }
+        Entry::Occupied(mut entry) => {
+            let (lower, upper) = entry.get_mut();
+            if compare_rationals(&lo, lower).is_gt() {
+                *lower = lo;
+            }
+            if compare_rationals(&hi, upper).is_lt() {
+                *upper = hi;
+            }
+            if least_finite(lower, upper, fp32).is_err() {
+                return Err(format!(
+                    "{text}: contradictory ranges for one floating-point input"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `n / d` for decimal naturals of any length (their leading digits and their lengths).
@@ -494,14 +700,17 @@ fn ratio_f64(n: &str, d: &str) -> Option<f64> {
     (b != 0.0).then(|| a / b * 10f64.powi(ea - eb))
 }
 
-fn addr(text: &str) -> Result<String, String> {
-    let t = crate::certificate::parse_expr(
+fn addr_term(text: &str) -> Result<crate::certificate::T, String> {
+    crate::certificate::parse_expr(
         text,
         &std::collections::BTreeMap::new(),
         nocompiler_typed::target::Target::Aarch64,
     )
-    .map_err(|e| format!("{text}: {e}"))?;
-    Ok(crate::certificate::lean(&t))
+    .map_err(|e| format!("{text}: {e}"))
+}
+
+fn addr(text: &str) -> Result<String, String> {
+    Ok(crate::certificate::lean(&addr_term(text)?))
 }
 
 /// An input term: `dJ`/`sJ` (`var (vS J 0)`, the lane the scalar operations read), or `[ADDR]`
@@ -549,6 +758,48 @@ fn vreg_out(text: &str, fp32: bool) -> Option<(u32, u32)> {
         .map(|j| (j, 0))
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum OutputOperand {
+    Lane(u32, u32),
+    Memory(crate::symbolic::term::P),
+}
+
+fn input_key(text: &str, fp32: bool) -> Result<OutputOperand, String> {
+    input(text, fp32)?;
+    let t = text.trim();
+    let name = t
+        .strip_prefix('[')
+        .and_then(|r| r.strip_suffix(']'))
+        .unwrap_or(t);
+    Ok(output_tolerance(name, fp32)?.0)
+}
+
+fn output_tolerance(text: &str, fp32: bool) -> Result<(OutputOperand, Option<TolText>), String> {
+    let (operand, tol) = out_tol(text)?;
+    let operand = match vreg_out(operand, fp32) {
+        Some((reg, lane)) => OutputOperand::Lane(reg, lane),
+        None => {
+            let term = crate::search::of_t(&addr_term(operand)?)
+                .ok_or_else(|| format!("--fp-out {text}: unsupported address"))?;
+            OutputOperand::Memory(crate::symbolic::arithmetic::norm::norm(&term))
+        }
+    };
+    Ok((operand, tol))
+}
+
+type OutputTolerances<'a> = std::collections::HashMap<OutputOperand, (&'a str, Option<TolText>)>;
+
+fn output_tolerances(outs: &[String], fp32: bool) -> Result<OutputTolerances<'_>, String> {
+    let mut result = OutputTolerances::new();
+    for text in outs {
+        let (operand, tol) = output_tolerance(text, fp32)?;
+        if result.insert(operand, (text, tol)).is_some() {
+            return Err(format!("--fp-out {text}: duplicate output operand"));
+        }
+    }
+    Ok(result)
+}
+
 /// A general register `xR` (R < 31) as `var R`.
 fn xreg(text: &str) -> Result<u32, String> {
     text.trim()
@@ -585,6 +836,7 @@ pub fn loop_spec(a: &ApproxArgs) -> Result<Option<String>, String> {
         .trim()
         .parse()
         .map_err(|_| format!("--fp-trip {t}: N a natural number"))?;
+    let mut ranges = std::collections::HashMap::new();
     let arrs = a
         .arrays
         .iter()
@@ -593,7 +845,9 @@ pub fn loop_spec(a: &ApproxArgs) -> Result<Option<String>, String> {
             let (b, bound) = x
                 .split_once(':')
                 .ok_or(format!("--fp-array {x}: xR:BOUND or xR:LO..HI expected"))?;
-            Ok(format!("(Tm.var {}, {})", xreg(b)?, range(bound)?))
+            let (reg, term) = (xreg(b)?, range(bound)?);
+            add_range(&mut ranges, a.fp32, reg, bound)?;
+            Ok(format!("(Tm.var {reg}, {term})"))
         })
         .collect::<Result<Vec<_>, String>>()?;
     lanes(a)?;
@@ -628,10 +882,56 @@ pub fn loop_req(a: &ApproxArgs) -> Result<Option<String>, String> {
 }
 
 /// The `ASpec` term.
+// A byte cannot be treated as an independent choice in two different
+// floating-point words. Normalize each address modulo the machine word size,
+// including unaligned accesses and the high bytes of a wrapping load.
+fn check_input_bytes(a: &ApproxArgs) -> Result<(), String> {
+    use crate::symbolic::{
+        arithmetic::norm::norm,
+        term::{ROp, lit, rop},
+    };
+    let mut bytes = std::collections::HashMap::new();
+    let width = if a.fp32 { 4 } else { 8 };
+    let mut occupy = |key: OutputOperand| -> Result<(), String> {
+        let OutputOperand::Memory(base) = key else {
+            return Ok(());
+        };
+        for i in 0..width {
+            let byte = norm(&rop(ROp::Add, &base, &lit(i)));
+            if bytes
+                .insert(byte, base.clone())
+                .is_some_and(|old| old != base)
+            {
+                return Err("overlapping FP input words require a joint memory witness".into());
+            }
+        }
+        Ok(())
+    };
+    for x in &a.ins {
+        if let Some((t, _)) = x.rsplit_once(':') {
+            occupy(input_key(t, a.fp32)?)?;
+        }
+    }
+    for x in &a.near {
+        if let [l, r, _] = x.split(':').collect::<Vec<_>>().as_slice() {
+            occupy(input_key(l, a.fp32)?)?;
+            occupy(input_key(r, a.fp32)?)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn spec(a: &ApproxArgs) -> Result<String, String> {
+    if a.aout.is_some() && a.rel.is_some() {
+        return Err("--approx-rel is unsupported for --fp-aout".into());
+    }
+    if a.witness.is_none() {
+        check_input_bytes(a)?;
+    }
     if a.outs.is_empty() && a.aout.is_none() {
         return Err("--approx: give the outputs with --fp-out ADDR (or --fp-aout xR)".into());
     }
+    let mut ranges = std::collections::HashMap::new();
     let rng = a
         .ins
         .iter()
@@ -639,44 +939,37 @@ pub fn spec(a: &ApproxArgs) -> Result<String, String> {
             let (t, b) = x
                 .rsplit_once(':')
                 .ok_or(format!("--fp-in {x}: TERM:BOUND or TERM:LO..HI expected"))?;
-            Ok(format!("({}, {})", input(t, a.fp32)?, range(b)?))
+            let (operand, term) = (input(t, a.fp32)?, range(b)?);
+            add_range(&mut ranges, a.fp32, input_key(t, a.fp32)?, b)?;
+            Ok(format!("({operand}, {term})"))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    // the read-only `±0` words: each lane's term as the accumulator's (`accT`), in `[0, 0]`
-    let mut rng = rng;
-    for x in &a.rom_zero {
-        let w = format!("(Tm.ld .ld (.mvar 0) (Tm.lit {x:#x}))");
-        if a.fp32 {
-            for k in 0..2 {
-                rng.push(format!(
-                    "(NoCompiler.Rel.Approx.Lanes.half {w} {k}, ⟨0, 0⟩)"
-                ));
-            }
-        } else {
-            rng.push(format!("({w}, ⟨0, 0⟩)"));
-        }
-    }
-    if let Some((rn, n)) = a.cvt_trip {
-        rng.push(format!(
-            "(Tm.uf 40 (Tm.var {rn}) (Tm.lit 0) (Tm.lit 0), ⟨(1 : Rat) - 1 / 2 ^ 20, ((({n} : Nat) : Rat) + 1) * (1 + 1 / 2 ^ 20)⟩)"
-        ));
-    }
+    let mut gaps = Vec::new();
     let prox = a
         .near
         .iter()
         .map(|x| {
             let p: Vec<&str> = x.split(':').collect();
             match p.as_slice() {
-                [l, r, d] => Ok(format!(
-                    "({}, {}, {})",
-                    input(l, a.fp32)?,
-                    input(r, a.fp32)?,
-                    rat(d).map_err(|e| format!("--fp-near {e}"))?
-                )),
+                [l, r, d] => {
+                    rat(d)?;
+                    gaps.push((
+                        input_key(l, a.fp32)?,
+                        input_key(r, a.fp32)?,
+                        rational_value(d)?,
+                    ));
+                    Ok(format!(
+                        "({}, {}, {})",
+                        input(l, a.fp32)?,
+                        input(r, a.fp32)?,
+                        rat(d).map_err(|e| format!("--fp-near {e}"))?
+                    ))
+                }
                 _ => Err(format!("--fp-near {x}: A:B:DELTA expected")),
             }
         })
         .collect::<Result<Vec<_>, String>>()?;
+    validate_gaps(ranges, &gaps, a.fp32)?;
     let prox = if prox.is_empty() {
         String::new()
     } else {
@@ -687,17 +980,19 @@ pub fn spec(a: &ApproxArgs) -> Result<String, String> {
     let mut vouts = Vec::new();
     let mut tols = Vec::new();
     let mut vtols = Vec::new();
-    for x in &a.outs {
-        let (x, tol) = out_tol(x).map_err(|e| format!("--fp-out {e}"))?;
-        match vreg_out(x, a.fp32) {
-            Some((j, i)) => {
+    output_tolerances(&a.outs, a.fp32)?;
+    for text in &a.outs {
+        let (operand, tol) = output_tolerance(text, a.fp32)?;
+        match operand {
+            OutputOperand::Lane(j, i) => {
                 vouts.push(format!("({j}, {i})"));
                 if let Some((ab, r)) = tol {
                     vtols.push(format!("(({j}, {i}), {ab}, {r})"));
                 }
             }
-            None => {
-                let t = addr(x)?;
+            OutputOperand::Memory(_) => {
+                let (operand, _) = out_tol(text)?;
+                let t = addr(operand)?;
                 if let Some((ab, r)) = tol {
                     tols.push(format!("({t}, {ab}, {r})"));
                 }
@@ -735,6 +1030,233 @@ pub fn spec(a: &ApproxArgs) -> Result<String, String> {
     ))
 }
 
+/// Concrete raw bits for the *existence* obligation only. The equivalence
+/// theorem still quantifies over every state satisfying the original predicate.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Witness {
+    valuation: Vec<u64>,
+    gpr: Vec<(u8, u64)>,
+    simd: Vec<(u8, u64, u64)>,
+    bytes: Vec<(u64, u8)>,
+    maps: Vec<(u64, u64)>,
+}
+
+impl Witness {
+    fn lean(&self, a: &ApproxArgs) -> Result<String, String> {
+        let mut gpr = self.gpr.clone();
+        if let Some((reg, limit)) = a.trip.as_deref().and_then(|t| t.split_once(':')) {
+            let reg = xreg(reg)? as u8;
+            let limit = limit.parse::<u64>().map_err(|_| "invalid loop limit")?;
+            let multiple = trip_mul(a)?;
+            if multiple > limit {
+                return Err("fixed FP contract admits no positive trip count".into());
+            }
+            if !gpr.iter().any(|&(r, _)| r == reg) {
+                gpr.push((reg, multiple));
+            }
+        }
+        let mut mem = "Arm64.Memory.empty".to_string();
+        for (address, len) in &self.maps {
+            mem = format!("({mem}.mapZero {address}#64 {len})");
+        }
+        for (address, byte) in &self.bytes {
+            mem = format!("({mem}.write8 {address}#64 {byte}#8)");
+        }
+        let mut state = format!("({{ pc := eL, mem := {mem} }} : Arm64.State)");
+        for &(r, v) in &gpr {
+            if r >= 31 {
+                return Err("expected witness x0..x30".into());
+            }
+            state = format!("({state}.writeReg64 (.gpr {r}#5) {v}#64)");
+        }
+        for &(r, lo, hi) in &self.simd {
+            if r >= 32 {
+                return Err("expected witness v0..v31".into());
+            }
+            state = format!("({state}.writeVReg128 {r}#5 ({hi}#64 ++ {lo}#64))");
+        }
+        Ok(state)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElfContract {
+    original_sha256: String,
+    #[serde(default)]
+    witness: Witness,
+    function: String,
+    options: Option<String>,
+    spec: Option<FpSpec>,
+}
+
+/// Function semantics only. Search hints are intentionally not deserializable here.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FpSpec {
+    precision: String,
+    absolute: String,
+    relative: Option<String>,
+    exact_outputs: Vec<String>,
+    #[serde(default)]
+    inputs: Vec<String>,
+    #[serde(default)]
+    outputs: Vec<String>,
+    #[serde(default)]
+    near: Vec<String>,
+    #[serde(default)]
+    arrays: Vec<String>,
+    array_output: Option<String>,
+    trip: Option<String>,
+    trip_multiple: Option<u64>,
+}
+
+impl FpSpec {
+    // Feed the same declaration parser as typed assembly. One JSON value
+    // must produce exactly one operand, never additional declarations.
+    fn declaration(self) -> Result<String, String> {
+        let mut tokens = vec![];
+        match self.precision.as_str() {
+            "f32" => tokens.push("--fp32".to_owned()),
+            "f64" => (),
+            _ => return Err("expected f32 or f64 precision".into()),
+        }
+        let mut add = |key: &str, value: String| -> Result<(), String> {
+            if value.is_empty() || value.chars().any(char::is_whitespace) || value.starts_with("--")
+            {
+                return Err(format!("invalid operand for {key}"));
+            }
+            tokens.extend([key.to_owned(), value]);
+            Ok(())
+        };
+        add("--approx", self.absolute)?;
+        if self
+            .exact_outputs
+            .iter()
+            .any(|r| r == "none" || r.contains(',') || r.is_empty())
+        {
+            return Err("expected individual GPRs in exact_outputs".into());
+        }
+        add(
+            "--outs",
+            if self.exact_outputs.is_empty() {
+                "none".into()
+            } else {
+                self.exact_outputs.join(",")
+            },
+        )?;
+        for (key, value) in [
+            ("--approx-rel", self.relative),
+            ("--fp-trip", self.trip),
+            (
+                "--fp-trip-multiple",
+                self.trip_multiple.map(|n| n.to_string()),
+            ),
+            ("--fp-aout", self.array_output),
+        ] {
+            if let Some(v) = value {
+                add(key, v)?;
+            }
+        }
+        for (key, values) in [
+            ("--fp-in", self.inputs),
+            ("--fp-out", self.outputs),
+            ("--fp-array", self.arrays),
+            ("--fp-near", self.near),
+        ] {
+            for value in values {
+                add(key, value)?;
+            }
+        }
+        Ok(tokens.join(" "))
+    }
+}
+
+fn read_contract(
+    o: &Opts,
+    a: &mut ApproxArgs,
+    l: &Side,
+    res: &mut Map<String, Value>,
+) -> Result<Vec<String>, String> {
+    let src = if let Some(path) = &a.contract_file {
+        if !crate::deployment::image::is_elf_pair(&o.left, &o.right)
+            || [&o.left, &o.right]
+                .iter()
+                .any(|s| crate::deployment::image::contains_range(s))
+        {
+            return Err("--contract needs two named ELF functions".into());
+        }
+        let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        let digest = format!("{:x}", Sha256::digest(&data));
+        if let Some(pin) = std::env::var_os("NOCOMPILER_CONTRACT_SHA256") {
+            if pin.to_str() != Some(&digest) {
+                return Err("FP contract does not match NOCOMPILER_CONTRACT_SHA256".into());
+            }
+            res.insert("contract_digest_matched".into(), json!(true));
+        } else if std::env::var_os("NOCOMPILER_AUDIT_HAND").is_some() {
+            return Err(
+                "independent verification requires trusted NOCOMPILER_CONTRACT_SHA256".into(),
+            );
+        }
+        let c: ElfContract = serde_json::from_slice(&data).map_err(|e| format!("{path}: {e}"))?;
+        let options = match (c.spec, c.options) {
+            (Some(spec), None) => spec.declaration()?,
+            (None, Some(legacy)) => legacy,
+            _ => return Err("expected exactly one of spec or legacy options".into()),
+        };
+        if c.original_sha256 != l.elf_sha256
+            || c.function != l.func
+            || c.function.is_empty()
+            || c.function.chars().any(char::is_whitespace)
+            || options.contains(['\n', '\r'])
+        {
+            return Err(
+                "FP contract does not match original ELF and function or has invalid syntax".into(),
+            );
+        }
+        a.witness = Some(c.witness);
+        res.insert("contract_sha256".into(), json!(digest));
+        format!("#~ fp {} {}", c.function, options)
+    } else if l.src == l.elf {
+        String::new()
+    } else {
+        std::fs::read_to_string(&l.src).map_err(|e| format!("{}: {e}", l.src))?
+    };
+    let options = contract(a, &src, &l.func)?;
+    if !options.is_empty() {
+        if o.zone.unwrap_or(0) != 0
+            || (o.outs.is_some()
+                && super::outs(o)? != a.exact_outputs.as_deref().unwrap_or_default())
+        {
+            return Err("fixed FP contract requires zone zero and matching GPR outputs".into());
+        }
+        if a.contract_file.is_none() {
+            let mut witness = None;
+            for line in src
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("#~ witness "))
+            {
+                if let Some((name, bits)) = line.split_once(' ')
+                    && name == l.func
+                {
+                    if witness.is_some() {
+                        return Err("duplicate FP witness".into());
+                    }
+                    witness = Some(serde_json::from_str(bits).map_err(|e| e.to_string())?);
+                }
+            }
+            a.witness = Some(witness.unwrap_or_default());
+        }
+        if a.contract_file.is_some() && a.trip.as_ref().is_some_and(|v| v.ends_with(":sig")) {
+            return Err(
+                "ELF contracts require explicit array bases and trip register/bound".into(),
+            );
+        }
+    }
+    Ok(options)
+}
+
 /// The approximate check: stage 1 runs `checkA` (compiled), stage 2 proves `ApproxEquiv`.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -756,8 +1278,8 @@ pub fn run(
     res.insert("zone".into(), json!(zone));
     let mut filled = a.clone();
     // the left file's floating-point contract (`#~ fp`), merged with the options
-    let src = std::fs::read_to_string(&l.src).unwrap_or_default();
-    match contract(&mut filled, &src, &l.func) {
+    res.insert("optimization_verified".into(), json!(false));
+    match read_contract(o, &mut filled, l, res) {
         Ok(c) if !c.is_empty() => {
             res.insert("fp_contract".into(), json!(c.join(" ")));
         }
@@ -768,6 +1290,23 @@ pub fn run(
             return Ok(2);
         }
     }
+    let fixed = res.contains_key("fp_contract");
+    let (outs, zone) = if fixed {
+        (filled.exact_outputs.clone().unwrap_or_default(), 0)
+    } else {
+        (outs.to_vec(), zone)
+    };
+    res.insert("zone".into(), json!(zone));
+    res.insert(
+        "contract_source".into(),
+        json!(if filled.contract_file.is_some() {
+            "elf-contract"
+        } else if fixed {
+            "assembly"
+        } else {
+            "cli"
+        }),
+    );
     match fill(&mut filled, l, r) {
         Ok(inf) if !inf.is_empty() => {
             res.insert("inferred".into(), Value::Object(inf));
@@ -781,6 +1320,7 @@ pub fn run(
     }
     // `--fp-trip sig` (`xR:sig`): the bound from the left signature's precondition on the
     // register's value, a candidate the Lean check verifies (`typedOk`: the signature entails it)
+    let mut trip_from_sig = false;
     if let Some(t) = filled.trip.clone() {
         if let Some(reg) = t.strip_suffix(":sig") {
             let n = if typed {
@@ -805,6 +1345,7 @@ pub fn run(
                 return Ok(2);
             };
             filled.trip = Some(format!("{reg}:{n}"));
+            trip_from_sig = true;
             res.insert("trip_from_sig".into(), json!(n));
             // and the multiple (`where 4 | n`), unless given
             if filled.trip_mul.is_none() {
@@ -819,6 +1360,17 @@ pub fn run(
         }
     }
     let a = &filled;
+    if !a.near.is_empty() {
+        if a.require_same_inputs {
+            res.insert("verdict".into(), json!("cert-error"));
+            res.insert(
+                "error".into(),
+                json!("--property equivalence conflicts with --fp-near"),
+            );
+            return Ok(2);
+        }
+        res.insert("property".into(), json!("approximate-input-perturbation"));
+    }
     // what the theorem assumes beyond the code (the specification; hints assume nothing)
     let mut assumptions: Vec<String> = a.ins.iter().map(|x| format!("input {x}")).collect();
     assumptions.extend(a.near.iter().map(|x| format!("input gap {x}")));
@@ -836,14 +1388,6 @@ pub fn run(
             assumptions.push(format!("arrays read are {o} or disjoint from it"));
         }
     }
-    if let Some((rn, n)) = a.cvt_trip {
-        assumptions.push(format!(
-            "the count w{rn} as binary32 (ucvtf) in [1 - 2^-20, ({n} + 1)(1 + 2^-20)]: a count from 1 to {n} (ucvtf_range)"
-        ));
-    }
-    assumptions.extend(a.rom_zero.iter().map(|x| {
-        format!("read-only word [{x:#x}] holds the image's +-0 (from the linked .rodata)")
-    }));
     res.insert("assumptions".into(), json!(assumptions));
     let spec = match spec(a) {
         Ok(s) => s,
@@ -854,19 +1398,12 @@ pub fn run(
         }
     };
     let mut pre = Vec::new();
-    for p in &o.pre {
-        pre.push(if p.trim_start().starts_with('(') {
-            p.clone()
-        } else {
-            addr(p).map_err(|e| format!("--pre {e}"))?
-        });
-    }
     // the trip count at most N (as in the loop's `ALoop.Pre`, for a signed exit test: the vector
     // side's, a map loop's empty case) and a multiple of `--fp-trip-multiple` (the specification's,
     // never the lanes')
     let (ll, lr) = lanes(a).unwrap_or((1, 1));
     let mul = trip_mul(a).unwrap_or(1);
-    if ll != lr || a.aout.is_some() || mul > 1 || a.unroll.is_some() {
+    {
         if let Some(t) = &a.trip {
             if let Some((reg, n)) = t.rsplit_once(':') {
                 let r = xreg(reg).map_err(|e| format!("--fp-trip {e}"))?;
@@ -892,16 +1429,45 @@ pub fn run(
         "{{ outs := [{outs_l}], zone := {zone}, pre := [{}] }}",
         pre.join(", ")
     );
-    let (chk, snd, table) = if o.kernel {
+    let original = format!(
+        "def originalPre (s : Arm64.State) : Prop := ∀ f ∈ ([{}] : List Tm), f.B (Rel.Gen.entryEnv (M := ISA.AArch64.Rel.mach) s) = true\n\
+         def originalObs : ISA.AArch64.Rel.Obs := ⟨[{outs_l}], {zone}⟩",
+        pre.join(", ")
+    );
+    res.insert(
+        "fp_spec".into(),
+        json!({
+            "left":l.func, "right":r.func, "eps":a.eps, "rel":a.rel, "fp32":a.fp32,
+            "inputs":a.ins, "outputs":a.outs, "near":a.near, "arrays":a.arrays,
+            "aout":a.aout, "trip":a.trip, "multiple":mul, "gpr":outs, "zone":zone,
+            "lean_spec":spec, "lean_entry_and_observation":original
+        }),
+    );
+    let goals = super::load_goals_a64(o, !o.kernel, tmp)?;
+    if goals.iter().any(|g| !g.proof.proved()) {
+        return Err("approximate proof requires all hand goals to be discharged".into());
+    }
+    let search_check = if goals.is_empty() {
+        "ISA.AArch64.Rel.Approx.checkA"
+    } else {
+        "ISA.AArch64.Rel.Approx.checkWithA (decH hand (refutesT X.table X.search))"
+    };
+    let (chk, snd, table) = if !goals.is_empty() {
+        (
+            "ISA.AArch64.Rel.Approx.checkWithA (decH hand (refutesT cert.table cert.search))",
+            "ISA.AArch64.Rel.Approx.checkWithA_sound (X := cert) (decH_sound hand_ok (refutesT_sound cert.table cert.search)) rel_ok",
+            false,
+        )
+    } else if o.kernel {
         (
             "ISA.AArch64.Rel.Approx.checkAV",
-            "ISA.AArch64.Rel.Approx.checkAV_sound rel_ok tab_ok",
+            "ISA.AArch64.Rel.Approx.checkAV_sound (X := cert) rel_ok tab_ok",
             true,
         )
     } else {
         (
             "ISA.AArch64.Rel.Approx.checkA",
-            "ISA.AArch64.Rel.Approx.checkA_sound rel_ok",
+            "ISA.AArch64.Rel.Approx.checkA_sound (X := cert) rel_ok",
             false,
         )
     };
@@ -917,11 +1483,16 @@ pub fn run(
         "import NoCompiler.ISA.AArch64.Rel.ApproxLoopInfer\nimport NoCompiler.ISA.AArch64.Rel.ApproxSig\nimport NoCompiler.ISA.AArch64.Rel.ApproxObs\n{}",
         super::header(l, r)
     );
+    let header = if goals.is_empty() {
+        header
+    } else {
+        super::goals_head(&header, &goals)?
+    };
     // whether the signatures give the total theorem (stage 1 reports it)
     let typed_line = |ind: &str| {
         if typed {
             format!(
-                "{ind}IO.println s!\"REL typed {{ISA.AArch64.Rel.Approx.typedOk sigL sigR X spec}}\"\n"
+                "{ind}IO.println s!\"REL typed {{ISA.AArch64.Rel.Approx.typedOk sigL sigR X spec && ISA.AArch64.Rel.sigWeaker sigL sigR}}\"\n"
             )
         } else {
             String::new()
@@ -945,7 +1516,7 @@ pub fn run(
             )
         } else {
             format!(
-                "{ind}IO.println s!\"REL bound {{Rel.Approx.boundStr (Rel.Approx.minEps fun e =>\n{ind}  ISA.AArch64.Rel.Approx.checkA codeL DL eL codeR DR eR X {{ spec with eps := e }} {h})}}\"\n"
+                "{ind}IO.println s!\"REL bound {{Rel.Approx.boundStr (Rel.Approx.minEps fun e =>\n{ind}  {search_check} codeL DL eL codeR DR eR X {{ spec with eps := e }} {h})}}\"\n"
             )
         }
     };
@@ -967,7 +1538,7 @@ def run1 (two final : Bool) : IO Bool := do
     let t2 ← IO.monoMsNow
     IO.println s!\"REL time {{two}} infer ok {{t2 - t1}}\"
     let X := {wt}
-    let v := ISA.AArch64.Rel.Approx.checkA codeL DL eL codeR DR eR X spec (some H)
+    let v := {search_check} codeL DL eL codeR DR eR X spec (some H)
     let t3 ← IO.monoMsNow
     IO.println s!\"REL time {{two}} check {{v}} {{t3 - t2}}\"
     if v || final then
@@ -1001,7 +1572,7 @@ def run1 (two final : Bool) : IO Bool := do
             "def cert0 : Cert := {cert}
 #eval show IO Unit from do
   let X := {wt}
-  IO.println s!\"REL verdict {{ISA.AArch64.Rel.Approx.checkA codeL DL eL codeR DR eR X spec none}}\"
+  IO.println s!\"REL verdict {{{search_check} codeL DL eL codeR DR eR X spec none}}\"
 {bound_n}{typed_n}  IO.println s!\"REL cert {{X.toLean}}\"
   IO.println \"REL end\"
 ",
@@ -1060,6 +1631,16 @@ def run1 (two final : Bool) : IO Bool := do
         "verdict".into(),
         json!(if ok { "accept" } else { "reject" }),
     );
+    let total =
+        typed && crate::equivalence::rel_line(&lr.out, "typed").is_some_and(|t| t.trim() == "true");
+    if (trip_from_sig || o.require_typed) && !total {
+        res.insert("verdict".into(), json!("reject"));
+        res.insert(
+            "why".into(),
+            json!("a typed approximate proof requires signature entailment"),
+        );
+        return Ok(1);
+    }
     if !ok || !o.proves() {
         return Ok(if ok { 0 } else { 1 });
     }
@@ -1078,7 +1659,7 @@ def run1 (two final : Bool) : IO Bool := do
             "\ndef cert : Cert := {main}\n\ntheorem tab_ok : TableOk cert.table := by nocompiler_table\n"
         );
     } else {
-        thms += &format!("@[irreducible] def cert : Cert := {cert}\n\n");
+        thms += &format!("def cert : Cert := {cert}\n\n");
     }
     thms += &format!(
         "theorem rel_ok : {chk} codeL DL eL codeR DR eR cert spec hint = true := by nocompiler_kernel\n\
@@ -1086,10 +1667,8 @@ def run1 (two final : Bool) : IO Bool := do
          within their bounds end alike, except that each declared output need only be a finite float\n    \
          within `spec.eps` of the other side's. -/\n\
          theorem approx_equiv : ISA.AArch64.Rel.Approx.ApproxEquiv codeL DL eL codeR DR eR\n    \
-         (ISA.AArch64.Rel.Pre cert) (ISA.AArch64.Rel.obsOf cert) spec := {snd}\n"
+         originalPre originalObs spec := {snd}\n"
     );
-    let total =
-        typed && crate::equivalence::rel_line(&lr.out, "typed").is_some_and(|t| t.trim() == "true");
     if typed {
         res.insert("typed_total".into(), json!(total));
     }
@@ -1107,50 +1686,183 @@ def run1 (two final : Bool) : IO Bool := do
         }
     }
     if total {
-        thms += "
+        let claim = super::typed_total("ISA.AArch64.Rel.Approx.ObsEq originalObs spec.toF s", "a");
+        let finish = super::typed_finish("a", "(ISA.AArch64.Rel.sigWeaker_sound weaker_ok hpL eR)");
+        let (prefix, start) = if a.witness.is_some() {
+            ("Satisfiable ∧ ", "refine ⟨pre_satisfiable, ?_⟩")
+        } else {
+            ("", "")
+        };
+        thms += &format!("
 theorem chkL : fnL.check codeL = true := by nocompiler_check
 theorem chkR : fnR.check codeR = true := by nocompiler_check
 theorem typed_ok : ISA.AArch64.Rel.Approx.typedOk sigL sigR cert spec = true := by nocompiler_kernel
+theorem weaker_ok : ISA.AArch64.Rel.sigWeaker sigL sigR = true := by nocompiler_kernel
 /-- Both functions finish, meet their signatures, and agree on what the caller observes up to the
-    tolerances, from every state both signatures admit with the floating-point inputs in range. -/
-theorem total_approx (T : Typed.TokEnv) (s : Arm64.State) (a b : Logic.Val × Typed.TokFp)
+    tolerances, from the original signature's inputs with the floating-point values in range. -/
+theorem total_approx : {prefix}∀ (T : Typed.TokEnv) (s : Arm64.State) (a : Logic.Val × Typed.TokFp)
     (heL : ISA.AArch64.Entry DL eL s) (hpL : (ISA.AArch64.Typed.Sig.spec sigL T).pre a s)
     (hmL : ISA.AArch64.Mapped ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s) s.mem)
-    (heR : ISA.AArch64.Entry DR eR (s.setPC eR)) (hpR : (ISA.AArch64.Typed.Sig.spec sigR T).pre b (s.setPC eR))
-    (hmR : ISA.AArch64.Mapped ((ISA.AArch64.Typed.Sig.spec sigR T).perm b (s.setPC eR)) (s.setPC eR).mem)
+    (heR : ISA.AArch64.Entry DR eR (s.setPC eR))
+    (hmR : ISA.AArch64.Mapped ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)) (s.setPC eR).mem)
     (hkL : ISA.AArch64.Protected codeL ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s))
-    (hkR : ISA.AArch64.Protected codeR ((ISA.AArch64.Typed.Sig.spec sigR T).perm b (s.setPC eR)))
-    (hfp : spec.PreFP s) :
+    (hkR : ISA.AArch64.Protected codeR ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)))
+    (hfp : spec.PreFP s),
     (∃ sL sR, ISA.AArch64.Rel.Run codeL DL s sL ∧ ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR) ∧
     (∀ sL, ISA.AArch64.Rel.Run codeL DL s sL → (ISA.AArch64.Typed.Sig.spec sigL T).Done a s sL) ∧
-    (∀ sR, ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR → (ISA.AArch64.Typed.Sig.spec sigR T).Done b (s.setPC eR) sR) ∧
+    (∀ sR, ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR → (ISA.AArch64.Typed.Sig.spec sigR T).Done a (s.setPC eR) sR) ∧
     (∀ sL sR, ISA.AArch64.Rel.Run codeL DL s sL → ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR →
-      ISA.AArch64.Rel.Approx.ObsEq (ISA.AArch64.Rel.obsOf cert) spec.toF s sL sR) :=
-  ISA.AArch64.Rel.Approx.approx_of_sig (ISA.AArch64.Typed.Fn.check_sound fnL codeL T chkL)
-    (ISA.AArch64.Typed.Fn.check_sound fnR codeR T chkR) approx_equiv typed_ok s a b heL hpL hmL heR hpR
-    hmR hkL hkR hfp
-";
+      ISA.AArch64.Rel.Approx.ObsEq originalObs spec.toF s sL sR) ∧
+    {claim} := by
+  {start}
+  intro T s a heL hpL hmL heR hmR hkL hkR hfp
+  have h := ISA.AArch64.Rel.Approx.approx_of_sig (X := cert) (ISA.AArch64.Typed.Fn.check_sound fnL codeL T chkL)
+    (ISA.AArch64.Typed.Fn.check_sound fnR codeR T chkR) approx_equiv typed_ok s a a heL hpL hmL heR
+    (ISA.AArch64.Rel.sigWeaker_sound weaker_ok hpL eR) hmR hkL hkR hfp
+  {finish}
+");
     }
     // the hints (not part of the statement: `approx_equiv` mentions `spec` only)
     let hint = match crate::equivalence::rel_line(&lr.out, "hint") {
         Some(t) if req.is_some() => format!("some {}", t.trim()),
         _ => "none".to_string(),
     };
+    let linked =
+        o.typed_images.is_none() && crate::deployment::image::is_elf_pair(&o.left, &o.right);
+    let witnessed = a.witness.is_some();
+    if let Some(witness) = &a.witness {
+        let entry = if total {
+            let (_, ns, id) = l.export.as_ref().ok_or("missing typed signature")?;
+            include_str!("fp_typed_witness.lean.in").replace(
+                "ORIGINAL_SIG",
+                &format!("{}.sig_{id}", super::side_ns(l, ns)),
+            )
+        } else {
+            include_str!("fp_witness.lean.in").to_owned()
+        }
+        .replace("WITNESS_STATE", &witness.lean(a)?)
+        .replace("LOGICAL_VALUES", &format!("{:?}", witness.valuation));
+        thms = format!("{entry}\n{thms}");
+        if !linked && !total {
+            thms += "\ntheorem fixed_approx : Satisfiable ∧ ISA.AArch64.Rel.Approx.ApproxEquiv codeL DL eL codeR DR eR originalPre originalObs spec := ⟨pre_satisfiable, approx_equiv⟩\n";
+        }
+    }
+    let (imports, theorem) = if linked {
+        if total {
+            return Err("ELF binding for typed total approximation is unavailable".into());
+        }
+        let (claim, derivation, name, relation) = if o.require_refinement {
+            thms += "\ntheorem candidate_returns : ISA.AArch64.Rel.ExactVec.Leaf codeR DR eR false := by verify_leaf\n";
+            (
+                "Satisfiable ∧ ",
+                "⟨pre_satisfiable, ISA.AArch64.Rel.Approx.refine_of_return approx_equiv candidate_returns⟩",
+                "bound_fp_refinement",
+                "Refinement",
+            )
+        } else if witnessed {
+            (
+                "Satisfiable ∧ ",
+                "⟨pre_satisfiable, approx_equiv⟩",
+                "bound_approx",
+                "ApproxEquiv",
+            )
+        } else {
+            ("", "approx_equiv", "bound_approx", "ApproxEquiv")
+        };
+        thms += &super::bound_statement(
+            l,
+            r,
+            if o.kernel {
+                "decide +kernel"
+            } else {
+                "native_decide"
+            },
+            name,
+            &format!(
+                "{claim}ISA.AArch64.Rel.Approx.{relation} codeL DL eL codeR DR eR originalPre originalObs spec"
+            ),
+            derivation,
+        )?;
+        (
+            "import NoCompiler.Deployment.Replacement.InPlace.L2\n",
+            if o.require_refinement {
+                "RelCheck.bound_fp_refinement"
+            } else {
+                "RelCheck.bound_approx"
+            },
+        )
+    } else {
+        (
+            "",
+            if witnessed && !total {
+                "RelCheck.fixed_approx"
+            } else {
+                approx_theorem(total)
+            },
+        )
+    };
+    let (imports, theorem) = if o.typed_images.is_some() && total {
+        crate::equivalence::bind_typed(o, &mut thms, theorem);
+        (
+            crate::equivalence::BIND_IMPORTS,
+            crate::equivalence::BOUND_TYPED,
+        )
+    } else {
+        (imports, theorem)
+    };
     let module = format!(
-        "{header}def spec : ISA.AArch64.Rel.Approx.ASpec := {spec}\n\
+        "import NoCompiler.ISA.AArch64.Rel.ApproxWitness\n{imports}{header}{original}\ndef spec : ISA.AArch64.Rel.Approx.ASpec := {spec}\n\
          def hint : Option ISA.AArch64.Rel.Approx.AHint := {hint}\n{thms}\nend RelCheck\n"
     );
+
+    res.insert("theorem".into(), json!(theorem));
     let p = crate::equivalence::prove_module(
         &module,
-        APPROX_EQUIV,
-        crate::equivalence::relational_policy(o.kernel),
+        theorem,
+        crate::equivalence::path_policy(o.kernel, !goals.is_empty()),
         o.kernel,
         tmp,
         res,
     )?;
+    if p.good {
+        let artifact = std::fs::read(tmp.join("Stage2.lean")).map_err(|e| e.to_string())?;
+        res.insert(
+            "proof_sha256".into(),
+            json!(format!("{:x}", Sha256::digest(artifact))),
+        );
+        res.insert(
+            "typed_pre_satisfiability_verified".into(),
+            json!(witnessed && total),
+        );
+        res.insert("pre_satisfiability_verified".into(), json!(witnessed));
+        res.insert(
+            "positive_trip_verified".into(),
+            json!(witnessed && a.trip.is_some()),
+        );
+        res.insert("termination_verified".into(), json!(total));
+        res.insert(
+            "original_run_implies_candidate_run".into(),
+            json!(total || o.require_refinement),
+        );
+        res.insert(
+            "candidate_return_verified".into(),
+            json!(o.require_refinement),
+        );
+        res.insert("fixed_contract_verified".into(), json!(fixed && witnessed));
+    }
+    if p.good && linked {
+        super::check_elf_hashes(l, r)?;
+        res.insert(
+            "elf_binding".into(),
+            json!({"left":l.elf_sha256,"right":r.elf_sha256}),
+        );
+    }
     res.insert(
         "proof".into(),
         json!(match (p.good, total) {
+            (true, _) if o.require_refinement => "approx-refinement",
+            (true, true) if !a.near.is_empty() => "approx-perturbation-total",
+            (true, false) if !a.near.is_empty() => "approx-perturbation-partial",
             (true, true) => "approx-total",
             (true, false) => "approx-partial",
             _ => "failed",
@@ -1166,6 +1878,186 @@ theorem total_approx (T : Typed.TokEnv) (s : Arm64.State) (a b : Logic.Val × Ty
 #[cfg(test)]
 mod tests {
     use super::rat;
+
+    #[test]
+    fn fixed_claim_cannot_be_relaxed() {
+        use super::{ApproxArgs, contract, spec};
+        let src = "#~ fp f --fp32 --outs none --fp-aout x2 --fp-trip x1:32 --approx 1e-6";
+        for mut a in [
+            ApproxArgs {
+                eps: "1".into(),
+                ..Default::default()
+            },
+            ApproxArgs {
+                rel: Some("0.1".into()),
+                ..Default::default()
+            },
+            ApproxArgs {
+                outs: vec!["x4".into()],
+                ..Default::default()
+            },
+        ] {
+            assert!(contract(&mut a, src, "f").is_err());
+        }
+        let mut a = ApproxArgs {
+            eps: "0.0000010".into(),
+            ..Default::default()
+        };
+        contract(&mut a, src, "f").unwrap();
+        assert_eq!(a.eps, "1e-6");
+        assert!(contract(&mut a, "#~ fp f --fp-out d0", "f").is_err());
+        for (fp32, width) in [(true, 4), (false, 8)] {
+            let mut a = ApproxArgs {
+                fp32,
+                eps: "0".into(),
+                outs: vec!["x3".into()],
+                ..Default::default()
+            };
+            for off in 1..=width {
+                a.ins = vec!["[x0]:1..1".into(), format!("[{off}+x0]:0..0")];
+                assert_eq!(spec(&a).is_ok(), off == width);
+            }
+            a.ins = vec!["[x0-1]:1..1".into(), "[x0]:0..0".into()];
+            assert!(spec(&a).is_err());
+        }
+    }
+
+    #[test]
+    fn fixed_input_contract() {
+        use super::{ApproxArgs, contract};
+        for invalid in [
+            "#~ fp f",
+            "#~ fp f --fp-out d0@0",
+            "#~ fp f --outs none --fp-out d0@0 --fp-trip 16",
+            "#~ fp f --fp-out x3@0 --fp-trip x2:16 --fp-elem 1",
+        ] {
+            assert!(contract(&mut ApproxArgs::default(), invalid, "f").is_err());
+        }
+        let source = "#~ fp f --outs none --fp-in d0:1 --fp-in [x1+8]:2 --fp-out d0@0.000001";
+        let args = |v: &str| ApproxArgs {
+            ins: vec![v.into()],
+            ..Default::default()
+        };
+        for v in ["v0.0:0..0", "d1:1", "[8+x1]:1"] {
+            assert!(contract(&mut args(v), source, "f").is_err());
+        }
+        for v in ["v0.0:1", "[8+x1]:2"] {
+            let mut a = args(v);
+            contract(&mut a, source, "f").unwrap();
+            assert_eq!(a.ins, ["d0:1", "[x1+8]:2"]);
+        }
+        for mut a in [
+            ApproxArgs {
+                near: vec!["d0:d1:0".into()],
+                ..Default::default()
+            },
+            ApproxArgs {
+                trip_mul: Some(4),
+                ..Default::default()
+            },
+            ApproxArgs {
+                arrays: vec!["x0:1".into()],
+                ..Default::default()
+            },
+        ] {
+            assert!(contract(&mut a, source, "f").is_err());
+        }
+    }
+
+    #[test]
+    fn representable_intersections_and_gap_chains() {
+        use super::{ApproxArgs, spec};
+        let mut a = ApproxArgs {
+            eps: "0".into(),
+            outs: vec!["s0".into()],
+            fp32: true,
+            ..Default::default()
+        };
+        for v in ["2^-150..2^-150", "16777217..16777217", "2^128..2^129"] {
+            a.ins = vec![format!("s0:{v}")];
+            assert!(spec(&a).is_err());
+        }
+        a.ins = vec!["s0:2^-149..2^-149".into()];
+        spec(&a).unwrap();
+        a.ins = vec!["[x1+8]:0..0.1".into(), "[8+x1]:0.1..1".into()];
+        assert!(spec(&a).is_err());
+        a.ins = vec!["s0:1..1".into(), "s2:0..0".into()];
+        a.near = vec!["s1:s2:0.4".into(), "s1:s0:0.6".into()];
+        assert!(spec(&a).is_err()); // 0.4 is not representable.
+        a.near = vec!["s1:s2:0.5".into(), "s1:s0:0.5".into()];
+        spec(&a).unwrap();
+    }
+
+    #[test]
+    fn output_contract_matches_canonical_operands() {
+        use super::{ApproxArgs, contract, spec};
+
+        for (output, declaration) in [("d0", "v0.0"), ("x0 + 0x8", "8 + x0"), ("s0", "v0.0")] {
+            let fp32 = output == "s0";
+            let declaration = declaration.replace(' ', "");
+            let src = format!(
+                "#~ fp f --outs none --fp-out {declaration}@0.000001{}",
+                if fp32 { " --fp32" } else { "" }
+            );
+            let settings = |bound| ApproxArgs {
+                eps: "0".into(),
+                outs: vec![format!("{output}@{bound}")],
+                ..Default::default()
+            };
+            assert!(
+                contract(&mut settings("1"), &src, "f")
+                    .unwrap_err()
+                    .contains("conflicts")
+            );
+            let mut matching = settings("0.000001");
+            contract(&mut matching, &src, "f").unwrap();
+            assert_eq!(matching.outs.len(), 1);
+            assert!(spec(&matching).is_ok());
+        }
+
+        let mut args = ApproxArgs {
+            eps: "0".into(),
+            outs: vec!["d0@1".into(), "v0.0@1".into()],
+            ..Default::default()
+        };
+        assert!(
+            contract(&mut args, "", "f")
+                .unwrap_err()
+                .contains("duplicate")
+        );
+        assert!(spec(&args).unwrap_err().contains("duplicate"));
+        args.outs.clear();
+        assert!(
+            contract(&mut args, "#~ fp f --fp-out d0@1 --fp-out v0.0@1", "f")
+                .unwrap_err()
+                .contains("duplicate")
+        );
+    }
+
+    #[test]
+    fn total_claim_is_audited_independently_of_partial_theorem() {
+        use super::approx_theorem;
+        use nocompiler_proof::{axioms::run_lean, lean_dir::default_lean_dir};
+
+        assert_eq!(approx_theorem(false), "RelCheck.approx_equiv");
+        assert_eq!(approx_theorem(true), "RelCheck.total_approx");
+        if std::env::var_os("NOCOMPILER_LEAN_TESTS").as_deref() != Some("1".as_ref()) {
+            return;
+        }
+        let good = "import Lean\nnamespace RelCheck\ntheorem approx_equiv : True := trivial\ntheorem total_approx : True := approx_equiv\nend RelCheck";
+        let bad = good.replace(
+            "theorem total_approx : True := approx_equiv",
+            "axiom untrusted : True\ntheorem total_approx : True := untrusted",
+        );
+        let dir = default_lean_dir();
+        assert!(run_lean(&dir, good, approx_theorem(true)).is_ok());
+        assert!(run_lean(&dir, &bad, approx_theorem(false)).is_ok());
+        assert!(
+            run_lean(&dir, &bad, approx_theorem(true))
+                .unwrap_err()
+                .contains("untrusted")
+        );
+    }
 
     #[test]
     fn rationals() {
@@ -1199,6 +2091,33 @@ mod tests {
             "⟨(-((1 : Rat) * 10 ^ 0)), ((5 : Rat) / 10 ^ 1)⟩"
         );
         assert!(range("1..0").is_err());
+        assert!(range("1.00000000000000000001..1").is_err());
+        assert!(range("2^-1100..0").is_err());
+        assert!(range("-1e-1000..-2e-1000").is_err());
+        assert!(range("1/3..0.33333333333333333333").is_err());
+        assert!(range("2^-1100..2^-1099").is_err());
+        for iv in ["0.1..0.1", "-0.1..-0.1", "2^1024..2^1025"] {
+            assert!(range(iv).is_err());
+        }
+        for iv in [
+            "2^-1074..2^-1074",
+            "-2^-1074..-2^-1074",
+            "-2^-1100..0",
+            "1..1",
+        ] {
+            assert!(range(iv).is_ok());
+        }
         assert!(range("x..1").is_err());
+        let args = super::ApproxArgs {
+            eps: "1".into(),
+            outs: vec!["d0".into()],
+            ins: vec!["d0:1..2".into(), "v0.0:-2..-1".into()],
+            ..Default::default()
+        };
+        assert!(
+            super::spec(&args)
+                .unwrap_err()
+                .contains("contradictory ranges")
+        );
     }
 }

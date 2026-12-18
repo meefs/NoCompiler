@@ -1,13 +1,31 @@
 #!/bin/bash
-# Build and prove the combined GStreamer 1.28.10 AArch64 video library.
+# Reproduce the GStreamer 1.28.10 AArch64 video patches and their audit reports.
 set -euo pipefail
+experimental=0
+if [[ ${1:-} == --experimental-simd ]]; then
+    experimental=1
+    shift
+fi
+if [[ $# != 2 ]]; then
+    echo "Usage: $0 [--experimental-simd] ORIGINAL.so PATCHED.so" >&2
+    exit 2
+fi
 directory=$(cd "$(dirname "$0")/.." && pwd)
-original=$1
-patched=$2
+original=$(realpath "$1")
+patched=$(realpath -m "$2")
+proofs="$patched.proofs"
+tool=${NOCOMPILER:-nocompiler}
+if [[ -e "$patched" ]]; then
+    echo "Output already exists: $patched" >&2
+    exit 2
+fi
+mkdir "$proofs"
 patches=()
 regions=()
 certs=()
+zones=()
 add() {
+    zones+=("$(printf '0x%x:0x%x' "$1" "$(($1+$2))")")
     patches+=("$1" "$2" "$directory/candidates/$3.s")
     regions+=("$4")
     certs+=("$4=$directory/certs/$5.rel")
@@ -30,7 +48,46 @@ add 0xa7b2c 40 unpack_GRAY16_LE_scalar_postindex 0xa7b2c:0xa7b54 unpack_GRAY16_L
 add 0xa4e28 44 pack_BGR_scalar_postindex 0xa4e28:0xa4e54 pack_BGR_scalar_postindex
 add 0xa4d48 48 unpack_BGR_scalar_postindex 0xa4d48:0xa4d78 unpack_BGR_scalar_postindex
 
-python3 "$directory/scripts/patch.py" "$original" "$patched" "${patches[@]}"
-IFS=,
-"${NOCOMPILER:-nocompiler}" equiv prove "$original" "$patched" --in-place --strategy path --infer rust \
-    --function "${regions[*]}" --cert "${certs[*]}"
+base="$proofs/video-17.so"
+python3 "$directory/scripts/patch.py" "$original" "$base" "${patches[@]}"
+(
+    IFS=,
+    "$tool" equiv prove "$original" "$base" --in-place --strategy path --infer rust \
+        --function "${regions[*]}" --cert "${certs[*]}" --keep "$proofs/regions" > "$proofs/regions.json"
+)
+
+# The standard checker already audited RelCheck.in_place for these files.
+python3 "$directory/scripts/video_manifest.py" "$original" "$base" "$proofs/regions.json" \
+    "${zones[@]}" -- "${regions[@]}"
+experimental_patches=()
+add_experiment() {
+    zones+=("$(printf '0x%x:0x%x' "$1" "$(($1+$2))")")
+    experimental_patches+=("$1" "$2" "$directory/candidates/$3.s")
+}
+if (( experimental )); then
+    mkdir "$proofs/experimental"
+    add_experiment 0xa4d00 0x1c unpack_BGR_8
+    add_experiment 0xa4d8c 0x1c unpack_BGR_16
+    add_experiment 0xa4bf4 0x40 pack_RGB_ld4
+    add_experiment 0xa4e98 0x40 pack_BGR_ld4
+    add_experiment 0xa4f0c 0x20 pack_BGR_ld4_eight
+    next="$proofs/experimental/video-22.so"
+    python3 "$directory/scripts/patch.py" "$base" "$next" "${experimental_patches[@]}"
+    "$tool" equiv dev layout "$original" "$next" --keep "$proofs/experimental/layout" \
+        "${zones[@]}" > "$proofs/experimental/layout.json"
+    # Try each edit alone from the original function entry. A failed replay
+    # remains diagnostic evidence and cannot authorize a combined replacement.
+    for ((i=0; i<${#experimental_patches[@]}; i+=3)); do
+        prefix="$proofs/experimental/edit-$((i/3))"
+        python3 "$directory/scripts/patch.py" "$original" "$prefix.so" "${experimental_patches[@]:i:3}"
+        window=${zones[17+i/3]}
+        rc=0
+        REL_TIMEOUT=${REL_TIMEOUT:-90} "$tool" equiv prove "$original:$window" "$prefix.so:$window" --scope function --in-place \
+            > "$prefix.json" 2> "$prefix.log" || rc=$?
+        printf '%s\n' "$rc" > "$prefix.exit"
+    done
+    python3 "$directory/scripts/video_manifest.py" "$original" "$next" "$proofs/experimental/layout.json" \
+        "${zones[@]}" -- "${experimental_patches[@]}"
+fi
+ln "$base" "$patched"
+sha256sum "$patched"

@@ -40,7 +40,12 @@ pub fn root() -> PathBuf {
 }
 
 pub fn lean_dir() -> PathBuf {
-    nocompiler_proof::lean_dir::default_lean_dir()
+    let dir = env_or("REL_LEAN_DIR", "");
+    if dir.is_empty() {
+        nocompiler_proof::lean_dir::default_lean_dir()
+    } else {
+        dir.into()
+    }
 }
 
 /// Settings given as flags (`--mem 8G` sets `REL_MEM`); they take precedence over the

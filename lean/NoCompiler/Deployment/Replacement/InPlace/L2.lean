@@ -25,50 +25,6 @@ that these images are what the ELF files deliver (docs/deployment.md):
 -/
 namespace NoCompiler.Deployment.Replacement.InPlace
 
-open Lean Elab Term
-
-/-- The `n` bytes of the little-endian number `v` (byte `i` is `v / 256^i % 256`), split in halves
-so that evaluation is `O(n log n)`. -/
-def ofLE (n v : Nat) : ByteArray :=
-  if h : n ≤ 64 then
-    (List.range n).foldl (fun a i => a.push (v >>> (8 * i)).toUInt8) (ByteArray.emptyWithCapacity n)
-  else
-    let k := n / 2
-    have : k < n := by omega
-    have : n - k < n := by omega
-    ofLE k (v % 2 ^ (8 * k)) ++ ofLE (n - k) (v >>> (8 * k))
-termination_by n
-
-/-- The little-endian number of `b[i:i+n]` (halves, as `ofLE`). -/
-def leOf (b : ByteArray) (i n : Nat) : Nat :=
-  if h : n ≤ 64 then
-    (List.range n).foldr (fun j acc => acc * 256 + (b.get! (i + j)).toNat) 0
-  else
-    let k := n / 2
-    have : k < n := by omega
-    have : n - k < n := by omega
-    leOf b i k + leOf b (i + k) (n - k) <<< (8 * k)
-termination_by n
-
-/-- Files above this size are embedded as one number (`ofLE`) rather than a byte-array literal, whose
-elaboration takes memory per byte (an 8 MB shared library does not fit in 16 GB; a 200 KB Cortex-M
-firmware already took more than 10 GB). -/
-def elfFileLiteralMax : Nat := 1 <<< 16
-
-/-- The bytes of an ELF file, read during elaboration (the kernel then checks the literal). The path
-resolves as in `NoCompiler.Deployment.ELF.resolveFilePath` (absolute; `repo:PATH` from the repository
-root; otherwise relative to the directory of the Lean file). Up to `elfFileLiteralMax` bytes: a
-`ByteArray` literal; larger: `ofLE n v` with `v` one natural-number literal (checks by
-`native_decide`; under `decide +kernel` the kernel would unfold `ofLE`). -/
-elab "elf_file " file:str : term => do
-  let bytes ← IO.FS.readBinFile (← NoCompiler.Deployment.ELF.elabFilePath file.getString)
-  if bytes.size ≤ elfFileLiteralMax then
-    let literals : Array (TSyntax `term) := bytes.data.map fun b =>
-      ⟨Syntax.mkNumLit (toString b.toNat)⟩
-    elabTerm (← `(ByteArray.mk #[$[$literals],*])) none
-  else
-    return mkApp2 (mkConst ``ofLE) (mkRawNatLit bytes.size) (mkRawNatLit (leOf bytes 0 bytes.size))
-
 /-- A decided `isSome` names the value (for results without decidable equality, as `Elf`). -/
 theorem eq_some_getD {α} {o : Option α} {d : α} (h : o.isSome = true) : o = some (o.getD d) := by
   cases o <;> simp_all

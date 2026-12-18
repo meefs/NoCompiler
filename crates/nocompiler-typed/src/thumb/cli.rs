@@ -121,6 +121,14 @@ pub(crate) fn check_sources<'a>(
         .filter(|s| s.kind == FnKind::Safe)
         .map(|s| s.name.as_str())
         .collect();
+    if functions
+        .iter()
+        .filter(|f| safe.contains(&f.name.as_str()))
+        .flat_map(|f| &f.instrs)
+        .any(|point| point.instr.is_dsp())
+    {
+        out.push_str("def requiredProfile : Profile := Profile.withDsp\n");
+    }
     let dependencies = |name: &str| -> Vec<String> {
         functions
             .iter()
@@ -251,7 +259,8 @@ pub(crate) fn check_sources<'a>(
                         || "none".into(),
                         |cmp| {
                             format!(
-                                "some {{ sub := true, a := {}, b := {} }}",
+                                "some {{ sub := {}, a := {}, b := {} }}",
+                                !cmp.zero_only,
                                 lean_lin(&cmp.left),
                                 lean_lin(&cmp.right)
                             )

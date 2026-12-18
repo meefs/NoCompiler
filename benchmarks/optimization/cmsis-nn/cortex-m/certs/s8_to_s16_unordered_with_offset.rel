@@ -4,7 +4,7 @@ frame 16
 
 # At the first load of a group both sides have the same positive count.
 # The original decrements before the next load; the candidate decrements before branching.
-cut L 0x801a81c R 0x801a814
+cut L arm_s8_to_s16_unordered_with_offset+0x1c R arm_s8_to_s16_unordered_with_offset+0x14
   vars s d k n o p
   fact sp <=u 0xffffffff
   fact 16 <=u sp
@@ -29,7 +29,7 @@ cut L 0x801a81c R 0x801a814
   L free r4 r5 r7
   R free r4 r5 r7
 
-cut L 0x801a83c R 0x801a830
+cut L arm_s8_to_s16_unordered_with_offset+0x3c R arm_s8_to_s16_unordered_with_offset+0x30
   vars s d n o
   fact sp <=u 0xffffffff
   fact 16 <=u sp

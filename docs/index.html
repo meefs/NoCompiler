@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NoCompiler: Let AI Write and Optimize Typed Assembly.</title>
-  <meta name="description" content="NoCompiler is a typed assembly framework. Prove memory safety and verify that optimized binaries preserve the behavior of the original code, powered by Lean 4.">
+  <title>NoCompiler: Let AI Directly Edit and Optimize Binaries.</title>
+  <meta name="description" content="NoCompiler enables AI agents to directly edit and optimize binaries, with formal verification of their correctness in Lean 4.">
   <meta name="author" content="nocompiler-dev">
   <meta name="theme-color" content="#D21C1C">
   <meta name="color-scheme" content="dark">
@@ -15,25 +15,25 @@
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="NoCompiler">
-  <meta property="og:title" content="NoCompiler: Let AI Write and Optimize Typed Assembly.">
-  <meta property="og:description" content="A typed assembly framework: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
+  <meta property="og:title" content="NoCompiler: Let AI Directly Edit and Optimize Binaries.">
+  <meta property="og:description" content="NoCompiler enables AI agents to directly edit and optimize binaries, with formal verification of their correctness in Lean 4.">
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://nocompiler.dev/">
   <meta property="og:image" content="https://nocompiler.dev/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="NoCompiler: Let AI Write and Optimize Typed Assembly. Typed assembly for RISC-V and Arm, memory safety, equivalence, Lean 4.">
+  <meta property="og:image:alt" content="NoCompiler: Let AI Write and Optimize Typed Assembly. Typed assembly for RISC-V and Arm, equivalence, Lean 4.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://nocompiler.dev/og.png">
-  <meta name="twitter:title" content="NoCompiler: Let AI Write and Optimize Typed Assembly.">
-  <meta name="twitter:description" content="A typed assembly framework: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
+  <meta name="twitter:title" content="NoCompiler: Let AI Directly Edit and Optimize Binaries.">
+  <meta name="twitter:description" content="NoCompiler enables AI agents to directly edit and optimize binaries, with formal verification of their correctness in Lean 4.">
 
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "NoCompiler",
-    "description": "A typed assembly framework with a formally verified type checker in Lean 4.",
+    "description": "NoCompiler enables AI agents to directly edit and optimize binaries, with formal verification of their correctness in Lean 4.",
     "codeRepository": "https://github.com/nocompiler-dev/NoCompiler",
     "programmingLanguage": ["Rust", "Lean", "RISC-V assembly"],
     "license": "https://www.apache.org/licenses/LICENSE-2.0"
@@ -173,25 +173,15 @@ body > nav {
 .nav-sheet a:last-child { border-bottom: 0; }
 
 /* ── Bands ── */
-body > section { position: relative; padding: 44px var(--gut) 50px; border-bottom: 1px solid var(--line2); }
-.section-tag {
-  display: flex; align-items: center; gap: 10px;
-  font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.24em; text-transform: uppercase; color: var(--spot);
-}
-.section-tag .pre {
-  padding: 1px 7px; border: 1px solid var(--spot); letter-spacing: .14em; font-size: 9.5px;
-}
+body > section { position: relative; padding: 72px var(--gut); border-bottom: 1px solid var(--line2); }
 .section-title {
   font-family: var(--disp); font-weight: 700; font-size: clamp(28px, 3.2vw, 46px);
-  letter-spacing: -0.03em; line-height: 1.02; margin: 18px 0 0; max-width: 24ch; color: var(--ink);
+  letter-spacing: -0.03em; line-height: 1.02; max-width: 24ch; color: var(--ink);
 }
 .section-title em { font-style: normal; color: var(--spot); }
 .section-sub { margin: 20px 0 0; color: var(--dim); font-size: 15.5px; line-height: 1.7; max-width: 72ch; }
 .section-sub a { color: var(--spot); }
-.section-sub strong { color: var(--ink); font-weight: 500; }
-.section-sub code, .framework-points code, .verbs code, .faq-answer code, .trust-col code, .fig-note code {
-  font-size: .86em; color: var(--ink); background: var(--panel); border: 1px solid var(--line2); padding: 1px 5px;
-}
+.section-sub strong { color: var(--ink); font-weight: 700; }
 
 /* ── Buttons ── */
 .btn {
@@ -226,18 +216,10 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 @keyframes caret { 50% { opacity: 0; } }
 .hero-title {
   font-family: var(--disp); font-weight: 700; font-size: clamp(36px, 4.6vw, 64px);
-  letter-spacing: -.035em; line-height: .98; margin: 24px 0 0; color: var(--ink);
+  letter-spacing: -.035em; line-height: .98; margin-top: 24px; color: var(--ink);
 }
 .hero-title em { font-style: normal; color: var(--spot); }
 .hero-sub { margin-top: 22px; max-width: 62ch; color: var(--dim); font-size: 16px; line-height: 1.7; }
-.hero-sub strong { color: var(--ink); font-weight: 400; }
-.act-line {
-  padding-bottom: 2px;
-  background: linear-gradient(var(--spot-solid), var(--spot-solid)) no-repeat right bottom / 0 2px;
-  transition: background-size .7s var(--ease), color .3s;
-}
-.act-line.on { background-position: left bottom; background-size: 100% 2px; }
-.act-line:hover { color: var(--spot); }
 .hero-facts {
   display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 18px 0 0; padding: 0; list-style: none;
   font-family: var(--mono); font-size: 11.5px; color: var(--faint);
@@ -246,15 +228,13 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .hero-facts a:hover { color: var(--ink); }
 .hero-facts b { font-weight: 500; color: var(--ink); }
 
-/* ── The stage: an editor pane and a shell, under one tmux bar ── */
+/* ── The stage: an editor pane and animated captions, under one tmux bar ── */
 .stage { margin: 36px 0 0; border: 1px solid var(--line2); background: #0b0b0a; font-family: var(--mono); font-size: 11.5px; line-height: 1.22; }
 .stage-panes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); height: 210px; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.pane-sh { border-left: 1px solid var(--line2); }
 .pane-buf { flex: 1; min-height: 0; padding: 10px 0; overflow: hidden; }
+.pane-code { position: relative; }
 .pane-code .pane-buf { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px); mask-image: linear-gradient(to bottom, transparent, #000 14px); }
-.pane-sh .pane-buf { padding: 10px 16px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); display: flex; flex-direction: column; justify-content: flex-end; }
-.pane-sh .pane-buf > div { min-height: 1.22em; }
 .pane-st {
   order: -1; display: flex; align-items: stretch; height: 24px; line-height: 24px; flex: none; overflow: hidden; white-space: nowrap;
   background: var(--panel2); border-bottom: 1px solid var(--line2); font-size: 11px; color: var(--dim);
@@ -262,12 +242,17 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .pane-st span { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; }
 .pane-st .r { margin-left: auto; padding: 0 10px; font-style: normal; color: var(--faint); }
 .pane-mode { padding: 0 9px; background: var(--ink); color: var(--bg); font-weight: 500; letter-spacing: .1em; transition: background-color .2s, color .2s; }
-.pane-mode.dim { background: var(--line2); color: var(--dim); }
 .stage.alarm .pane-code .pane-mode { background: var(--spot-solid); color: #fff; }
 .stage.pass .pane-code .pane-mode { background: var(--green); color: #07150d; }
 
 /* code rows: sign column, number, text; tinted by ink weight */
 .sl { display: grid; grid-template-columns: 2.2ch 4.5ch minmax(0, 1fr); min-height: 1.22em; white-space: pre; transition: background-color .5s; }
+.sl.loop-body { box-shadow: inset 2px 0 var(--yellow); background: color-mix(in srgb, var(--yellow) 9%, transparent); }
+.sl.folded { min-height: 0; overflow: hidden; animation: fold-row .38s ease-in-out both; }
+@keyframes fold-row {
+  from { max-height: 1.22em; opacity: 1; }
+  to { max-height: 0; opacity: 0; }
+}
 .sl > i { font-style: normal; padding-right: 1.5ch; text-align: right; color: color-mix(in srgb, var(--ink) 24%, transparent); transition: color .5s; }
 .sl > .sx { overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--ink) 66%, transparent); }
 .ss { text-align: center; font-weight: 500; }
@@ -292,24 +277,39 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .mut { background: var(--spot-solid); color: #fff; }
 .mut.y { background: color-mix(in srgb, var(--yellow) 30%, transparent); color: var(--ink); }
 
-/* shell runs: the command is full ink, the rest fades */
-.tp { color: var(--spot); }
-.tc { color: var(--ink); font-weight: 500; }
-.to { color: color-mix(in srgb, var(--ink) 64%, transparent); }
-.tm { color: color-mix(in srgb, var(--ink) 38%, transparent); }
-.tr { color: var(--spot); }
-.tg { color: var(--green); }
-.stage .cur { display: inline-block; width: .62em; height: 1.2em; margin-left: 1px; vertical-align: -.22em; background: var(--spot); animation: caret 1.1s steps(1) infinite; }
-.stage.typing .cur { animation: none; }
+.pane-caption {
+  display: grid; align-content: center; padding: 20px clamp(16px, 2.5vw, 34px); border-left: 1px solid var(--line2);
+  background: repeating-linear-gradient(0deg, transparent 0 23px, #ffffff05 23px 24px);
+}
+.stage-copy {
+  max-width: 36ch; padding-left: 14px; border-left: 2px solid var(--line2);
+  font: 500 clamp(17px, 1.65vw, 24px)/1.4 var(--mono); color: var(--ink);
+}
+.stage[data-phase="checking"] .stage-copy { border-left-color: var(--ink); }
+.stage[data-phase="editing"] .stage-copy, .stage[data-phase="rejected"] .stage-copy { border-left-color: var(--spot); }
+.stage[data-phase="verified"] .stage-copy { border-left-color: var(--green); }
+.verifier-overlay { position: absolute; inset: 24px 0 0; pointer-events: none; overflow: hidden; z-index: 1; color: var(--ink); opacity: 0; transition: opacity .3s; }
+.stage[data-phase="checking"] .verifier-overlay, .stage[data-phase="verified"] .verifier-overlay, .stage[data-phase="rejected"] .verifier-overlay { opacity: 1; }
+.stage[data-phase="verified"] .verifier-overlay { color: var(--green); }
+.stage[data-phase="rejected"] .verifier-overlay { color: var(--spot); }
+.verifier-mark { position: absolute; right: clamp(12px, 4vw, 56px); top: 50%; transform: translateY(-50%); width: clamp(54px, 8vw, 104px); }
+.verifier-beam { position: absolute; inset: 0; width: 100%; height: 100%; }
+.verifier-beam path { fill: none; stroke: currentColor; stroke-width: 1.25; }
+.verifier-beam circle { fill: currentColor; }
+.verifier-frame { fill: var(--panel); stroke: currentColor; }
+.verifier-trace { fill: none; stroke: currentColor; stroke-dasharray: 5 4; opacity: .55; }
+.verifier-mark text { fill: currentColor; font: 600 28px var(--mono); }
+.verifier-scan { stroke: currentColor; opacity: 0; }
+.stage[data-phase="checking"] .verifier-scan { animation: verifier-sweep .85s ease-in-out infinite alternate; }
+.stage.paused .verifier-scan, .stage.settling .verifier-scan { animation-play-state: paused; }
+@keyframes verifier-sweep { from { opacity: .1; transform: translateY(-23px); } to { opacity: .85; transform: translateY(23px); } }
 
 .tmux { display: flex; align-items: stretch; height: 28px; border-top: 1px solid var(--line2); background: var(--panel); font-size: 11px; line-height: 28px; white-space: nowrap; overflow: hidden; }
 .tmux-sess { padding: 0 11px; background: var(--spot-solid); color: #fff; font-weight: 500; }
 .tmux-win { padding: 0 12px; border: 0; background: none; cursor: pointer; font: inherit; color: var(--dim); transition: color .15s, background-color .15s; }
 .tmux-win:hover { color: var(--ink); }
-.tmux-win.on { color: var(--ink); background: var(--panel2); }
-.tmux-win.on::after { content: '*'; color: var(--spot); }
-.tmux-info { margin-left: auto; padding: 0 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
-.tmux-pause { padding: 0 14px; border: 0; border-left: 1px solid var(--line2); background: none; cursor: pointer; font: inherit; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+
+.tmux-pause { margin-left: auto; padding: 0 14px; border: 0; border-left: 1px solid var(--line2); background: none; cursor: pointer; font: inherit; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
 .tmux-pause:hover { color: var(--ink); background: var(--panel2); }
 .stage.paused .tmux-sess { background: var(--line2); color: var(--dim); }
 
@@ -318,7 +318,7 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .pw { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--ink); }
 
 /* the eye: a line drawing over the binary. It reads, it writes (an ink ray to
-   the row it patches), and it locks red where a checker refuses its edit. */
+   the row it patches), and then gives way to the verifier. */
 .stage-panes { position: relative; }
 .eye-svg { position: absolute; left: 0; width: 100%; overflow: visible; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .35s; }
 .eye-svg.open { opacity: 1; }
@@ -331,14 +331,11 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .eye-lid-text.eye-up { font-weight: 500; }
 .eye-lid-text.eye-lo { opacity: .7; }
 .eye-stop { stop-color: var(--ink); transition: stop-color .3s; }
-.eye-svg.lock .eye-stop { stop-color: var(--spot); }
 .eye-iris-text { font-family: var(--mono); font-size: 7.5px; letter-spacing: .08em; fill: var(--ink); fill-opacity: .7; transition: fill .3s; }
-.eye-svg.lock .eye-iris-text { fill: var(--spot); fill-opacity: 1; }
 .eye-iris { transition: transform .32s var(--ease); }
 .eye-lens { transition: transform .45s var(--ease); }
 .eye-lens text { font-family: var(--mono); font-size: 12.5px; white-space: pre; fill: var(--ink); fill-opacity: .26; transition: fill .3s, fill-opacity .3s; }
 .eye-lens text.cur { fill-opacity: 1; font-weight: 500; }
-.eye-svg.lock .eye-lens text.cur { fill: var(--spot); }
 .eye-disc { fill: #0b0b0a; fill-opacity: .45; }
 .eye-ticks { animation: eye-turn 40s linear infinite; }
 .eye-svg.write .eye-ticks { animation-duration: 10s; }
@@ -346,45 +343,88 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .eye-ring.inner { stroke-opacity: .35; }
 .eye-pupil { fill: var(--spot); transform-box: fill-box; transform-origin: center; transition: transform .3s var(--ease); }
 .eye-glint { fill: var(--ink); }
-.eye-pulse { fill: none; stroke: var(--spot); stroke-width: 1.2; opacity: 0; transform-box: fill-box; transform-origin: center; }
 @keyframes eye-turn { to { transform: rotate(360deg); } }
-@keyframes eye-pulse { from { opacity: 1; transform: scale(.5); } to { opacity: 0; transform: scale(2.4); } }
-.eye-svg.lock .eye-ticks { animation-duration: 6s; }
-.eye-svg.lock .eye-ring { stroke: var(--spot); }
-.eye-svg.lock .eye-pupil { transform: scale(1.55); }
-.eye-svg.lock .eye-pulse { animation: eye-pulse .9s var(--ease) 2; }
 .eye-ray { fill: none; stroke: var(--spot); stroke-width: 1; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
 .eye-svg.write .eye-ray { stroke: var(--ink); stroke-opacity: .7; }
-.eye-svg.write .eye-ray, .eye-svg.lock .eye-ray { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .45s var(--ease) .1s; }
 .eye-tag {
   font-family: var(--mono); font-size: 10px; text-anchor: middle; fill: var(--spot); opacity: 0;
   paint-order: stroke; stroke: #0b0b0a; stroke-width: 4px; stroke-linejoin: round;
 }
-.eye-svg.write .eye-tag { fill: var(--ink); }
-.eye-svg.write .eye-tag, .eye-svg.lock .eye-tag { opacity: 1; transition: opacity .3s .3s; }
+.eye-svg.write .eye-ray { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .45s var(--ease) .1s; }
+.eye-svg.write .eye-tag { opacity: 1; transition: opacity .3s .3s; fill: var(--ink); }
 .stage.paused .eye-ticks { animation-play-state: paused; }
 
 /* ── Three points under a section head ── */
-.framework-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; list-style: none; margin: 34px 0 0; padding: 0; }
-.framework-points li { border-top: 1px solid var(--line2); padding-top: 18px; }
-.framework-points b { display: block; font-family: var(--disp); font-size: 18px; font-weight: 600; color: var(--ink); }
-.framework-points p { margin: 8px 0 0; color: var(--dim); font-size: 14.5px; line-height: 1.65; }
+.verification-flow { margin-top: 26px; }
+.verification-proof, .verification-code { min-width: 0; border: 1px solid var(--line2); background: #0b0b0a; }
+.verification-proofs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.verification-links { display: block; width: 100%; height: 58px; color: var(--green); }
+.verification-links path { fill: none; stroke: currentColor; stroke-width: 1.25; vector-effect: non-scaling-stroke; }
+.verification-links .safety-link { stroke-dasharray: 4 3; }
+.verification-scope { display: none; }
+.verification-flow h3 {
+  padding: 7px 14px; border-bottom: 1px solid var(--line2); background: var(--panel2);
+  color: var(--ink); font: 500 12px/1.4 var(--mono);
+}
+.verification-code-pair {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch; gap: 12px 20px;
+}
+.verification-code pre, .verification-proof pre { color: var(--ink); font: 400 clamp(13px, 1.1vw, 15px)/1.55 var(--mono); }
+.verification-code pre { padding: 10px 14px; white-space: pre-wrap; }
+.verification-code del { color: var(--spot); }
+.verification-edit { align-self: center; display: grid; justify-items: center; gap: 4px; color: var(--spot); font: 600 17px/1.4 var(--mono); }
+.verification-edit svg { width: 34px; height: 30px; }
+.verification-edit span { font-size: 20px; line-height: 1; }
+.verification-edit .arrow-down { display: none; }
+.verification-proof pre { padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.verification-proof .lean-keyword { color: var(--spot); }
+.verification-proof .lean-proposition { color: var(--green); }
 
 /* ── Close ── */
-#cta { padding: 90px var(--gut) 100px; }
-#cta .cta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; align-items: start; }
-/* a long command scrolls inside its box rather than widening the column */
-.cta-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 32px; }
-.cta-head .section-title { margin: 0; }
-.cta-paths { display: grid; }
-.cta-path { padding: 16px 0; }
+.cta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 26px; }
+.cta-path { min-width: 0; padding: 16px 0; }
 .cta-path + .cta-path { border-top: 1px solid var(--line2); }
-.cta-path h4, .paper h3 { font-family: var(--disp); font-size: 20px; font-weight: 600; color: var(--ink); }
-.cta-path h4, .paper h3 { display: flex; align-items: baseline; gap: 8px; }
-.cta-path h4::before, .paper h3::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--spot); align-self: start; margin-top: .55em; }
-.cta-path p { margin-top: 4px; font-size: 14px; color: var(--dim); }
+.cta-path h3 { font-family: var(--disp); font-size: 20px; font-weight: 600; color: var(--ink); }
 .cta-path .hero-install { margin-top: 12px; }
-.cta-path .hero-install code { font-size: 12px; }
+/* ── Papers ── */
+.papers-list { display: grid; gap: 12px; margin-top: 24px; }
+.paper {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 18px;
+  align-items: start; padding: 14px 16px; border: 1px solid var(--line2); background: var(--panel);
+}
+.paper h3 { color: var(--ink); font: 600 17px/1.4 var(--disp); }
+.paper-pdf, .paper-bib summary { color: var(--spot); font: 500 13px/1.5 var(--mono); }
+.paper-pdf:hover, .paper-bib summary:hover { text-decoration: underline; }
+.paper-bib { grid-column: 1 / -1; min-width: 0; }
+.paper-bib summary { cursor: pointer; width: fit-content; }
+.paper-citation { margin-top: 10px; border: 1px solid var(--line2); background: #0b0b0a; }
+.paper-citation pre { padding: 12px 14px; color: var(--text); font: 400 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.paper-citation .copy-btn { display: block; margin-left: auto; padding: 7px 12px; border-bottom: 1px solid var(--line2); }
+
+.support-table { width: 100%; margin-top: 12px; border-collapse: collapse; background: var(--panel); font-size: 13px; line-height: 1.4; }
+.support-table th, .support-table td { padding: 9px 8px; border: 1px solid var(--line2); text-align: center; }
+.support-table th { color: var(--ink); font-weight: 600; }
+.support-table th:first-child { text-align: left; }
+.support-table td { color: var(--dim); }
+.support-table abbr { color: var(--green); font-size: 15px; text-decoration: none; }
+.support-table small { display: block; color: var(--dim); font-size: inherit; font-weight: 400; }
+.support-details { margin-top: 12px; }
+
+.optimization-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 36px; align-items: start; margin-top: 24px; }
+.optimization-flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.flow-lane { display: grid; grid-template-rows: subgrid; grid-row: span 6; gap: 10px; min-width: 0; }
+.flow-lane h3 { padding-bottom: 8px; border-bottom: 1px solid var(--line2); font-size: clamp(16px, 1.45vw, 21px); line-height: 1.25; color: var(--ink); }
+.flow-lane small { display: inline-block; font-size: .82em; font-weight: 400; color: var(--dim); }
+.flow-symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+.flow-node { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px 9px; padding: 8px; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel); color: var(--ink); text-align: center; font-size: 16px; line-height: 1.25; }
+.flow-node svg { width: 24px; height: 24px; flex: none; color: var(--dim); }
+.flow-action { display: grid; grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr); align-items: center; column-gap: 4px; color: var(--dim); font-size: 16px; line-height: 1.25; }
+.flow-arrow { grid-column: 2; text-align: center; font-size: 22px; line-height: 1; }
+.flow-agent svg { width: 26px; height: 24px; margin-right: 4px; vertical-align: middle; }
+.flow-lane-current h3, .flow-agent { color: var(--spot); }
+.flow-output { border-color: var(--spot); font-weight: 700; }
+.flow-output svg { color: var(--spot); }
 /* the demo film, drawn as a browser window around a YouTube embed */
 .browser-win { display: flex; flex-direction: column; min-width: 0; margin: 0; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; background: var(--panel); box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.8); }
 .win-bar { display: flex; align-items: flex-end; gap: 4px; padding: 8px 10px 0; height: 38px; background: var(--bg); border-bottom: 1px solid var(--line2); font-family: var(--disp); font-size: 11.5px; color: var(--dim); }
@@ -405,21 +445,6 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .film-expand { font-size: 13px; }
 .film-screen { position: relative; aspect-ratio: 16 / 9; background: #060608; }
 .film-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-.papers { display: grid; }
-.paper { padding: 16px 0; }
-.paper + .paper { border-top: 1px solid var(--line2); }
-.paper:hover, .paper.cited { background: color-mix(in srgb, var(--spot-solid) 5%, transparent); }
-.paper-top { align-items: stretch; margin-top: 12px; color: var(--dim); }
-.paper-top > a:first-child { flex: 1; min-width: 0; padding: 12px 14px; }
-.paper-top a:hover { color: var(--spot); }
-.paper-heading { display: flex; align-items: center; gap: 10px; }
-.paper-pdf { flex: none; padding: 3px 8px; border: 1px solid var(--line2); font: 500 10px var(--mono); }
-.paper-pdf:hover { color: var(--spot); border-color: var(--spot); }
-.paper-top .bib-btn { flex: none; margin: 0; padding: 0 12px; border-width: 0 0 0 1px; background: none; }
-.bib-btn { position: relative; z-index: 1; margin-left: auto; padding: 3px 8px; border: 1px solid var(--line2); background: var(--bg); cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); transition: color .15s, border-color .15s; }
-.bib-btn:hover, .bib-btn[aria-expanded="true"] { color: var(--ink); border-color: var(--ink); }
-.cite { padding: 0; }
-
 /* ── Footer ── */
 body > footer { padding: 22px var(--gut); }
 .footer-inner { display: flex; align-items: center; flex-wrap: wrap; gap: 22px; font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
@@ -431,163 +456,8 @@ body > footer { padding: 22px var(--gut); }
 .footer-links a:hover { color: var(--ink); }
 .footer-legal { margin-left: auto; }
 
-/* ── Landing sections: more air, fewer rules ── */
-body > section { padding: 84px var(--gut) 92px; }
-body > section#hero { padding: 60px var(--gut) 52px; }
-.more { display: inline-block; margin-top: 30px; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--spot); }
+.more { display: inline-block; margin-top: 22px; font-family: var(--mono); font-size: 12px; letter-spacing: .04em; color: var(--spot); }
 .more:hover { text-decoration: underline; text-underline-offset: 4px; }
-.more-row { display: flex; align-items: baseline; gap: 14px; margin-top: 26px; }
-.more-row .more { margin-top: 0; }
-.tag {
-  display: inline-block; padding: 1px 7px; border: 1px solid var(--line2); font-family: var(--mono); font-style: normal;
-  font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--yellow); vertical-align: 1px;
-}
-
-/* a block inside a section: its own small head */
-
-/* the small red label over a result */
-.card-kicker { display: flex; align-items: baseline; gap: 10px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--spot); }
-
-/* before and after, with the proof between them */
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); margin-top: 52px; align-items: stretch; }
-.pair-side { border: 1px solid var(--line2); background: #0b0b0a; min-width: 0; }
-.pair-hd { display: flex; align-items: center; gap: 12px; height: 30px; padding-right: 12px; border-bottom: 1px solid var(--line2); background: var(--panel2); font-family: var(--mono); font-size: 11px; color: var(--faint); }
-.pair-hd b { height: 100%; display: flex; align-items: center; padding: 0 10px; background: var(--ink); color: var(--bg); font-weight: 500; letter-spacing: .1em; font-size: 10.5px; }
-.pair-side + .pair-mid + .pair-side .pair-hd b { background: var(--green); color: #07150d; }
-.pair-hd code { color: var(--dim); }
-.pair pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 13px; line-height: 1.6; color: color-mix(in srgb, var(--ink) 66%, transparent); overflow-x: auto; }
-.pair-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; position: relative; }
-.pair-mid::before { content: ''; position: absolute; left: 12px; right: 12px; top: 50%; height: 1px; background: var(--line2); z-index: 0; }
-.eq { position: relative; z-index: 1; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--green); background: var(--bg); color: var(--green); font-size: 24px; line-height: 1; }
-.eq-lbl { position: relative; z-index: 1; padding: 0 6px; background: var(--bg); font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--green); text-align: center; line-height: 1.5; }
-
-/* results: four cells, the number is the headline */
-code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; color: var(--spot); }
-.results { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 44px; border: 1px solid var(--line2); }
-.result { display: flex; flex-direction: column; padding: 26px 24px 26px; border-right: 1px solid var(--line2); min-width: 0; }
-.result:last-child { border-right: 0; }
-.result h4 { margin-top: 10px; font-family: var(--disp); font-size: 18px; font-weight: 600; color: var(--ink); }
-.big { display: block; margin-top: 18px; font-family: var(--disp); font-weight: 700; font-size: clamp(30px, 3vw, 42px); letter-spacing: -.045em; line-height: .9; color: var(--ink); font-variant-numeric: tabular-nums; }
-.big small { font-size: .45em; color: var(--spot); letter-spacing: -.01em; margin-left: 2px; }
-.big-lbl { margin-top: 10px; font-family: var(--mono); font-size: 11px; color: var(--faint); line-height: 1.5; }
-.big-lbl code { color: var(--dim); }
-
-/* vision: two paths converge into verification, beside the demo film */
-.vision-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; margin-top: 32px; }
-.vision-content > * { min-width: 0; }
-.vz { margin: 0; }
-.vzm { display: block; }
-.vzm-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.vzm-col { display: flex; flex-direction: column; }
-.vzm-arr.grow { flex: 1; }
-.vzm-col .vzm-node { min-height: 48px; display: flex; flex-direction: column; justify-content: center; }
-.vzm-node { padding: 9px 10px; border: 1px solid var(--line2); background: var(--panel); text-align: center; font-size: 14px; line-height: 1.35; color: var(--text); }
-.vzm-node small { display: block; margin-top: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
-.vzm-node.ai { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 12%, var(--bg)); color: var(--yellow); font-weight: 600; }
-.vzm-node.nc { padding: 12px 10px; border: 2px solid var(--spot); background: color-mix(in srgb, var(--spot-solid) 16%, var(--bg)); color: var(--ink); font-family: var(--disp); font-size: 20px; font-weight: 700; }
-.vzm-node.nc small { color: var(--spot); font-weight: 400; }
-.vzm-node.ok { border-color: color-mix(in srgb, var(--green) 70%, transparent); background: color-mix(in srgb, var(--green) 10%, var(--bg)); color: var(--green); font-weight: 600; }
-.vzm-arr { position: relative; height: 24px; }
-.vzm-arr::before { content: ''; position: absolute; left: 50%; top: 3px; bottom: 7px; width: 1.5px; transform: translateX(-50%); background: linear-gradient(to bottom, color-mix(in srgb, var(--ink) 75%, transparent) 0 5px, transparent 5px) 0 0 / 100% 24px repeat-y, var(--faint); animation: vzm-flow 1.2s linear infinite; }
-@keyframes vzm-flow { to { background-position: 0 24px, 0 0; } }
-.vzm-arr::after { content: ''; position: absolute; left: 50%; transform: translateX(-50%); bottom: 2px; border: 4.5px solid transparent; border-top: 6px solid var(--faint); border-bottom: 0; }
-/* two stems meet, then one arrow goes down */
-.vzm-join { position: relative; height: 34px; }
-.vzm-join::before { content: ''; position: absolute; left: 25%; right: 25%; top: 0; height: 16px; border: 1.5px solid var(--faint); border-top: 0; }
-.vzm-join::after { content: ''; position: absolute; left: 50%; top: 16px; bottom: 7px; width: 1.5px; transform: translateX(-50%); background: linear-gradient(to bottom, color-mix(in srgb, var(--ink) 75%, transparent) 0 5px, transparent 5px) 0 0 / 100% 24px repeat-y, var(--faint); animation: vzm-flow 1.2s linear infinite; }
-.vzm-join + .vzm-node { position: relative; }
-.vzm-join + .vzm-node::before { content: ''; position: absolute; left: 50%; transform: translateX(-50%); top: -10px; border: 4.5px solid transparent; border-top: 6px solid var(--faint); border-bottom: 0; }
-@media (max-width: 1000px) {
-  .vision-content { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  .vision-content .vz { max-width: 650px; }
-  .vision-content .browser-win { max-width: 650px; }
-}
-
-
-/* memory safety: the points beside a typed function */
-.ms-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; margin-top: 44px; align-items: start; }
-.ms-points { list-style: none; }
-.ms-points li { padding: 20px 0 22px; border-top: 1px solid var(--line2); }
-.ms-points li:first-child { padding-top: 18px; }
-.ms-points b { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-family: var(--disp); font-size: 18px; font-weight: 600; color: var(--ink); }
-.ms-points p { margin-top: 6px; color: var(--dim); font-size: 14.5px; line-height: 1.65; }
-.ms-grid .more { margin-top: 18px; }
-.code-panel { margin: 0; border: 1px solid var(--line2); background: #0b0b0a; min-width: 0; }
-.code-panel pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; tab-size: 8; color: color-mix(in srgb, var(--ink) 66%, transparent); overflow-x: auto; }
-.code-panel .ann, .pair .ann { color: color-mix(in srgb, var(--ink) 86%, transparent); }
-.code-panel .ann b, .pair .ann b { color: var(--spot); font-weight: 500; }
-.code-cap { padding: 10px 20px; border-top: 1px solid var(--line2); font-size: 13px; color: var(--faint); }
-.code-cap code { font-size: .9em; color: var(--spot); }
-@media (max-width: 1000px) { .ms-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; } }
-
-/* research: papers beside the citation */
-.bib { margin: 0; border: 1px solid var(--line2); background: #0b0b0a; min-width: 0; }
-.bib pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 12px; line-height: 1.65; color: color-mix(in srgb, var(--ink) 70%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
-.bib-copy { margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
-.bib-copy:hover { color: var(--ink); }
-.bib[hidden], .research .bib[hidden], .bib pre[hidden] { display: none; }
-.bib-close { padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 14px; line-height: 1; color: var(--faint); }
-.bib-close:hover { color: var(--ink); }
-.research { display: grid; gap: 16px; }
-@media (min-width: 901px) {
-  #cta .cta-grid { row-gap: 0; }
-  #cta .cta-grid > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; align-self: stretch; }
-  .cta-paths, .research, .research .papers { display: grid; grid-template-rows: subgrid; row-gap: 0; }
-  .cta-paths { grid-row: span 2; }
-  .research .papers { grid-row: span 2; }
-  .research { grid-row: span 3; margin: 0; }
-  .research .bib { margin-top: 16px; }
-}
-
-@media (max-width: 1100px) {
-  .results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .result:nth-child(2) { border-right: 0; }
-  .result:nth-child(-n + 2) { border-bottom: 1px solid var(--line2); }
-}
-@media (max-width: 900px) {
-  body > section { padding: 56px var(--gut) 60px; }
-  #cta .cta-grid { grid-template-columns: minmax(0, 1fr); gap: 40px; }
-  .pair { grid-template-columns: minmax(0, 1fr); }
-  .pair-mid { flex-direction: row; padding: 16px 0; }
-  .pair-mid::before { display: none; }
-}
-@media (max-width: 620px) {
-  .results { grid-template-columns: minmax(0, 1fr); }
-  .result { padding: 22px 20px; border-right: 0 !important; border-bottom: 1px solid var(--line2); }
-  .result:last-child { border-bottom: 0; }
-}
-
-/* ── FAQ: the heading holds still while the questions scroll past ── */
-.faq-wrap { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 56px; align-items: start; }
-.faq-wrap .section-head { position: sticky; top: 96px; }
-.faq-list { border-top: 1px solid var(--line2); }
-.faq-item { border-bottom: 1px solid var(--line); }
-.faq-item summary {
-  display: flex; align-items: baseline; gap: 14px; padding: 20px 0; cursor: pointer; list-style: none;
-  font-family: var(--disp); font-weight: 600; font-size: 17px; letter-spacing: -0.01em; color: var(--ink);
-}
-.faq-item summary::-webkit-details-marker { display: none; }
-.faq-item summary::before { content: '+'; flex: 0 0 auto; font-family: var(--mono); font-size: 14px; font-weight: 400; color: var(--spot); }
-.faq-item[open] summary::before { content: '\2212'; }
-.faq-item summary:hover { color: var(--spot); }
-.faq-answer { padding: 0 0 22px 28px; color: var(--dim); font-size: 15px; line-height: 1.75; max-width: 80ch; }
-.faq-answer a { color: var(--spot); }
-.faq-answer strong { color: var(--ink); font-weight: 500; }
-.faq-answer code { font-size: .86em; color: var(--ink); background: var(--panel); border: 1px solid var(--line2); padding: 1px 5px; }
-@media (max-width: 1100px) {
-  .faq-wrap { grid-template-columns: minmax(0, 1fr); gap: 30px; }
-  .faq-wrap .section-head { position: static; }
-}
-
-/* sub-blocks inside a section */
-.sub-block { margin-top: 64px; padding-top: 0; }
-.sub-block .section-sub { margin-top: 0; }
-.sub-block .results { margin-top: 32px; }
-.sub-block .section-sub a { white-space: nowrap; }
-
-
-/* a long command scrolls inside its box rather than widening its column */
-#cta .cta-grid > *, .cta-paths > *, .cta-path, .hero-top > *, .hero-install { min-width: 0; }
 
 /* ── Chrome ── */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -595,10 +465,11 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 ::-webkit-scrollbar-thumb { background: var(--line2); }
 ::-webkit-scrollbar-thumb:hover { background: var(--spot-solid); }
 .scroll-progress { position: fixed; top: 0; left: 0; height: 2px; width: 0; z-index: 200; pointer-events: none; background: var(--spot-solid); transition: width .08s linear; }
-a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--spot); outline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--spot); outline-offset: 3px; }
 .skip-link { position: fixed; top: -60px; left: 1rem; z-index: 300; background: var(--ink); color: var(--bg); padding: .6rem 1rem; font-weight: 700; font-size: .9rem; transition: top .15s; }
 .skip-link:focus { top: 0; }
 :target { scroll-margin-top: 84px; }
+
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* ── Responsive ── */
@@ -611,25 +482,38 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   body { font-size: 15.5px; }
   .nav-links { display: none; }
   .nav-menu { display: inline-flex; }
-  .framework-points { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  #hero { padding: 48px var(--gut) 40px; }
-  #cta { padding: 60px var(--gut) 68px; }
-  body > section { padding: 56px var(--gut) 60px; }
+  #hero, body > section { padding: 48px var(--gut); }
+  .optimization-grid, .cta-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 }
 @media (max-width: 860px) {
   .stage-panes { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .pane-caption { border-left: 0; border-top: 1px solid var(--line2); }
   .pane-code .pane-buf { height: 170px; flex: none; }
-  .pane-sh { border-left: 0; border-top: 1px solid var(--line2); }
-  .pane-sh .pane-buf { height: 180px; flex: none; }
 }
 @media (max-width: 620px) {
+  .verification-code-pair, .verification-proofs { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .verification-proofs { margin-top: 16px; }
+  .verification-links { display: none; }
+  .verification-scope { display: block; padding: 7px 14px 0; color: var(--green); font: 400 12px/1.4 var(--mono); }
+  .verification-edit { display: flex; justify-content: flex-start; gap: 8px; }
+  .verification-edit svg { width: 34px; height: 30px; }
+  .verification-edit .arrow-right { display: none; }
+  .verification-edit .arrow-down { display: inline; }
+  .optimization-flow { gap: 8px; }
+  .flow-action { column-gap: 12px; }
+  .flow-agent svg { display: none; }
+  .support-table { font-size: 12px; }
+  .support-table th, .support-table td { padding: 8px 5px; }
   .stage { font-size: 10px; }
-  .pane-sh .pane-buf { white-space: pre; overflow-wrap: normal; font-size: 10px; padding: 10px 12px; }
-  .tmux-info { display: none; }
+
   .tmux-win { padding: 0 8px; }
   .footer-legal { margin-left: 0; }
   .copy-btn { display: none; }
   .hero-install code { padding: 12px 14px; font-size: 11.5px; }
+}
+@media (max-width: 480px) {
+  .optimization-flow { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .flow-lane { grid-template-rows: auto; grid-row: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -650,19 +534,19 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     <span class="word">NoCompiler</span>
   </a>
   <ul class="nav-links">
-    <li><a href="#memory-safety">Features</a></li>
-    <li><a href="#research">Docs</a></li>
-    <li><a href="#faq">FAQ</a></li>
-    <li><a href="#results">Benchmarks</a></li>
+    <li><a href="#optimization">Optimization</a></li>
+    <li><a href="#verification">Verification</a></li>
+    <li><a href="#start">Get Started</a></li>
+    <li><a href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/README.md">Docs</a></li>
     <li><a href="https://github.com/nocompiler-dev/NoCompiler" class="nav-cta">GitHub &#8599;</a></li>
   </ul>
   <button class="nav-menu" type="button" aria-expanded="false" aria-controls="nav-sheet" aria-label="Menu"><span></span><span></span><span></span></button>
 </nav>
 <div class="nav-sheet" id="nav-sheet">
-  <a href="#memory-safety">Features</a>
-  <a href="#research">Docs</a>
-  <a href="#faq">FAQ</a>
-  <a href="#results">Benchmarks</a>
+  <a href="#optimization">Optimization</a>
+  <a href="#verification">Verification</a>
+  <a href="#start">Get Started</a>
+  <a href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/README.md">Docs</a>
   <a href="https://github.com/nocompiler-dev/NoCompiler">GitHub &#8599;</a>
 </div>
 
@@ -671,15 +555,13 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   <div class="hero-top">
     <div class="hero-lead">
       <div class="hero-badge">Not only Compiler</div>
-      <h1 class="hero-title">Let AI Write and Optimize<br><em>Typed Assembly.</em></h1>
-      <p class="hero-sub">
-        NoCompiler is a typed assembly framework. <strong><a class="act-line" data-act="safe" href="#memory-safety">Prove memory safety</a></strong> and <strong><a class="act-line" data-act="equiv" href="#optimization">prove optimizations correct</a></strong>, even for AI-generated binaries. Powered by Lean&nbsp;4.
-      </p>
+      <h1 class="hero-title">Let <em>AI</em> Directly Edit and<br>Optimize <em>Binaries.</em></h1>
+      <p class="hero-sub">NoCompiler enables AI agents to directly edit and optimize binaries, with formal verification of their correctness in Lean&nbsp;4.</p>
     </div>
     <div class="hero-side">
       <div class="hero-install">
         <code><span class="p">$ </span>curl -fsSL https://nocompiler.dev/install.sh | sh</code>
-        <button class="copy-btn" type="button">copy</button>
+        <button class="copy-btn" type="button" aria-label="Copy the CLI install command">copy</button>
       </div>
       <div class="hero-actions">
         <a href="#start" class="btn btn-primary">Get Started</a>
@@ -694,59 +576,82 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     </div>
   </div>
 
-  <figure class="stage" data-act="equiv" aria-labelledby="stage-cap">
+  <figure class="stage" data-phase="verified" aria-labelledby="stage-cap">
     <div class="stage-panes" aria-hidden="true">
       <div class="pane pane-code">
         <div class="pane-buf" id="code-buf"></div>
         <div class="pane-st"><b class="pane-mode" id="code-mode">NORMAL</b><span id="code-file">objdump · &lt;sum&gt;</span><em class="r" id="code-pos">.text · 0x24 bytes</em></div>
+        <div class="verifier-overlay" aria-hidden="true">
+          <svg class="verifier-beam">
+            <path/>
+            <circle r="2.5" visibility="hidden"/>
+          </svg>
+          <svg class="verifier-mark" viewBox="0 0 96 96" aria-hidden="true">
+            <path class="verifier-trace" d="M25 5h46l20 20v46L71 91H25L5 71V25z"/>
+            <path class="verifier-frame" d="M32 14h32l18 18v32L64 82H32L14 64V32z"/>
+            <path class="verifier-trace" d="M5 48h9m68 0h9M48 5v9m0 68v9"/>
+            <text x="48" y="57" text-anchor="middle">#:</text>
+            <path class="verifier-scan" d="M22 48h52"/>
+          </svg>
+        </div>
       </div>
-      <div class="pane pane-sh">
-        <div class="pane-buf" id="sh-buf"><div><span class="tp">$ </span><span class="cur"></span></div></div>
-        <div class="pane-st"><b class="pane-mode dim">ZSH</b><span>agent@box: ~/NoCompiler</span><em class="r">rv64 · lean 4</em></div>
+      <div class="pane-caption">
+        <p class="stage-copy" id="stage-copy">NoCompiler proves the optimized binary preserves behavior.</p>
       </div>
     </div>
     <div class="tmux">
       <span class="tmux-sess">[nc]</span>
-      <button class="tmux-win on" type="button" data-act="equiv">0:optimize</button>
-      <button class="tmux-win" type="button" data-act="safe">1:memory safety</button>
-      <span class="tmux-info" id="tmux-info">AI patches the binary · Lean proves it</span>
+      <button class="tmux-win" type="button">Replay</button>
+
       <button class="tmux-pause" type="button" aria-pressed="false">Pause</button>
     </div>
-    <figcaption id="stage-cap" class="sr-only">Two scenes over the disassembly of a compiled summation loop. First, an AI, drawn as an eye, patches the loop's bytes in place into an end-pointer version; the relational checker proves the patched function equivalent to the original, and a second patch that steps by 16 bytes is rejected. Second, the original function is type-checked and proved memory safe; the eye patches a load to read 8 bytes further, and the type checker rejects it.</figcaption>
+    <figcaption id="stage-cap" class="sr-only">An AI agent edits machine code directly. NoCompiler uses Lean 4 to prove an optimization preserves behavior and rejects a later edit that changes the result.</figcaption>
   </figure>
 </section>
 
-<!-- ── 01 Vision ───────────────────────────────────────────── -->
-<section id="vision">
-  <div class="section-head">
-    <span class="section-tag">01 / Our vision</span>
-    <h2 class="section-title">Not Only Compiler</h2>
-    <p class="section-sub">Why limit AI to writing source code? AI agents can generate machine code directly or further optimize the output of existing compilers, with formal verification providing safety and correctness guarantees.</p>
-  </div>
-
-  <div class="vision-content">
-    <figure class="vz" role="img" aria-label="Prompts go through AI code generation, and source code goes through a compiler and AI code optimization. Both paths converge into NoCompiler formal verification in Lean 4, producing verified machine code.">
-      <div class="vzm" aria-hidden="true">
-        <div class="vzm-cols">
-          <div class="vzm-col">
-            <div class="vzm-node">Prompts</div>
-            <div class="vzm-arr grow"></div>
-            <div class="vzm-node ai">AI Code Generation</div>
-          </div>
-          <div class="vzm-col">
-            <div class="vzm-node">Source code</div>
-            <div class="vzm-arr"></div>
-            <div class="vzm-node">Compiler output <small>LLVM / GCC</small></div>
-            <div class="vzm-arr"></div>
-            <div class="vzm-node ai">AI Code Optimization</div>
-          </div>
+<section id="optimization">
+  <h2 class="section-title">Beyond Compilers</h2>
+  <p class="section-sub">AI agents don’t have to rely solely on compilers.<br>
+    AI agents achieved a <strong>2.6× speedup</strong> in our benchmarks by editing a binary directly.</p>
+  <div class="optimization-grid">
+    <div>
+      <svg class="flow-symbols" aria-hidden="true">
+        <defs>
+          <symbol id="flow-icon-code" viewBox="0 0 24 24">
+            <path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </symbol>
+          <symbol id="flow-icon-binary" viewBox="0 0 24 24">
+            <rect x="2" y="4" width="20" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M6 9h4v6H6z M14 10l2-1v6m-2 0h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </symbol>
+          <symbol id="flow-icon-ai-agent" viewBox="900 288 90 76">
+            <path d="M945 300V312" fill="none" stroke="#a5a198" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="945" cy="296" r="4" fill="#ff6258"/>
+            <rect x="910" y="312" width="70" height="49" rx="10" fill="#070707" stroke="#ff6258" stroke-width="2"/>
+            <circle cx="933" cy="335" r="4" fill="#ff6258"/>
+            <circle cx="957" cy="335" r="4" fill="#ff6258"/>
+            <path d="M936 346H954 M903 328V345 M987 328V345" fill="none" stroke="#a5a198" stroke-width="3" stroke-linecap="round"/>
+          </symbol>
+        </defs>
+      </svg>
+      <div class="optimization-flow">
+        <div class="flow-lane">
+          <h3>Compilers <small>(since the 1950s)</small></h3>
+          <p class="flow-node"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-code"></use></svg>Source code</p>
+          <p class="flow-action"><span class="flow-arrow" aria-hidden="true">↓</span><span>Compile</span></p>
+          <p class="flow-node"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-binary"></use></svg>Binary</p>
         </div>
-        <div class="vzm-join"></div>
-        <div class="vzm-node nc">NoCompiler <small>Formal Verification · Lean 4</small></div>
-        <div class="vzm-arr"></div>
-        <div class="vzm-node ok">✓ Verified Machine Code</div>
+        <div class="flow-lane flow-lane-current">
+          <h3>NoCompiler</h3>
+          <p class="flow-node"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-code"></use></svg>Source code</p>
+          <p class="flow-action"><span class="flow-arrow" aria-hidden="true">↓</span><span>Compile</span></p>
+          <p class="flow-node"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-binary"></use></svg>Binary</p>
+          <p class="flow-action flow-agent"><span class="flow-arrow" aria-hidden="true">↓</span><span><svg aria-hidden="true" focusable="false"><use href="#flow-icon-ai-agent"></use></svg>AI agent edits</span></p>
+          <p class="flow-node flow-output"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-binary"></use></svg>Optimized binary</p>
+        </div>
       </div>
-    </figure>
+      <a class="more" href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/blog/ai-optimize-beyond-o3.md">Evaluation details &rarr;</a>
+    </div>
     <!-- The demo film uses YouTube's own thumbnail and player. -->
     <figure class="vision-film browser-win">
       <div class="win-bar"><span class="win-tab"><i class="fav"></i>NoCompiler &#183; demo film</span><span class="win-plus">+</span><span class="win-ctl"><i></i><i></i><i></i></span></div>
@@ -760,210 +665,143 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       </div>
     </figure>
   </div>
-
 </section>
 
-<!-- ── 02 Memory safety ────────────────────────────────────── -->
-<section id="memory-safety">
-  <div class="section-head">
-    <span class="section-tag">02 / Memory safety</span>
-    <h2 class="section-title">Prove Memory Safety at the Machine-Code Level.</h2>
-    <p class="section-sub">Check the instructions that actually run, whether they come from unsafe Rust, an AI, or a compiler for another language.</p>
-  </div>
-  <div class="ms-grid">
-    <div>
-      <ul class="ms-points">
-        <li><b>No Need to Trust the Compiler</b><p>The checker reads the final assembly, so a compiler bug or an unsafe optimization cannot slip past it.</p></li>
-        <li><b>C/C++ and Unsafe Rust Frontends <i class="tag">experimental</i></b><p>Generate typed assembly automatically from compiled C/C++ and Rust functions.</p></li>
-        <li><b>Formally Verified Checker in Lean&nbsp;4</b><p>Soundness proved against formal machine semantics for RISC-V and Arm.</p></li>
-        <li><b>Formally Verified C Standard Library</b><p>79% of the musl libc functions we tried (23 of 29) verified on Clang's output, without changing an instruction.</p></li>
-      </ul>
-      <a class="more" href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/reference/syntax.md">Explore the type system &rarr;</a>
-    </div>
-    <figure class="code-panel" aria-label="A typed RISC-V assembly function">
-      <div class="pair-hd"><b>TYPED ASM</b>examples/typed/sum.s</div>
-<pre><span class="ann"><b>#:</b> fn sum [ρ, n]</span>
-<span class="ann"><b>#:</b>   in     a0: int(ρ), a1: int(n)</span>
-<span class="ann"><b>#:</b>   borrow ρ ↦ bytes[8n] ro</span>
-<span class="ann"><b>#:</b>   where  8 ∣ ρ</span>
-<span class="ann"><b>#:</b>   out    a0: int</span>
-<span class="ann"><b>#:</b>   stack  0</span>
-<span class="vn">sum:</span>
-	<span class="vk">li</span>	a2, 0
-	<span class="vk">beqz</span>	a1, .LBB0_2
-<span class="vn">.LBB0_1:</span>
-	<span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), a1: int(k), a2: int where 1 ≤ k ≤ n decreases k</span>
-	<span class="vk">ld</span>	a3, 0(a0)
-	<span class="vk">add</span>	a2, a3, a2
-	<span class="vk">addi</span>	a1, a1, -1
-	<span class="vk">addi</span>	a0, a0, 8
-	<span class="vk">bnez</span>	a1, .LBB0_1
-<span class="vn">.LBB0_2:</span>
-	<span class="vk">mv</span>	a0, a2
-	<span class="vk">ret</span></pre>
-      <figcaption class="code-cap">Signatures and loop invariants are <code>#:</code> comments, so any RISC-V assembler still accepts the file.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<!-- ── 03 Verified optimization ────────────────────────────── -->
-<section id="optimization">
-  <div class="section-head">
-    <span class="section-tag">03 / Verified optimization</span>
-    <h2 class="section-title">Optimize Beyond <code class="o3">-O3</code> with Proven Equivalence.</h2>
-    <p class="section-sub">Optimize compiled functions for performance and resource efficiency. NoCompiler verifies that the optimized code preserves the behavior of the original implementation.</p>
-  </div>
-  <ul class="framework-points">
-    <li><b>Machine-code optimization</b><p>Explore optimizations beyond those produced by conventional compilers.</p></li>
-    <li><b>AI-driven optimization</b><p>Let AI agents generate optimized assembly and use formal verification to validate their changes.</p></li>
-    <li><b>Functional equivalence</b><p>Prove that a rewrite preserves the observable behavior of the original code under its specified contract.</p></li>
-  </ul>
-
-  <figure class="pair" aria-label="The compiler's loop and a rewrite of it, proved equivalent">
-    <div class="pair-side">
-      <div class="pair-hd"><b>BEFORE</b>clang <code>-O2</code> · sum.s</div>
-<pre><span class="vn">.LBB0_1:</span>
-  <span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), a1: int(k),</span>
-  <span class="ann"><b>#:</b>     a2: int where 1 ≤ k ≤ n</span>
-  <span class="ann"><b>#:</b>     decreases k</span>
-  <span class="vk">ld</span>      a3, 0(a0)
-  <span class="vk">add</span>     a2, a3, a2
-  <span class="vk">addi</span>    a1, a1, -1
-  <span class="vk">addi</span>    a0, a0, 8
-  <span class="vk">bnez</span>    a1, .LBB0_1</pre>
-    </div>
-    <div class="pair-mid">
-      <span class="eq">&equiv;</span>
-      <span class="eq-lbl">proved in<br>Lean 4</span>
-    </div>
-    <div class="pair-side">
-      <div class="pair-hd"><b>AFTER</b>rewrite · sum_endptr.s</div>
-<pre>  <span class="vk pw">sh3add</span>  a1, a1, a0
-<span class="vn">.LBB0_1:</span>
-  <span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), <span class="pw">a1: int(ρ + 8n)</span>,</span>
-  <span class="ann"><b>#:</b>     a2: int where 1 ≤ k ≤ n</span>
-  <span class="ann"><b>#:</b>     decreases k</span>
-  <span class="vk">ld</span>      a3, 0(a0)
-  <span class="vk">addi</span>    a0, a0, 8
-  <span class="vk">add</span>     a2, a2, a3
-  <span class="vk pw">bne</span>     a0, a1, .LBB0_1</pre>
-    </div>
-  </figure>
-  <p class="more-row"><span class="tag">experimental</span><a class="more" href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/specification/equivalence.md">Explore binary equivalence &rarr;</a></p>
-
-  <div class="sub-block" id="results">
-    <p class="section-sub">Benchmarks on real-world binaries, optimized directly by AI agents after <code>-O3</code> compilation.</p>
-  <div class="results">
-    <div class="result">
-      <span class="card-kicker">Cryptography</span>
-      <h4>Fiat-Crypto</h4>
-      <b class="big">21.2<small>%</small></b>
-      <span class="big-lbl">fewer cycles than the best compiler output</span>
-    </div>
-    <div class="result">
-      <span class="card-kicker">Embedded ML</span>
-      <h4>TensorFlow Lite Micro</h4>
-      <b class="big">45<small>%</small></b>
-      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
-    </div>
-    <div class="result">
-      <span class="card-kicker">Fixed-point arithmetic</span>
-      <h4>libfixmath</h4>
-      <b class="big">66<small>%</small></b>
-      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
-    </div>
-    <div class="result">
-      <span class="card-kicker">Signal processing</span>
-      <h4>ESP-DSP</h4>
-      <b class="big">44<small>%</small></b>
-      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
-    </div>
-  </div>
-  </div>
-</section>
-
-<!-- ── FAQ ────────────────────────────────────────────────── -->
-<section id="faq">
-  <div class="faq-wrap">
-    <div class="section-head">
-      <span class="section-tag">FAQ</span>
-      <h2 class="section-title">Frequently Asked Questions.</h2>
-    </div>
-    <div class="faq-list">
-      <details class="faq-item" open>
-        <summary>What exactly does NoCompiler prove?</summary>
-        <div class="faq-answer"><strong>Memory safety:</strong> a function never faults and touches only the memory its signature grants. <strong>Equivalence:</strong> optimized code behaves exactly like the original.</div>
-      </details>
-      <details class="faq-item">
-        <summary>Do I have to change what the compiler emits?</summary>
-        <div class="faq-answer">No. You add type annotations as <code>#:</code> comments; the instructions stay byte-identical.</div>
-      </details>
-      <details class="faq-item">
-        <summary>What do I have to trust?</summary>
-        <div class="faq-answer">The Lean kernel, the formal RISC-V semantics (tested against QEMU and Sail), the meaning of a signature, any unsafe contracts you assume, and, for now, the Rust checker for functions the Lean checker does not yet prove. Compilers, assemblers, annotation writers, and AI agents are not trusted.</div>
-      </details>
-      <details class="faq-item">
-        <summary>Do I need to trust the AI that optimizes my code?</summary>
-        <div class="faq-answer">No. The AI only proposes a rewrite. NoCompiler proves it equivalent to the original or rejects it with an input that tells the two apart.</div>
-      </details>
-    </div>
-  </div>
-</section>
-
-<!-- ── Close ──────────────────────────────────────────────── -->
-<section id="cta">
-  <div class="cta-head" id="start">
-    <h2 class="section-title">Get started</h2>
-  </div>
-  <div class="cta-grid">
-    <div>
-      <div class="cta-paths">
-        <div class="cta-path">
-          <h4>Install CLI</h4>
-          <div class="hero-install">
-            <code><span class="p">$ </span>curl -fsSL https://nocompiler.dev/install.sh | sh</code>
-            <button class="copy-btn" type="button">copy</button>
-          </div>
-        </div>
-        <div class="cta-path">
-          <h4>Install Skill for Agents</h4>
-          <div class="hero-install">
-            <code><span class="p">$ </span>npx skills add nocompiler-dev/NoCompiler</code>
-            <button class="copy-btn" type="button">copy</button>
-          </div>
-        </div>
+<section id="verification">
+  <h2 class="section-title">Formal Verification in Lean&nbsp;4</h2>
+  <p class="section-sub">How do we know the optimizations are correct? NoCompiler uses Lean&nbsp;4 to prove that the optimized code preserves the original behavior and is memory safe.</p>
+  <figure class="verification-flow" aria-label="Binary optimization and Lean 4 verification">
+    <div class="verification-code-pair">
+      <div class="verification-code">
+        <h3>Original assembly</h3>
+        <pre><code><del>mul  a0, a0, a0</del>
+andi a0, a0, 1
+ret</code></pre>
+      </div>
+      <p class="verification-edit">
+        <svg aria-hidden="true" focusable="false"><use href="#flow-icon-ai-agent"></use></svg>
+        AI optimizes
+        <span class="arrow-right" aria-hidden="true">→</span><span class="arrow-down" aria-hidden="true">↓</span>
+      </p>
+      <div class="verification-code">
+        <h3>Optimized assembly</h3>
+        <pre><code>andi a0, a0, 1
+ret</code></pre>
       </div>
     </div>
-    <div id="research">
-      <div class="research">
-        <div class="papers">
-          <div class="paper">
-            <div class="paper-heading"><h3 class="lbl">Research paper on memory safety</h3><a class="paper-pdf" href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf" aria-label="Open the memory safety paper PDF">PDF</a></div>
-            <div class="paper-top hero-install"><a href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf">Typed RISC-V Assembly with Memory Safety Proved in Lean&nbsp;4</a><button class="bib-btn" type="button" aria-controls="bib-mem" aria-expanded="false">BibTeX</button></div>
-          </div>
-          <div class="paper">
-            <div class="paper-heading"><h3 class="lbl">Research paper on binary equivalence</h3><a class="paper-pdf" href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf" aria-label="Open the binary equivalence paper PDF">PDF</a></div>
-            <div class="paper-top hero-install"><a href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf">Optimizing Machine Code Beyond -O3, with Equivalence Proved in Lean&nbsp;4</a><button class="bib-btn" type="button" aria-controls="bib-eq" aria-expanded="false">BibTeX</button></div>
-          </div>
-        </div>
-        <figure class="bib" aria-label="BibTeX citation" hidden>
-          <div class="pair-hd"><b>BIBTEX</b><span class="bib-which"></span><button class="bib-copy" type="button">copy</button><button class="bib-close" type="button" aria-label="Close BibTeX">×</button></div>
-<pre id="bib-mem" hidden>@misc{takahashi2026nocompiler_memory,
-  title  = {Not Only Compilers: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
+    <svg class="verification-links" viewBox="0 0 1000 58" preserveAspectRatio="none" role="img" aria-label="Equivalence proves a relation between the original and optimized assembly. Memory safety checks the optimized assembly.">
+      <path d="M250 58V5 M245 11l5-6 5 6 M250 31H730V5 M725 11l5-6 5 6"/>
+      <path class="safety-link" d="M750 58V5"/>
+      <path d="M745 11l5-6 5 6"/>
+    </svg>
+    <div class="verification-proofs">
+      <div class="verification-proof">
+        <h3>Lean 4 · Functional equivalence</h3>
+        <p class="verification-scope">↑ Original and optimized assembly</p>
+        <pre aria-label="Excerpt from the Lean 4 proof"><code><span class="lean-keyword">theorem</span> parity_equiv :
+  <span class="lean-proposition">PartialEquiv</span> codeL DL eL codeR DR eR
+    … := <span class="lean-keyword">by</span>
+  nocompiler_equiv cert assuming [hg_low_bit]
+  …</code></pre>
+      </div>
+      <div class="verification-proof">
+        <h3>Lean 4 · Memory safety goal</h3>
+        <p class="verification-scope">↑ Optimized assembly</p>
+        <pre aria-label="Illustrative memory-safety theorem"><code><span class="lean-keyword">theorem</span> optimized_meets_contract (T : TokEnv) :
+  <span class="lean-proposition">Meets</span> codeR DR eR T sig := <span class="lean-keyword">by</span>
+  nocompiler_safe fn
+  …</code></pre>
+      </div>
+    </div>
+  </figure>
+</section>
+
+<section id="papers">
+  <h2 class="section-title">Papers</h2>
+  <div class="papers-list">
+    <article class="paper">
+      <h3>Not Only Compilers: Typed Assembly with Memory Safety Proved in Lean&nbsp;4</h3>
+      <a class="paper-pdf" href="paper/nocompiler-memory-paper.pdf" aria-label="Open Not Only Compilers: Typed Assembly with Memory Safety Proved in Lean&nbsp;4 as a PDF">PDF &#8599;</a>
+      <details class="paper-bib" name="paper-citations">
+        <summary>BibTeX</summary>
+        <div class="paper-citation">
+          <button class="copy-btn" type="button" aria-label="Copy BibTeX citation">Copy</button>
+<pre><code>@misc{takahashi2026nocompiler_memory,
+  title  = {Not Only Compilers: Typed Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
   url    = {https://nocompiler.dev/paper/nocompiler-memory-paper.pdf},
   note   = {Preprint}
-}</pre>
-<pre id="bib-eq" hidden>@misc{takahashi2026nocompiler_equivalence,
+}</code></pre>
+        </div>
+      </details>
+    </article>
+    <article class="paper">
+      <h3>Not Only Compilers, But Also LLMs: Optimizing Machine Code Beyond -O3, with Equivalence Proved in Lean&nbsp;4</h3>
+      <a class="paper-pdf" href="paper/nocompiler-equivalence-paper.pdf" aria-label="Open Not Only Compilers, But Also LLMs: Optimizing Machine Code Beyond -O3, with Equivalence Proved in Lean&nbsp;4 as a PDF">PDF &#8599;</a>
+      <details class="paper-bib" name="paper-citations">
+        <summary>BibTeX</summary>
+        <div class="paper-citation">
+          <button class="copy-btn" type="button" aria-label="Copy BibTeX citation">Copy</button>
+<pre><code>@misc{takahashi2026nocompiler_equivalence,
   title  = {Not Only Compilers, But Also {LLMs}: Optimizing Machine Code Beyond {-O3}, with Equivalence Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
   url    = {https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf},
   note   = {Preprint}
-}</pre>
-        </figure>
+}</code></pre>
+        </div>
+      </details>
+    </article>
+  </div>
+</section>
+
+<section id="start">
+  <h2 class="section-title">Get Started</h2>
+  <div class="cta-grid">
+    <div class="cta-paths">
+      <div class="cta-path">
+        <h3>Install the CLI</h3>
+        <div class="hero-install">
+          <code><span class="p">$ </span>curl -fsSL https://nocompiler.dev/install.sh | sh</code>
+          <button class="copy-btn" type="button" aria-label="Copy the CLI install command">copy</button>
+        </div>
       </div>
+      <div class="cta-path">
+        <h3>Install the Agent Skill</h3>
+        <div class="hero-install">
+          <code><span class="p">$ </span>npx skills add nocompiler-dev/NoCompiler</code>
+          <button class="copy-btn" type="button" aria-label="Copy the agent skill install command">copy</button>
+        </div>
+      </div>
+    </div>
+    <div class="cta-path">
+      <h3 id="supported-architectures">Supported Architectures</h3>
+      <table class="support-table" aria-labelledby="supported-architectures">
+        <thead>
+          <tr>
+            <th scope="col">Feature</th>
+            <th scope="col">RISC-V <small>RV64</small></th>
+            <th scope="col">AArch64</th>
+            <th scope="col">Thumb-2 <small>Armv7E-M</small></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Typed assembly</th>
+            <td><abbr title="Supported">✓</abbr></td>
+            <td><abbr title="Supported">✓</abbr></td>
+            <td><abbr title="Supported">✓</abbr></td>
+          </tr>
+          <tr>
+            <th scope="row">Functional equivalence verification</th>
+            <td><abbr title="Supported">✓</abbr></td>
+            <td><abbr title="Supported">✓</abbr></td>
+            <td>Experimental</td>
+          </tr>
+        </tbody>
+      </table>
+      <a class="more support-details" href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/reference/support-matrix.md">Full support matrix &rarr;</a>
     </div>
   </div>
 </section>
@@ -975,7 +813,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <span>NoCompiler</span>
     </div>
     <nav class="footer-links" aria-label="Footer">
-      <a href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf">Memory safety paper</a>
       <a href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf">Equivalence paper</a>
       <a href="https://github.com/nocompiler-dev/NoCompiler/blob/main/docs/reference/syntax.md">Grammar</a>
       <a href="https://h5i.dev/">h5i</a>
@@ -1059,29 +896,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     a.addEventListener('click', function () { sheet.classList.remove('open'); menu.setAttribute('aria-expanded', 'false'); });
   });
 
-  var bibFig = document.querySelector('.bib'), bibBtns = document.querySelectorAll('.bib-btn');
-  function showBib(id) {
-    bibBtns.forEach(function (u) {
-      var on = u.getAttribute('aria-controls') === id;
-      u.setAttribute('aria-expanded', on);
-      u.closest('.paper').classList.toggle('cited', on);
-      document.getElementById(u.getAttribute('aria-controls')).hidden = !on;
-      if (on) bibFig.querySelector('.bib-which').textContent = u.closest('.paper').querySelector('.lbl').textContent;
-    });
-    bibFig.hidden = !id;
-  }
-  bibBtns.forEach(function (u) {
-    u.addEventListener('click', function () {
-      showBib(u.getAttribute('aria-expanded') === 'true' ? null : u.getAttribute('aria-controls'));
-    });
-  });
-  bibFig.querySelector('.bib-close').addEventListener('click', function () { showBib(null); });
-  var bibBtn = document.querySelector('.bib-copy');
-  if (bibBtn) bibBtn.addEventListener('click', function () {
-    if (navigator.clipboard) navigator.clipboard.writeText(document.querySelector('.bib pre:not([hidden])').textContent).then(function () {
-      bibBtn.textContent = 'copied'; setTimeout(function () { bibBtn.textContent = 'copy'; }, 1400);
-    }, function () {});
-  });
   document.querySelectorAll('.copy-btn').forEach(function (b) {
     b.addEventListener('click', function () {
       var code = b.parentNode.querySelector('code').cloneNode(true);
@@ -1094,12 +908,13 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 
   /* ── the stage ──────────────────────────────────────────────
    * The disassembly of a compiled loop. An AI, drawn as an eye, reads it and
-   * patches the bytes in place; the shell then proves the patch, or refuses it.
-   * Every byte shown is what llvm-mc emits for the files the shell names.
+   * patches the bytes in place; the verifier then checks the patch.
+   * The displayed bytes come from the summation examples.
    */
-  var stage = document.querySelector('.stage'), codeBuf = document.getElementById('code-buf'), shBuf = document.getElementById('sh-buf');
+  var stage = document.querySelector('.stage'), codeBuf = document.getElementById('code-buf');
   var codeFile = document.getElementById('code-file'), codePos = document.getElementById('code-pos'), codeMode = document.getElementById('code-mode');
-  var tmuxInfo = document.getElementById('tmux-info'), pauseBtn = document.querySelector('.tmux-pause');
+  var stageCopy = document.getElementById('stage-copy');
+  var pauseBtn = document.querySelector('.tmux-pause');
 
   // clang's sum, as objdump prints it: address, bytes, instruction
   var SUM = [
@@ -1123,7 +938,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
                  4: ['13 05 85 00', 'addi', 'a0, a0, 0x8'], 5: ['33 06 d6 00', 'add', 'a2, a2, a3'],
                  6: ['e3 1a b5 fe', 'bne', 'a0, a1, 0xc'] };
   var WRONG = { 4: ['13 05 05 01', 'addi', 'a0, a0, 0x10'] };     // examples/equivalence/sum_wrong.s
-  var UNSAFE = { 2: ['83 36 85 00', 'ld', 'a3, 0x8(a0)'] };       // one word past the borrow
 
   function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function ops(s) {
@@ -1157,16 +971,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   }
   function row(k) { return rows[base + k]; }
   function sign(k, cls, ch) { var b = row(k).firstChild; b.className = 'ss ' + cls; b.textContent = ch; }
-  function clearSigns() { insns.forEach(function (_, k) { sign(k, '', ''); row(k).classList.remove('chg', 'bad', 'scan'); }); }
 
-  function shClear() { shBuf.innerHTML = ''; }
-  function shLine(html) {
-    var cur = shBuf.querySelector('.cur'); if (cur) cur.parentNode.remove();
-    var d = document.createElement('div'); d.innerHTML = html; shBuf.appendChild(d);
-    while (shBuf.children.length > 40) shBuf.firstChild.remove();
+  function showPhase(phase, caption) {
+    stage.classList.remove('settling');
+    stage.dataset.phase = phase;
+    stageCopy.textContent = caption;
   }
-  function prompt() { shLine('<span class="tp">$ </span><span class="cur"></span>'); }
-  function out(html) { shLine(html); }
 
   /* a cancellable clock that stops while paused, off screen, or in a hidden tab */
   var run = 0, paused = false, visible = false;
@@ -1182,18 +992,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       })();
     });
   }
-  async function type(cmd, id) {
-    var cur = shBuf.querySelector('.cur');
-    if (!cur) { prompt(); cur = shBuf.querySelector('.cur'); }
-    var span = document.createElement('span'); span.className = 'tc';
-    cur.parentNode.insertBefore(span, cur);
-    stage.classList.add('typing');
-    for (var i = 0; i < cmd.length; i++) { span.textContent += cmd[i]; await wait(cmd[i] === ' ' ? 30 : 16 + Math.random() * 18, id); }
-    stage.classList.remove('typing');
-    await wait(240, id);
-    cur.remove();
-  }
-
   /* ── the eye ── (the h5i eye, taught to write) */
   var eye = (function () {
     var NS = 'http://www.w3.org/2000/svg', host = stage.querySelector('.pane-code'), buf = codeBuf;
@@ -1234,7 +1032,6 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     var ticks = el('g', { class: 'eye-ticks' }, iris);
     var ringText = el('textPath', { href: '#eye-iris-path' }, el('text', { class: 'eye-iris-text' }, ticks));
     el('circle', { class: 'eye-ring', r: RI }, iris);
-    el('circle', { class: 'eye-pulse', r: RI }, iris);
     el('circle', { class: 'eye-ring inner', r: 11 }, iris);
     el('circle', { class: 'eye-pupil', r: 8 }, iris);
     el('circle', { class: 'eye-glint', r: 2, cx: -11, cy: -12 }, iris);
@@ -1282,7 +1079,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     function glance() {
       clearTimeout(timer);
       if (!on) return;
-      if (!target && !svg.classList.contains('lock') && !paused && visible && !document.hidden) {
+      if (!target && !paused && visible && !document.hidden) {
         var r = buf.children[Math.floor(Math.random() * buf.children.length)];
         if (r && Math.random() < 0.7) { gaze(rowPoint(r)); read(idx(r)); }
         else gaze([cx + (Math.random() * 2 - 1) * 200, cy + (Math.random() * 2 - 1) * 90]);
@@ -1302,33 +1099,34 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       show: function (ring) {
         if (off || host.clientWidth < 520) return;
         place(); on = true; target = null;
-        svg.classList.remove('lock', 'write'); svg.classList.add('open');
+        svg.classList.remove('write'); svg.classList.add('open');
         fill(); gaze(null); glance();
         var src = [].map.call(buf.querySelectorAll('.sx'), function (x) { return x.textContent.trim(); }).join('  ');
         lidText.forEach(function (t, k) { t.textContent = (src + '  ' + src).slice(k * 53, k * 53 + 70); });
         ringText.textContent = ring || '';
       },
-      ring: function (s) { ringText.textContent = s; },
       refresh: function () { if (on) fill(); },
       // an ink ray to the row being patched
       write: function (r, text) {
         if (!on) return;
-        target = r; svg.classList.remove('lock', 'write'); aim(r, text);
+        target = r; svg.classList.remove('write'); aim(r, text);
         void svg.getBBox(); svg.classList.add('write');
       },
       done: function () { if (!on) return; svg.classList.remove('write'); target = null; glance(); },
-      // red: a checker refused this row
-      lock: function (r, text) {
-        if (!on) return;
-        target = r; svg.classList.remove('lock', 'write'); aim(r, text);
-        void svg.getBBox(); svg.classList.add('lock');
-      },
-      unlock: function () { svg.classList.remove('lock', 'write'); target = null; glance(); },
-      reset: function () { on = false; clearTimeout(timer); svg.classList.remove('open', 'lock', 'write', 'blink'); }
+      reset: function () { on = false; clearTimeout(timer); svg.classList.remove('open', 'write', 'blink'); }
     };
   })();
 
   /* the eye patches one instruction: byte by byte, then the decoded instruction */
+  function finishPatch(k, to) {
+    var instruction = row(k);
+    insns[k] = [insns[k][0], to[0], to[1], to[2]];
+    instruction.querySelector('.sx').innerHTML = insnHTML(to[0], to[1], to[2], null, true);
+    instruction.classList.remove('hot');
+    instruction.classList.add('chg');
+    sign(k, 'ch', '~');
+  }
+
   async function patch(k, to, id, label) {
     var r = row(k), from = insns[k][1].split(' '), nb = to[0].split(' '), cur = from.slice(), hi = [0, 0, 0, 0];
     r.classList.add('hot'); eye.write(r, label || ('patch 0x' + insns[k][0]));
@@ -1340,105 +1138,105 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       r.querySelector('.sx').innerHTML = insnHTML(cur.join(' '), insns[k][2], insns[k][3], hi);
       await wait(150, id);
     }
-    insns[k] = [insns[k][0], to[0], to[1], to[2]];
     r.querySelector('.sx').innerHTML = insnHTML(to[0], to[1], to[2], hi, true);
     await wait(380, id);
-    r.querySelector('.sx').innerHTML = insnHTML(to[0], to[1], to[2], null, true);
-    r.classList.remove('hot'); r.classList.add('chg'); sign(k, 'ch', '~');
+    finishPatch(k, to);
     eye.refresh(); eye.done();
-    await wait(260, id);
   }
 
-  var ACTS = {
-    // the AI optimizes the shipped bytes; the relational checker proves the patch
-    equiv: async function (id) {
-      tmuxInfo.textContent = 'AI patches the binary · Lean proves it';
-      setCode('sum'); shClear(); prompt(); eye.reset();
-      codePos.textContent = '.text · 0x24 bytes';
-      eye.show('sum · clang -O2 · optimize · ');
-      await wait(1800, id);
-      codeMode.textContent = 'PATCH';
-      for (var k = 2; k <= 6; k++) await patch(k, ENDPTR[k], id);
-      codeMode.textContent = 'PATCHED';
-      out('<span class="tm"># same 36 bytes, one instruction fewer in the loop: examples/equivalence/sum_endptr.s</span>');
-      prompt();
-      await type('nocompiler equiv prove examples/equivalence/sum.s examples/equivalence/sum_endptr.s', id);
-      for (var s = 0; s < insns.length; s++) { row(s).classList.add('scan'); await wait(90, id); row(s).classList.remove('scan'); }
-      out('<span class="to">{"verdict": </span><span class="tg">"accept"</span><span class="to">, "proof": </span><span class="tg">"total"</span><span class="to">, ...}</span>');
-      out('<span class="tm"># total_equiv: both terminate, stay memory safe, same results, same memory</span>');
-      insns.forEach(function (_, k) { if (row(k).classList.contains('chg')) { sign(k, 'ok', '✓'); row(k).classList.remove('chg'); } });
-      stage.classList.add('pass'); codeMode.textContent = 'EQUIVALENT'; eye.ring('sum ≡ sum_endptr · total_equiv · ');
-      prompt();
-      await wait(2600, id);
+  var verifierMark = stage.querySelector('.verifier-mark');
+  var verifierBeam = stage.querySelector('.verifier-beam');
+  var verifierPath = verifierBeam.querySelector('path');
+  var verifierPoint = verifierBeam.querySelector('circle');
 
-      stage.classList.remove('pass'); codeMode.textContent = 'PATCH'; eye.ring('sum · optimize · ');
-      await patch(4, WRONG[4], id, 'step by 16?');
-      codeMode.textContent = 'PATCHED';
-      await type('nocompiler equiv prove examples/equivalence/sum.s examples/equivalence/sum_wrong.s', id);
-      await wait(700, id);
-      out('<span class="to">{"verdict": </span><span class="tr">"reject"</span><span class="to">, "why": ["... both return;</span>');
-      out('<span class="to">  differing result registers [10] ..."]}</span>');
-      sign(4, 'no', '✗'); row(4).classList.remove('chg'); row(4).classList.add('bad');
-      stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
-      eye.lock(row(4), 'a0 differs');
-      prompt();
-      await wait(4200, id);
-    },
-    // the shipped function is proved safe; an unsafe patch is refused
-    safe: async function (id) {
-      tmuxInfo.textContent = 'clang -O2 output · typed';
-      setCode('sum'); shClear(); prompt(); eye.reset();
-      codePos.textContent = '.text · 0x24 bytes';
-      eye.show('sum · borrow ρ ↦ bytes[8n] · ');
-      await wait(900, id);
-      await type('nocompiler safe check examples/typed/sum.s', id);
-      for (var i = 0; i < insns.length; i++) { row(i).classList.add('scan'); await wait(110, id); row(i).classList.remove('scan'); sign(i, 'ok', '✓'); }
-      out('<span class="to">sum: </span><span class="tg">checked</span><span class="to"> (9 queries, 439 µs)</span>');
-      stage.classList.add('pass'); codeMode.textContent = 'CHECKED';
-      prompt();
-      await type('nocompiler safe prove examples/typed/sum.s', id);
-      await wait(1300, id);
-      out('<span class="to">{"function": "sum", "result": </span><span class="tg">"proved"</span><span class="to">, "seconds": 9.5,</span>');
-      out('<span class="to"> "axioms": ["propext", "Classical.choice", "Quot.sound"]}</span>');
-      codeMode.textContent = 'PROVED';
-      prompt();
-      await wait(2000, id);
-
-      stage.classList.remove('pass'); clearSigns(); codeMode.textContent = 'PATCH';
-      await patch(2, UNSAFE[2], id, 'load at +8?');
-      codeMode.textContent = 'PATCHED';
-      await type('nocompiler safe check sum_patched.s', id);
-      for (var j = 0; j <= 2; j++) { row(j).classList.add('scan'); await wait(110, id); row(j).classList.remove('scan'); if (j < 2) sign(j, 'ok', '✓'); }
-      sign(2, 'no', '✗'); row(2).classList.remove('chg'); row(2).classList.add('bad');
-      stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
-      out(REJECT_HTML);
-      eye.lock(row(2), 'past ρ + 8n');
-      prompt();
-      await wait(4200, id);
-    }
-  };
-  var ORDER = ['equiv', 'safe'];
-  // the checker's own words for this patch (the state dump is cut)
-  var REJECT_HTML = '<span class="to">sum: </span><span class="tr">REJECTED [mem-bounds]</span><span class="to"> no capability provably covers</span>' +
-    '</div><div><span class="to">  the 8-byte access at ρ + 8*n - 8*k + 8</span></div>' +
-    '<div><span class="tm">  caps: #1 ρ |-&gt; bytes[8*n] ro;</span></div>' +
-    '<div><span class="tm">  failed goal: (8*n - 8*k + 8 &gt;= 0 &amp;&amp; 8*k - 16 &gt;= 0) (Refuted)</span>';
-
-  var actLinks = document.querySelectorAll('.act-line'), wins = document.querySelectorAll('.tmux-win');
-  function mark(name) {
-    stage.setAttribute('data-act', name);
-    wins.forEach(function (w) { w.classList.toggle('on', w.dataset.act === name); });
-    actLinks.forEach(function (a) { a.classList.toggle('on', a.dataset.act === name); });
+  function pointVerifier(instruction) {
+    var bounds = verifierBeam.getBoundingClientRect();
+    var mark = verifierMark.getBoundingClientRect();
+    var text = document.createRange();
+    text.selectNodeContents(instruction.querySelector('.sx'));
+    var target = text.getBoundingClientRect();
+    var startX = mark.left - bounds.left + mark.width * .16;
+    var startY = mark.top - bounds.top + mark.height / 2;
+    var endX = Math.min(startX - 24, target.right - bounds.left + 6);
+    var endY = (target.top + target.bottom) / 2 - bounds.top;
+    var bend = (startX + endX) / 2;
+    verifierPath.setAttribute('d', 'M' + startX + ' ' + startY + ' H' + bend + ' L' + (bend - 12) + ' ' + endY + ' H' + endX);
+    verifierPoint.setAttribute('cx', endX);
+    verifierPoint.setAttribute('cy', endY);
+    verifierPoint.removeAttribute('visibility');
   }
-  async function play(name) {
+
+  async function scanInstruction(index, duration, id) {
+    var instruction = row(index);
+    pointVerifier(instruction);
+    instruction.classList.add('scan');
+    await wait(duration, id);
+    instruction.classList.remove('scan');
+  }
+
+  async function holdFrame(id, pause = 500) {
+    eye.reset();
+    stage.classList.add('settling');
+    // Allow up to 500 ms for row transitions before holding the settled frame.
+    await wait(500 + pause, id);
+  }
+
+  function beginVerification(caption) {
+    eye.reset();
+    verifierPath.removeAttribute('d');
+    verifierPoint.setAttribute('visibility', 'hidden');
+    showPhase('checking', caption);
+    codeMode.textContent = 'VERIFYING';
+  }
+
+  async function playOptimization(id) {
+    setCode('sum'); eye.reset();
+    showPhase('editing', 'AI directly edits and optimizes the binary.');
+    codePos.textContent = 'Loop body · 5 instructions';
+    for (var line = 2; line <= 6; line++) row(line).classList.add('loop-body');
+    eye.show('sum · clang -O2 · optimize · ');
+    await wait(500, id);
+    codeMode.textContent = 'PATCH';
+    await patch(2, ENDPTR[2], id);
+    for (var k = 3; k <= 6; k++) finishPatch(k, ENDPTR[k]);
+    // Fold the setup, including the instruction moved out of the loop.
+    var foldedInstructions = [0, 1, 2];
+    for (var index of foldedInstructions) row(index).classList.add('folded');
+    codePos.textContent = 'Loop 5 → 4 · setup folded';
+    for (line = 2; line <= 6; line++) row(line).classList.remove('loop-body');
+    await holdFrame(id);
+    beginVerification('NoCompiler checks the rewrite’s equivalence in Lean\u00a04.');
+    var visibleInstructions = insns.map(function (_, index) { return index; }).filter(function (index) { return !foldedInstructions.includes(index); });
+    for (var index of visibleInstructions) await scanInstruction(index, 1500 / visibleInstructions.length, id);
+    await holdFrame(id, 1000);
+    insns.forEach(function (_, k) { if (row(k).classList.contains('chg')) { sign(k, 'ok', '✓'); row(k).classList.remove('chg'); } });
+    stage.classList.add('pass'); codeMode.textContent = 'EQUIVALENT';
+    showPhase('verified', 'NoCompiler proves the optimized binary preserves behavior.');
+    await wait(2600, id);
+
+    stage.classList.remove('pass'); codeMode.textContent = 'PATCH';
+    for (var index of foldedInstructions) row(index).classList.remove('folded');
+    showPhase('editing', 'AI makes another edit to the binary.');
+    eye.show('sum · optimize · ');
+    await wait(450, id);
+    await patch(4, WRONG[4], id, 'step by 16?');
+    await holdFrame(id);
+    beginVerification('NoCompiler checks whether the new patch preserves behavior.');
+    await scanInstruction(4, 1500, id);
+    await holdFrame(id);
+    sign(4, 'no', '✗'); row(4).classList.remove('chg'); row(4).classList.add('bad');
+    stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
+    showPhase('rejected', 'NoCompiler rejects an edit if it changes behavior.');
+    await wait(2700, id);
+  }
+
+  async function play() {
     var id = ++run;
     try {
-      for (;;) {
-        mark(name);
-        await ACTS[name](id);
-        name = ORDER[(ORDER.indexOf(name) + 1) % ORDER.length];
-      }
-    } catch (e) { if (e !== 'cancel') throw e; }
+      while (id === run) await playOptimization(id);
+    } catch (e) {
+      if (e !== 'cancel') throw e;
+    }
   }
 
   // the static frame: the patched function, proved equivalent, for readers without motion
@@ -1448,24 +1246,22 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     row(k).querySelector('.sx').innerHTML = insnHTML(t[0], t[1], t[2], null, true); sign(k, 'ok', '✓');
   });
   stage.classList.add('pass'); codeMode.textContent = 'EQUIVALENT';
-  shClear();
-  out('<span class="tp">$ </span><span class="tc">nocompiler equiv prove examples/equivalence/sum.s examples/equivalence/sum_endptr.s</span>');
-  out('<span class="to">{"verdict": </span><span class="tg">"accept"</span><span class="to">, "proof": </span><span class="tg">"total"</span><span class="to">, ...}</span>');
-  prompt();
-  mark('equiv');
 
   if (!reduce && 'IntersectionObserver' in window) {
     var started = false;
     new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         visible = e.isIntersecting;
-        if (visible && !started) { started = true; play('equiv'); }
+        if (visible && !started) { started = true; play(); }
       });
     }, { threshold: .2 }).observe(stage);
   }
-  wins.forEach(function (w) { w.addEventListener('click', function () { paused = false; setPause(); visible = true; play(w.dataset.act); }); });
-  actLinks.forEach(function (a) {
-    a.addEventListener('mouseenter', function () { if (!reduce && stage.getAttribute('data-act') !== a.dataset.act) play(a.dataset.act); });
+  var replayBtn = stage.querySelector('.tmux-win');
+  replayBtn.addEventListener('click', function () {
+    paused = false;
+    setPause();
+    visible = true;
+    play();
   });
   function setPause() {
     stage.classList.toggle('paused', paused);
@@ -1473,7 +1269,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
   }
   pauseBtn.addEventListener('click', function () { paused = !paused; setPause(); });
-  if (reduce) pauseBtn.style.display = 'none';
+  if (reduce) { pauseBtn.hidden = true; replayBtn.hidden = true; }
 })();
 document.querySelectorAll('.vision-film').forEach(function (fig) {
   var frame = fig.querySelector('.film-screen iframe'), toggle = fig.querySelector('.film-toggle'), playing = false;

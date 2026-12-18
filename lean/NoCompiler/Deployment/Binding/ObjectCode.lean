@@ -42,3 +42,55 @@ theorem aarch64Loaded {sec : Relocatable.Section} {offset placement : Nat}
   a64Bytes_loaded (Relocatable.inMem checked placed) execute align base
 
 end NoCompiler.Deployment.Binding.ObjectCode
+
+namespace NoCompiler.Deployment.Binding
+
+/-- A relocatable section before static linking or executable segments after linking.
+    The base is the section placement or the load bias respectively. -/
+inductive CodeSource where
+  | reloc (sec : Relocatable.Section)
+  | executable (img : NoCompiler.Deployment.ELF.Image.Image)
+
+namespace CodeSource
+open NoCompiler.Machine (Byte)
+
+def check (source : CodeSource) (cb : CodeBytes) : Bool :=
+  match source with
+  | .reloc sec => Relocatable.check sec cb.base cb.bytes
+  | .executable img => bindCheck img cb
+
+def loaded (source : CodeSource) (base : Nat) (m : BitVec w → Byte) : Prop :=
+  match source with
+  | .reloc sec => Relocatable.Holds sec base m
+  | .executable img => Holds img base m
+
+theorem inMem {source : CodeSource} {cb : CodeBytes} {base : Nat} {m : BitVec w → Byte}
+    (ok : source.check cb = true) (h : source.loaded base m) : InMem cb base m := by
+  cases source with
+  | reloc sec => exact Relocatable.inMem (offset := cb.base) (code := cb.bytes) ok h
+  | executable img => exact bindCheck_sound ok h
+
+end CodeSource
+end NoCompiler.Deployment.Binding
+
+namespace NoCompiler.Deployment.Binding.CodeSource
+open NoCompiler.Machine (Byte)
+
+/-- Encoding is independent of the original code base. -/
+theorem rvLoaded {L lb : Nat} {c : Code} {m : Word → Byte}
+    (h : InMem (rvBytes L c) lb m) :
+    (⟨BitVec.ofNat 64 (lb+L), c.words⟩ : Code).Loaded m :=
+  rvBytes_loaded (L := L) (lb := lb) h rfl
+
+theorem armLoaded {L lb : Nat} {c : Code} {m : Arm64.Memory}
+    (h : InMem (rvBytes L c) lb (ISA.AArch64.Rel.view m)) (exec : ExecMem (rvBytes L c) lb m)
+    (al : aligned (BitVec.ofNat 64 (lb+L)) 4) :
+    (⟨BitVec.ofNat 64 (lb+L), c.words⟩ : Code).LoadedA m :=
+  a64Bytes_loaded (L := L) (lb := lb) h exec al rfl
+
+open NoCompiler.ISA.Armv7EM (Addr32)
+theorem thumbLoaded {L lb : Nat} {c : ISA.Armv7EM.Code} {m : Addr32 → Byte}
+    (h : InMem (thumbBytes L c) lb m) :
+    (⟨BitVec.ofNat 32 (lb+L), c.halfwords⟩ : ISA.Armv7EM.Code).Loaded m :=
+  thumbBytes_loaded (L := L) (lb := lb) h rfl
+end NoCompiler.Deployment.Binding.CodeSource

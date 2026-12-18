@@ -246,6 +246,7 @@ impl ThumbState {
 
     fn step(&mut self, instr: &Instr) {
         match instr {
+            Instr::Udf => self.regs.clear(),
             Instr::MovImm { rd, imm, .. } => {
                 self.set(*rd, Some(Lin::konst(i128::from(*imm))));
             }
@@ -299,6 +300,7 @@ impl ThumbState {
                     .and_then(|v| Lin::konst(i128::from(*imm)).sub(&v));
                 self.set(*rd, out);
             }
+            Instr::Saturate { rd } => self.set(*rd, None),
             Instr::PureOp { rd, shift_imm, .. } => {
                 let out = match *shift_imm {
                     Some((ShiftKind::Lsl, rn, sh)) => {
@@ -346,7 +348,7 @@ impl ThumbState {
             | Instr::Cbz { .. }
             | Instr::Bx { .. }
             | Instr::It { .. } => {}
-            Instr::MulLong { lo, hi } => {
+            Instr::MulLong { lo, hi, .. } => {
                 self.set(*lo, None);
                 self.set(*hi, None);
             }

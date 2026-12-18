@@ -225,7 +225,7 @@ private theorem loadBody_run (s : State) (bad : Bool) (rn : Reg4) (rl : BitVec 1
     rw [hex]
     simp [hb, ha, a, count]
 
-private theorem regListIndices_mem (rl : BitVec 16) (r : Reg4) :
+theorem regListIndices_mem (rl : BitVec 16) (r : Reg4) :
     r ∈ regListIndices rl ↔ rl.getLsbD r.val = true := by
   unfold regListIndices
   simp only [List.mem_filterMap]

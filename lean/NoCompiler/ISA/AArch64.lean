@@ -57,7 +57,10 @@ import NoCompiler.ISA.AArch64.Rel.Infer
 import NoCompiler.ISA.AArch64.Rel.Lemmas
 import NoCompiler.ISA.AArch64.Rel.Lowered
 import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.ISA.AArch64.Rel.ExactVec
+import NoCompiler.ISA.AArch64.Rel.Leaf
 import NoCompiler.ISA.AArch64.Rel.Approx
+import NoCompiler.ISA.AArch64.Rel.ApproxWitness
 import NoCompiler.ISA.AArch64.Rel.ApproxInfer
 import NoCompiler.ISA.AArch64.Rel.ApproxLoopInfer
 import NoCompiler.ISA.AArch64.Rel.ApproxObs

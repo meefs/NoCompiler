@@ -21,8 +21,10 @@
 #![allow(unused_imports)]
 
 pub mod export;
+pub(crate) mod fixed;
 pub mod observe;
 pub mod options;
+pub(crate) mod path;
 pub mod prove;
 pub mod sides;
 

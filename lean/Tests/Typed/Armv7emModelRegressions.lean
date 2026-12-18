@@ -10,7 +10,7 @@ Regressions found by the differential test against qemu-arm `-cpu cortex-m4`/`co
    drop the flag update of every `movReg` inside an IT block.
 2. Instructions outside the model decode to nothing, so no step exists from them and nothing is
    proved about a program that reaches them (the hardware runs them; the encodings are clang's,
-   run under qemu): RRX, TEQ, ADC/SBC with an immediate. A one-register LDM/STM (T2) is
+   run under qemu): RRX, TEQ, SBC with an immediate. A one-register LDM/STM (T2) is
    UNPREDICTABLE and is refused too.
 
 Found by an independent audit (`docs/audit/thumb2-isa.md` on `audit/thumb2-isa`, C2–C5):
@@ -51,7 +51,11 @@ theorem teq_imm_none : decodeWide 0xf095#16 0x3f2d#16 = none := by decide +kerne
 /-- `teq.w r4, r2, ror #8` -/
 theorem teq_reg_none : decodeWide 0xea94#16 0x2f32#16 = none := by decide +kernel
 /-- `adcs r0, r4, #0xebebebeb` -/
-theorem adc_imm_none : decodeWide 0xf154#16 0x30eb#16 = none := by decide +kernel
+theorem adc_imm : decodeWide 0xf154#16 0x30eb#16 =
+    some (.adcImm Reg4.r0 Reg4.r4 0xebebebeb#32 true) := by decide +kernel
+
+theorem adc_imm_no_flags : decodeWide 0xf143#16 0x0300#16 =
+    some (.adcImm Reg4.r3 Reg4.r3 0#32 false) := by decide +kernel
 /-- `ldm.w r10, {r4}` (UNPREDICTABLE) -/
 theorem ldm_one_none : decodeWide 0xe89a#16 0x0010#16 = none := by decide +kernel
 /-- `stm.w r10!, {r7}` (UNPREDICTABLE) -/

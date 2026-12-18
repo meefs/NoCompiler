@@ -29,7 +29,7 @@ python3 ../gstreamer/scripts/patch.py ORIG.so PATCHED.so \
   0x10ce8 0x54 candidates/deserialize_i32_cursor_once.s
 nocompiler equiv prove ORIG.so PATCHED.so --in-place --strategy path --infer rust \
   --function 0xbca4:0xbcd0,0x108d0:0x10924,0xe22c:0xe274,0x10ce8:0x10d3c \
-  --cert 0xbca4:0xbcd0=certs/serialize_i16_cursor_once.rel,0x108d0:0x10924=certs/serialize_i32_cursor_once.rel,0xe22c:0xe274=certs/deserialize_i16_cursor_below.rel,0x10ce8:0x10d3c=certs/deserialize_i32_cursor_once.rel
+  --cert 0xbca4:0xbcd0=certs/serialize_i16_cursor_once.rel,0x108d0:0x10924=certs/serialize_i32_cursor_once.rel,0xe22c:0xe274=certs/deserialize_i16_cursor_disjoint.rel,0x10ce8:0x10d3c=certs/deserialize_i32_cursor_once.rel
 python3 harness/run_diff.py ORIG.so PATCHED.so
 ```
 
@@ -39,8 +39,10 @@ The combined command returned `proved`, exit 0. Lean establishes L2
 the usual load-address hypotheses. No hand-written Lean. QEMU matched 8,000
 cases of extracted loop bytes, including unaligned and overlapping buffers.
 
-The combined proof uses the 16-bit deserializer certificate for destinations
-below the cursor field, with one extra byte included in the destination
-span. The separate `deserialize_i16_cursor_above.rel` certificate proves
-the same region for destinations above the field. Both certificates returned
-`proved`, exit 0 in standalone checks.
+The combined certificate for the 16-bit deserializer uses the shared
+nonwrapping buffer bounds and separation from the cursor field. Its loop
+invariant allows the destination span on either side of the cursor field.
+The original below and above certificates are useful for replaying the
+individual cases. These theorems start at the slice entry under the listed
+conditions. Coverage from the original function's public entry requires a
+separate proof about how it reaches the slice.

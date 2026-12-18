@@ -127,6 +127,7 @@ inductive Instr
   | subReg (rd rn rm : Reg4) (shift : ShiftType) (amt : Nat) (setFlags : Bool)
       (suppressInIT : Bool) (width : Nat)
   | rsbReg (rd rn rm : Reg4) (shift : ShiftType) (amt : Nat) (setFlags : Bool)
+  | adcImm (rd rn : Reg4) (imm : Word32) (setFlags : Bool)
   | adcReg (rd rn rm : Reg4) (shift : ShiftType) (amt : Nat) (setFlags : Bool)
       (suppressInIT : Bool) (width : Nat)
   | sbcReg (rd rn rm : Reg4) (shift : ShiftType) (amt : Nat) (setFlags : Bool)
@@ -205,6 +206,7 @@ inductive Instr
   deriving DecidableEq, Repr
 
 def Instr.width : Instr → Nat
+  | .adcImm .. => 4
   | .movImm _ _ _ _ _ wid | .movReg _ _ _ wid | .mvnReg _ _ _ _ _ _ wid | .adr _ _ wid
   | .addImm _ _ _ _ _ wid | .subImm _ _ _ _ _ wid | .rsbImm _ _ _ _ _ wid
   | .addReg _ _ _ _ _ _ _ wid | .subReg _ _ _ _ _ _ _ wid | .adcReg _ _ _ _ _ _ _ wid
@@ -693,6 +695,7 @@ private def decodeDpModImm (w : Nat) : Option Instr :=
     if rd.val == 15 && s then (if rn.val == 15 then none else some (.cmnImm rn imm))
     else if rd.val == 15 || rn.val == 15 || (rd.val == 13 && rn.val != 13) then none
     else some (.addImm rd rn imm s false 4)
+  | 0b1010 => if badReg rd || badReg rn then none else some (.adcImm rd rn imm s)
   | 0b1101 =>
     if rd.val == 15 && s then (if rn.val == 15 then none else some (.cmpImm rn imm 4))
     else if rd.val == 15 || rn.val == 15 || (rd.val == 13 && rn.val != 13) then none

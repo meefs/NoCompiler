@@ -303,6 +303,23 @@ theorem shiftedCarry_run (subtract : Bool) (rd rn rm : Reg4) (st : ShiftType) (a
   cases subtract <;>
   simp [VExp.eval, evalReadReg, hv, hc]
 
+def immediateCarry (rd rn : Reg4) (imm : Word32) (sf : Bool) : List Op :=
+  [.ite (.flag .c) (arithmeticImmediate rd (readReg rn) (.lit imm) true false sf false 4)
+    (arithmeticImmediate rd (readReg rn) (.lit imm) false false sf false 4)]
+
+theorem immediateAdc_run (prof : Profile) (rd rn : Reg4) (imm : Word32) (sf : Bool) (s : State) :
+    MOp.run sem (immediateCarry rd rn imm sf) (view s) =
+      ((exec prof (.adcImm rd rn imm sf) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold immediateCarry
+  rw [runSingleCond, show (CExp.flag .c : CExp 32 Reg).eval (view s) = s.flagC from rfl]
+  have hy : StableOperand s (.lit imm) := fun _ _ => rfl
+  cases hc : s.flagC <;>
+    simp only [Bool.false_eq_true, ↓reduceIte] <;>
+    rw [arithmeticValues_run _ _ _ _ _ _ _ _ _ (stableReadReg s rn) hy] <;>
+    simp [VExp.eval, evalReadReg, arithmeticValuesResult, exec, Instr.feature,
+      NoCompiler.ISA.Armv7EM.Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard,
+      Instr.width, hc]
+
 theorem shiftedAdc_run (prof : Profile) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
     (sf sup : Bool) (width : Nat) (s : State) :
     MOp.run sem (shiftedCarry false rd rn rm st amt sf sup width) (view s) =

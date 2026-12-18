@@ -23,7 +23,6 @@ for f in BasicMathFunctions/arm_dot_prod_f32 BasicMathFunctions/arm_scale_f32 Ba
          StatisticsFunctions/arm_rms_f32; do
   n=$(basename "$f" _f32); n=${n#arm_}
   for v in "${!V[@]}"; do
-    "${CC[@]}" ${V[$v]} -S "$C/Source/$f.c" -o "$OUT/$n.$v.s"
     "${CC[@]}" ${V[$v]} -c "$C/Source/$f.c" -o "$OUT/$n.$v.o"
   done
 done

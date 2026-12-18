@@ -33,10 +33,6 @@ One library per upstream library with every proved function, proved in one run
 | Library | Functions | Patched sha256 |
 | --- | --- | --- |
 | libgstvideo-1.0.so.0 | the five video rows | `c6e305b6dd5d0fb70dbf052a8e843036afd5408efe4771df22ce735dabfd5246` |
-| libgstvideo-1.0.so.0 | 19 deployed regions including both BGR SIMD loops | `e67d25b3ef3cd10e2af8105f2dfec7e4065f9f292d174ea40f98ffe4dc9f65a1` |
-| libgstvideo-1.0.so.0 | 20 deployed regions including the sixteen-pixel RGB packing loop | `0ac5812e8376aea515cec401293138a1b3c1cfd5f1bbd06c90b152a727b95d79` |
-| libgstvideo-1.0.so.0 | 21 deployed regions including the sixteen-pixel BGR packing loop | `70ae2a2650019fcc1e9d30e18b00b163e8d1de850baba29002032cf60bced347` |
-| libgstvideo-1.0.so.0 | 22 deployed regions including the eight-pixel BGR packing remainder | `6e373bceb66350fbd50c24986a37093325f61ce61c893bcfb42f96de8ecd7f75` |
 | libgstaudio-1.0.so.0 | the mixer | `f0a2d46cecc546672249be2276cf64d8afd37a01fc331727a42814b758633a46` |
 | libnav2_costmap_2d_core.so | the five merges | `20f2a03769ca31d2dec7aa09acef649d91009148ac7cf945f20484c17f179d66` |
 
@@ -46,3 +42,16 @@ NEON (Lean's stage 1 did not finish in an hour: the byte-lane decision enumerate
 
 Rerun on this tree (2026-12-13): every row's command, the three combined libraries' commands and the ncself one, one
 at a time, each `proved` at L2 on the files with the hashes above (16 runs, 10 s to 22 min; no `sorryAx`).
+
+## GStreamer experimental-only SIMD artifacts
+
+The following historical artifacts include specialized SIMD slice audits.
+The 22-region reproduction is available through the
+[GStreamer experimental build](gstreamer/README.md#bgr-simd-loops).
+
+| Library | Changed regions | Patched SHA-256 |
+| --- | --- | --- |
+| libgstvideo-1.0.so.0 | 19 regions including both BGR SIMD loops | `e67d25b3ef3cd10e2af8105f2dfec7e4065f9f292d174ea40f98ffe4dc9f65a1` |
+| libgstvideo-1.0.so.0 | 20 regions including the sixteen-pixel RGB packing loop | `0ac5812e8376aea515cec401293138a1b3c1cfd5f1bbd06c90b152a727b95d79` |
+| libgstvideo-1.0.so.0 | 21 regions including the sixteen-pixel BGR packing loop | `70ae2a2650019fcc1e9d30e18b00b163e8d1de850baba29002032cf60bced347` |
+| libgstvideo-1.0.so.0 | 22 regions including the eight-pixel BGR packing remainder | `6e373bceb66350fbd50c24986a37093325f61ce61c893bcfb42f96de8ecd7f75` |

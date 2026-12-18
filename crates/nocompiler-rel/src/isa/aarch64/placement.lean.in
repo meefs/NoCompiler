@@ -1,0 +1,33 @@
+
+open NoCompiler.Deployment.Binding.AArch64Canonical
+theorem placed_refinement (T : Typed.TokEnv) (s : Arm64.State) (a : Logic.Val × Typed.TokFp)
+    (left : ISA.AArch64.Entry DL eL s) (hp : (ISA.AArch64.Typed.Sig.spec sigL T).pre a s)
+    (hm : ISA.AArch64.Mapped ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s) s.mem)
+    (right : ISA.AArch64.Entry DR eR (s.setPC eR))
+    (hl : ISA.AArch64.Protected codeL ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s))
+    (hr : ISA.AArch64.Protected codeR ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s))
+    (x y : Word)
+    (_alignedL : (eL+x).toNat % 4 = 0) (_alignedR : (eR+y).toNat % 4 = 0)
+    (_protectL : ISA.AArch64.Protected ⟨eL+x,codeL.words⟩ ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s))
+    (_protectR : ISA.AArch64.Protected ⟨eR+y,codeR.words⟩ ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)))
+    (ol : ¬ (dom (eL+x) codeL.words).mem (ISA.AArch64.reg s ISA.AArch64.Reg.x30))
+    (oright : ¬ (dom (eR+y) codeR.words).mem (ISA.AArch64.reg s ISA.AArch64.Reg.x30)) :
+    bindsL = true ∧ bindsR = true ∧
+    Core.TotalRefine (ISA.AArch64.Step ⟨eL+x,codeL.words⟩ ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s))
+      (ISA.AArch64.Step ⟨eR+y,codeR.words⟩ ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)))
+      (ISA.AArch64.InD (dom (eL+x) codeL.words)) (ISA.AArch64.InD (dom (eR+y) codeR.words))
+      ((ISA.AArch64.Rel.obsOf cert).Eq s) (shiftPc ((eL+x)-eL) s)
+      (shiftPc ((eR+y)-eR) (s.setPC eR)) := by
+  refine ⟨by nocompiler_kernel, by nocompiler_kernel, ?_⟩
+  have pair := total_equiv_left T s a left hp hm right hl hr
+  obtain ⟨l,r,rl,rr⟩ := pair.1
+  have okL : checkedReturns codeL.words = true := by nocompiler_kernel
+  have okR : checkedReturns codeR.words = true := by nocompiler_kernel
+  have il : ISA.AArch64.InD (dom eL codeL.words) s :=
+    ⟨by rw [left.pc]; decide +kernel, left.live⟩
+  have ir : ISA.AArch64.InD (dom eR codeR.words) (s.setPC eR) :=
+    ⟨by change (dom eR codeR.words).mem eR; decide +kernel, right.live⟩
+  have runL := returningRunPerm ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s) (eL+x) okL il left.ret ol rl
+  have runR := returningRunPerm ((ISA.AArch64.Typed.Sig.spec sigR T).perm a (s.setPC eR)) (eR+y) okR ir right.ret oright rr
+  exact Core.TotalRefine.of_matched_runs (checkedDet okL) (checkedDet okR)
+    runL runR (pair.2.2.2.1 l r rl rr)

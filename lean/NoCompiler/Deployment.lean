@@ -39,7 +39,6 @@ import NoCompiler.Deployment.BareMetal.Armv7EM.Startup
 import NoCompiler.Deployment.BareMetal.Armv7EM.TypedStartup
 import NoCompiler.Deployment.Binding.AArch64
 import NoCompiler.Deployment.Binding.AArch64Canonical
-import NoCompiler.Deployment.Binding.AArch64Discard
 import NoCompiler.Deployment.Binding.AArch64Ready
 import NoCompiler.Deployment.Binding.Armv7EM
 import NoCompiler.Deployment.Binding.Basic
@@ -49,7 +48,6 @@ import NoCompiler.Deployment.Binding.ObjectCode
 import NoCompiler.Deployment.Binding.RV64
 import NoCompiler.Deployment.Binding.RV64C
 import NoCompiler.Deployment.Binding.RV64Canonical
-import NoCompiler.Deployment.Binding.RV64Discard
 import NoCompiler.Deployment.Binding.RV64Mixed
 import NoCompiler.Deployment.Binding.RV64MixedBlock
 import NoCompiler.Deployment.Binding.RV64MixedLeaf
@@ -65,7 +63,7 @@ import NoCompiler.Deployment.Binding.ThumbCall
 import NoCompiler.Deployment.Binding.ThumbData
 import NoCompiler.Deployment.Binding.Target
 import NoCompiler.Deployment.Binding.ThumbCanonical
-import NoCompiler.Deployment.Binding.ThumbLoadPair
+import NoCompiler.Deployment.Binding.ThumbFramed
 import NoCompiler.Deployment.Binding.ThumbObject
 import NoCompiler.Deployment.ELF.AArch64
 import NoCompiler.Deployment.ELF.Basic

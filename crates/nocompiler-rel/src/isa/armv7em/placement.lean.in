@@ -1,0 +1,37 @@
+
+open NoCompiler.Deployment.Binding.ThumbCanonical
+theorem placed_refinement (T : TokEnv32) (a : Logic.Val × TokFp32) (s : State)
+    (left : Entry DL eL s) (right : Entry DR eR (s.setPc eR))
+    (hp : (Sig32.spec fnL.sig T).pre a s)
+    (hl : Protected codeL ((Sig32.spec fnL.sig T).perm a s))
+    (hr : Protected codeR ((Sig32.spec fnR.sig T).perm a (s.setPc eR)))
+    (x y : Addr32) (hx : x.getLsbD 0 = false) (hy : y.getLsbD 0 = false)
+    (_protectL : Protected ⟨eL+x,codeL.halfwords⟩ ((Sig32.spec fnL.sig T).perm a s))
+    (_protectR : Protected ⟨eR+y,codeR.halfwords⟩ ((Sig32.spec fnR.sig T).perm a (s.setPc eR)))
+    (ol : ¬ (dom (eL+x) codeL.halfwords).mem (returnPc (s.reg Reg4.lr)))
+    (oright : ¬ (dom (eR+y) codeR.halfwords).mem (returnPc (s.reg Reg4.lr))) :
+    bindsL = true ∧ bindsR = true ∧
+    Core.TotalRefine (Step prof ⟨eL+x,codeL.halfwords⟩ ((Sig32.spec fnL.sig T).perm a s))
+      (Step prof ⟨eR+y,codeR.halfwords⟩ ((Sig32.spec fnR.sig T).perm a (s.setPc eR)))
+      (InD (dom (eL+x) codeL.halfwords)) (InD (dom (eR+y) codeR.halfwords))
+      ((obsOf cert).Eq s) (shiftPc x s) (shiftPc y (s.setPc eR)) ∧
+    (∀ m, AgreeOnInputs ((Sig32.spec fnL.sig T).perm a s)
+       ((Sig32.spec fnR.sig T).perm a (s.setPc eR)) s.mem m →
+     (⟨eL+x,codeL.halfwords⟩ : ISA.Armv7EM.Code).Loaded s.mem →
+     (⟨eR+y,codeR.halfwords⟩ : ISA.Armv7EM.Code).Loaded m →
+     Core.TotalRefine (HwStep prof) (HwStep prof)
+       (InD (dom (eL+x) codeL.halfwords)) (InD (dom (eR+y) codeR.halfwords))
+       ((obsOf cert).framedData ((Sig32.spec fnL.sig T).perm a s)
+          ((Sig32.spec fnR.sig T).perm a (s.setPc eR)) s.mem m s)
+       (shiftPc x s) ((shiftPc y (s.setPc eR)).setMem m)) := by
+  refine ⟨by nocompiler_kernel, by nocompiler_kernel, ?_⟩
+  obtain ⟨l,r,rl,rr,agree⟩ := (total_equiv_left T a s left right hp hl hr).2.2.2
+  have runL := moveTypedRun (f := fnL) (hs := codeL.halfwords)
+    typedLeft rfl rfl (by nocompiler_kernel) hx left hp hl ol rl
+  have runR := moveTypedRun (f := fnR) (hs := codeR.halfwords)
+    typedRight rfl rfl (by nocompiler_kernel) hy right
+    (preAtRight (fL := fnL) (fR := fnR) rfl (by decide +kernel) hp) hr oright rr
+  refine ⟨?_, separateImages (prof := prof) (dl := dom (eL+x) codeL.halfwords) (dr := dom (eR+y) codeR.halfwords)
+    (s := shiftPc x s) (u := shiftPc y (s.setPc eR)) (obs := obsOf cert) _protectL _protectR rfl ⟨_,_,runL,runR,agree⟩⟩
+  exact Core.TotalRefine.of_matched_runs (fun _ _ _ _ => Step.det)
+    (fun _ _ _ _ => Step.det) runL runR agree

@@ -1,7 +1,7 @@
 # fp_vdot_l.s:dotf as clang -O2 -fno-fast-math vectorizes it (CMSIS-DSP's arm_dot_prod_f32): the
 # .2s accumulator initialised from a constant pool (+0, -0) in .rodata, its lanes added (faddp)
-# before the scalar remainder. The pool's words are read from the linked image and assumed
-# (`rodata_zeros`, listed in the report's assumptions). dotpoolbad: the pool holds (+0, 1.0).
+# before the scalar remainder. No entry-memory hypothesis is inferred
+# from the pool contents. dotpoolbad: the pool holds (+0, 1.0).
 	.section .rodata.cst8,"aM",@progbits,8
 	.p2align 3
 .LP0:

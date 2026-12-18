@@ -118,6 +118,15 @@ theorem unzip_text (l0 : Arm64.State) (m : Arm64.Memory) (h : Hyps (Reached l0))
   ⟨fun _ run => (prog_relSim _ (Reached.closed l0) h).match_finished_run (rel_start hpc hm) run,
    (prog_relSim _ (Reached.closed l0) h).condTotalRefine detR (rel_start hpc hm)⟩
 
+/-- Reuse the region proofs and checked shared code for total refinement of
+the execution from `main` to the first exit from `.text`. The original
+execution must be total up to that boundary. -/
+theorem unzip_text_total (l0 : Arm64.State) (m : Arm64.Memory)
+    (h : Hyps (Reached l0)) (hpc : l0.pc = 0x21b404#64) (hm : MemZ Zc l0.mem m)
+    (original : Exec SW inL (fun _ => True) l0) :
+    TotalRefine SW SWR inL inR (Rel (Reached l0)) l0 { l0 with mem := m } :=
+  ((unzip_text l0 m h hpc hm).2).totalRefine original
+
 /-- At a related end outside `.text`, the two states are the same but x9, x10 and crc32's
     bytes. -/
 theorem rel_out {G : Arm64.State → Prop} {l r : Arm64.State} (h : Rel G l r) (ho : inText l.pc = false) :

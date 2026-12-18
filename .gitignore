@@ -1,3 +1,11 @@
+# Tex
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.out
+
 # Custom
 workspace/
 

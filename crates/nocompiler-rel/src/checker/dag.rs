@@ -177,7 +177,7 @@ pub(crate) fn rule_infos(lemmas: &[rules::Lemma]) -> Result<Vec<RuleInfo>, Strin
 }
 
 /// Try each tactic of AUTO_TACTICS on a lemma (REL_LEMMA_SECS seconds each, default 300): the
-/// theorem's text and the tactic, or the reasons.
+/// compiled module import and the tactic, or the reasons.
 pub(crate) fn auto_lemma(
     name: &str,
     prop: &str,
@@ -191,6 +191,7 @@ pub(crate) fn auto_lemma(
         AxiomPolicy::Native(&["bv_decide"]),
         &format!("lemma_{name}"),
         tmp,
+        true,
     )
 }
 
@@ -205,7 +206,7 @@ pub(crate) const GOAL_TACTICS: [(&str, &str); 2] = [
 ];
 
 /// Try each tactic on `theorem : prop` (REL_LEMMA_SECS seconds each, default 300): the
-/// theorem's text and the tactic, or the reasons.
+/// compiled module import and the tactic, or the reasons.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn auto_prove(
     theorem: &str,
@@ -215,6 +216,7 @@ pub(crate) fn auto_prove(
     policy: AxiomPolicy<'static>,
     stem: &str,
     tmp: &Path,
+    compiled: bool,
 ) -> Result<Result<(String, String), Vec<String>>, String> {
     let secs: u64 = env_or("REL_LEMMA_SECS", "300").parse().unwrap_or(300);
     let mut why = Vec::new();
@@ -233,7 +235,23 @@ pub(crate) fn auto_prove(
             &f,
             &evidence.module(&format!("{}\n{opens}\n\n{thm}", imports.join("\n"))),
         )?;
-        let lr = run_lean(&f, false, Some(secs));
+        let lr = if compiled {
+            let object = f.with_extension("olean");
+            let mut root = std::ffi::OsString::from("--root=");
+            root.push(tmp);
+            run_lean_with_extra(
+                &f,
+                false,
+                Some(secs),
+                false,
+                lean_runtime::Extra {
+                    lean_args: vec![root, "-o".into(), object.into_os_string()],
+                    lean_path: None,
+                },
+            )
+        } else {
+            run_lean(&f, false, Some(secs))
+        };
         let errs: Vec<&str> = lr
             .out
             .lines()
@@ -245,7 +263,12 @@ pub(crate) fn auto_prove(
             .map(|a| evidence.policy.unexpected(a))
             .unwrap_or_default();
         if evidence.accepts(&lr, axs.as_deref()) && errs.is_empty() && !lr.out.contains("sorry") {
-            return Ok(Ok((thm, tname.to_string())));
+            let proof = if compiled {
+                format!("import {stem}_{tname}")
+            } else {
+                thm
+            };
+            return Ok(Ok((proof, tname.to_string())));
         }
         let reason =
             if lr.completion == Completion::Timeout || lr.rc == 143 && lr.secs >= secs as f64 {
@@ -256,7 +279,7 @@ pub(crate) fn auto_prove(
             } else if !bad.is_empty() {
                 format!("axioms {bad:?}")
             } else {
-                format!("exit {}", lr.rc)
+                lr.diagnostic().chars().take(160).collect()
             };
         why.push(format!("{tname}: {reason}"));
     }
@@ -300,34 +323,6 @@ pub(crate) fn write_slots(
     }
     write(&f, &parts.join("\n"))?;
     Ok(f)
-}
-
-/// The lemmas' named Lean proofs: imports, the text stating each as `RelLemma.NAME`, the names.
-pub(crate) fn lemma_proofs(
-    lemmas: &[rules::Lemma],
-) -> Result<(Vec<String>, String, Vec<String>), String> {
-    let Some(text) = rules::lean_check_file(lemmas)? else {
-        return Ok((vec![], String::new(), vec![]));
-    };
-    let imports = text
-        .lines()
-        .filter(|l| l.starts_with("import "))
-        .map(String::from)
-        .collect();
-    let body = text
-        .lines()
-        .filter(|l| !l.starts_with("import ") && !l.starts_with("#print axioms"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let names = text
-        .lines()
-        .filter_map(|l| {
-            l.strip_prefix("theorem RelLemma.")
-                .and_then(|r| r.split_once(" :"))
-                .map(|(n, _)| n.to_string())
-        })
-        .collect();
-    Ok((imports, body, names))
 }
 
 /// A Lean proof that each rule is valid, from its lemma's theorem `RelLemma.NAME`.
@@ -393,10 +388,21 @@ pub(crate) fn check_dagn(
     };
     let rs = rule_infos(&lemmas)?;
     let proofs = if rs.iter().any(|r| r.named) {
-        lemma_proofs(&lemmas)?
+        rules::audit_rules(false, &lemmas, &crate::equivalence::lean_dir(), tmp)?;
+        (
+            vec!["import NcCheck.Proof".to_string()],
+            String::new(),
+            lemmas
+                .iter()
+                .filter(|l| l.proof.is_some())
+                .map(|l| l.name.clone())
+                .collect::<Vec<_>>(),
+        )
     } else {
         (vec![], String::new(), vec![])
     };
+    let module_root = tmp.join("hand");
+    std::fs::create_dir_all(&module_root).map_err(|e| e.to_string())?;
     let mut auto = Vec::new();
     let mut open = Vec::new();
     let mut how = Map::new();
@@ -405,7 +411,7 @@ pub(crate) fn check_dagn(
             how.insert(ri.name.clone(), json!("named Lean proof"));
             continue;
         }
-        match auto_lemma(&ri.name, &ri.prop, tmp)? {
+        match auto_lemma(&ri.name, &ri.prop, &module_root)? {
             Ok((thm, tac)) => {
                 auto.push(thm);
                 how.insert(ri.name.clone(), json!(tac));
@@ -433,20 +439,12 @@ pub(crate) fn check_dagn(
         if theorem && !rs.is_empty() {
             // the lemmas' proofs go before RelCheck's namespace; their imports at the top
             let mut imps: Vec<String> = Vec::new();
-            for i in proofs.0.iter().cloned().chain(if auto.is_empty() {
-                vec![]
-            } else {
-                LEMMA_IMPORTS.map(String::from).to_vec()
-            }) {
-                if !imps.contains(&i) && !head.contains(&i) {
+            for i in proofs.0.iter().cloned().chain(auto.iter().cloned()) {
+                if !imps.contains(&i) && !head.lines().any(|line| line == i) {
                     imps.push(i);
                 }
             }
-            let text = format!(
-                "{}\n\nopen NoCompiler NoCompiler.ISA.RV64\n\n{}",
-                proofs.1,
-                auto.join("\n")
-            );
+            let text = &proofs.1;
             head = imps.join("\n")
                 + "\n"
                 + &head.replacen(
@@ -497,7 +495,16 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
             policy: AxiomPolicy::Native(&["native_decide", "bv_decide"]),
         };
         write(&f, &evidence.module(&body))?;
-        let lr = run_lean(&f, true, Some(safe_secs()));
+        let lr = run_lean_with_extra(
+            &f,
+            true,
+            Some(safe_secs()),
+            false,
+            lean_runtime::Extra {
+                lean_path: Some(module_root.clone()),
+                ..Default::default()
+            },
+        );
         let errs = errors(&lr.out);
         res.insert("safe_seconds".into(), json!(lr.secs));
         let axs = evidence.report(&lr);
@@ -536,7 +543,16 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
     }
     let f = tmp.join("DagN.lean");
     write(&f, &body)?;
-    let lr = run_lean(&f, true, None);
+    let lr = run_lean_with_extra(
+        &f,
+        true,
+        None,
+        false,
+        lean_runtime::Extra {
+            lean_path: Some(module_root.clone()),
+            ..Default::default()
+        },
+    );
     let errs = errors(&lr.out);
     res.insert("dagn_seconds".into(), json!(lr.secs));
     res.insert("dagn_inputs".into(), json!(ins.len()));
@@ -595,4 +611,35 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
         return Ok(Some("accepted"));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod compiled_lemma_tests {
+    use super::*;
+
+    #[test]
+    fn successful_auto_lemma_is_importable() {
+        if std::env::var_os("NOCOMPILER_LEAN_TESTS").as_deref() != Some("1".as_ref()) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (import, _) = auto_lemma("commute", "∀ x y : BitVec 8, x + y = y + x", tmp.path())
+            .unwrap()
+            .unwrap();
+        let named = tmp.path().join("NcCheck/Proof.lean");
+        std::fs::create_dir_all(named.parent().unwrap()).unwrap();
+        write(&named, "theorem named : True := trivial\n").unwrap();
+        let run = run_lean_in(&named, tmp.path(), Some(&named.with_extension("olean")));
+        assert!(run.success(), "{}", run.diagnostic());
+        let consumer = tmp.path().join("Consumer.lean");
+        write(
+            &consumer,
+            &format!(
+                "{import}\nimport NcCheck.Proof\nexample := RelLemma.commute\nexample := named\n"
+            ),
+        )
+        .unwrap();
+        let run = run_lean_in(&consumer, tmp.path(), None);
+        assert!(run.success(), "{}", run.diagnostic());
+    }
 }

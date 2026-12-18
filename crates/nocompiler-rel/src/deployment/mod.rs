@@ -15,4 +15,6 @@ pub(crate) mod elf;
 pub mod image;
 pub mod inplace_multi;
 pub mod placed;
+pub(crate) mod relocatable;
 pub mod replacement;
+pub(crate) mod typed_image;

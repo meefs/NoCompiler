@@ -595,6 +595,13 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
             let s1 := s.setReg rd res
             let s2 := if sf then s1.setNZCV res.msb (res == 0#32) cout ovf else s1
             some (finish s2)
+        | .adcImm rd rn imm sf =>
+          if rd == NoCompiler.ISA.Armv7EM.Reg4.pc then none
+          else
+            let (res, cout, ovf) := addWithCarry (s.reg rn) imm s.flagC
+            let s1 := s.setReg rd res
+            let s2 := if sf then s1.setNZCV res.msb (res == 0#32) cout ovf else s1
+            some (finish s2)
         | .adcReg rd rn rm sh amt sf sup _ =>
           if rd == NoCompiler.ISA.Armv7EM.Reg4.pc then none
           else

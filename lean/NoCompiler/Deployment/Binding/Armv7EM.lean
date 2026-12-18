@@ -75,4 +75,19 @@ theorem thumbBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Addr32 → B
   simp only [thumbBind, Bool.and_eq_true, Bool.not_eq_true'] at ok
   exact ⟨thumbBytes_loaded (bindCheck_sound ok.2 h) hb, ok.1⟩
 
+/-- Binding checks the bytes at the ELF virtual address once. A different
+runtime base changes the fetch address, leaving those halfwords unchanged. -/
+theorem thumbBind_rebase {img : Image} {L lb : Nat} {c dst : Code} {m : Addr32 → Byte}
+    (ok : thumbBind img L c = true) (h : Holds img lb m)
+    (same : dst.halfwords = c.halfwords)
+    (base : dst.base = BitVec.ofNat 32 (lb + L)) (even : dst.base.getLsbD 0 = false) :
+    dst.Loaded m := by
+  have bytes : thumbBytes L dst = thumbBytes L c := by
+    unfold thumbBytes
+    rw [same]
+  have bound : thumbBind img L dst = true := by
+    simp only [thumbBind, Bool.and_eq_true] at ok ⊢
+    exact ⟨by rw [even]; rfl, bytes.symm ▸ ok.2⟩
+  exact (thumbBind_loaded bound h base).1
+
 end NoCompiler.Deployment.Binding

@@ -115,11 +115,13 @@ fn code_def(name: &str, s: &Side) -> String {
             let ns = side_ns(s, ns);
             let ws: Vec<String> = s.words.iter().map(|w| format!("0x{w:08x}#32")).collect();
             format!(
-                "open {ns} in\ndef sig{name} : Typed.Sig := sig_{id}\nopen {ns} in\ndef fn{name} : ISA.AArch64.Typed.Fn := fn_{id}\n\
+                "open {ns} in\ndef sig{name} : Typed.Sig := sig_{id}\nopen {ns} in\ndef fn{name} : ISA.AArch64.Typed.Fn := {{ fn_{id} with entry := 0x{entry:x}#64, size := {count} }}\n\
                  def code{name} : Code := ⟨0x{:x}#64, #[{}]⟩\n\
                  def D{name} : Dom := [(fn{name}.entry, 4 * fn{name}.size)]\ndef e{name} : Word := fn{name}.entry\n",
                 s.base,
-                ws.join(", ")
+                ws.join(", "),
+                entry = s.entry,
+                count = s.size / 4
             )
         }
         None => {
@@ -354,6 +356,27 @@ fn with_same_dom(head: &str, same: &[u64]) -> String {
     out
 }
 
+// The type checker supplies the same permission-bounded execution evidence
+// for exact and approximate observations.
+fn typed_total(obs: &str, right: &str) -> String {
+    format!(
+        "Core.TotalRefine
+      (ISA.AArch64.Step codeL ((ISA.AArch64.Typed.Sig.spec sigL T).perm a s))
+      (ISA.AArch64.Step codeR ((ISA.AArch64.Typed.Sig.spec sigR T).perm {right} (s.setPC eR)))
+      (ISA.AArch64.InD DL) (ISA.AArch64.InD DR)
+      ({obs}) s (s.setPC eR)"
+    )
+}
+
+fn typed_finish(right: &str, pre: &str) -> String {
+    format!(
+        "have xl := ISA.AArch64.Typed.Fn.check_sound fnL codeL T chkL rfl rfl a s heL hpL hmL hkL
+  have xr := ISA.AArch64.Typed.Fn.check_sound fnR codeR T chkR rfl rfl {right} (s.setPC eR) heR
+    {pre} hmR hkR
+  exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2, ISA.AArch64.Rel.typedRefinement xl xr h.2.2.2⟩"
+    )
+}
+
 /// Stage 2: the theorem. `Ok(true)` when proved with acceptable axioms.
 #[allow(clippy::too_many_arguments)]
 fn prove_cert(
@@ -505,6 +528,9 @@ fn prove_cert(
              theorem partial_equiv : ISA.AArch64.Rel.PartialEquiv codeL DL eL codeR DR eR {pre_t}\n    \
              (ISA.AArch64.Rel.obsOf cert) := ISA.AArch64.Rel.checkB_sound_nolinks rel_ok links_ok\n"
         );
+    } else if frame.is_none() && !uni {
+        thms += &format!("@[irreducible] def cert : Cert := {cert}\n\n");
+        thms += &crate::equivalence::path::Path::linked(crate::certificate::Target::Aarch64, hand);
     } else {
         thms += &format!(
             "@[irreducible] def cert : Cert := {cert}\n\n\
@@ -515,7 +541,11 @@ fn prove_cert(
     }
     if typed(l, r) {
         let dec = "nocompiler_kernel";
-        let (uni_thms, total, total_left) = if uni {
+        let exact = "(ISA.AArch64.Rel.obsOf cert).Eq s";
+        let both = typed_total(exact, "b");
+        let left = typed_total(exact, "a");
+        let finish = typed_finish("b", "hpR");
+        let (uni_thms, total) = if uni {
             (
                 format!(
                     "theorem uni_ok : ISA.AArch64.Rel.uniOkWith fnL fnR cert = true := by {dec}
@@ -525,16 +555,14 @@ theorem leafR : ISA.AArch64.Rel.typedLeafOk fnR codeR = true := by {dec}
                 ),
                 "ISA.AArch64.Rel.equiv_of_sigU leafL leafR rfl rfl partial_equiv uni_ok pre_ok outs_ok s a b heL hpL
     hmL heR hpR hmR hkL hkR",
-                "ISA.AArch64.Rel.equiv_of_sigU_left leafL leafR rfl rfl partial_equiv uni_ok pre_ok outs_ok weaker_ok
-    s a heL hpL hmL heR hkL hkR",
+
             )
         } else {
             (
                 String::new(),
                 "ISA.AArch64.Rel.equiv_of_sig (ISA.AArch64.Typed.Fn.check_sound fnL codeL T chkL) (ISA.AArch64.Typed.Fn.check_sound fnR codeR T chkR)
     partial_equiv pre_ok outs_ok s a b heL hpL hmL heR hpR hmR hkL hkR",
-                "ISA.AArch64.Rel.equiv_of_sig_left (ISA.AArch64.Typed.Fn.check_sound fnL codeL T chkL) (ISA.AArch64.Typed.Fn.check_sound fnR codeR T chkR)
-    partial_equiv pre_ok outs_ok weaker_ok s a heL hpL hmL heR hkL hkR",
+
             )
         };
         thms += &format!(
@@ -556,8 +584,10 @@ theorem total_equiv (T : Typed.TokEnv) (s : Arm64.State) (a b : Logic.Val × Typ
     (∀ sL, ISA.AArch64.Rel.Run codeL DL s sL → (ISA.AArch64.Typed.Sig.spec sigL T).Done a s sL) ∧
     (∀ sR, ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR → (ISA.AArch64.Typed.Sig.spec sigR T).Done b (s.setPC eR) sR) ∧
     (∀ sL sR, ISA.AArch64.Rel.Run codeL DL s sL → ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR →
-      (ISA.AArch64.Rel.obsOf cert).Eq s sL sR) :=
-  {total}
+      (ISA.AArch64.Rel.obsOf cert).Eq s sL sR) ∧
+    {both} := by
+  have h := {total}
+  {finish}
 "
         );
         if weaker {
@@ -575,8 +605,11 @@ theorem total_equiv_left (T : Typed.TokEnv) (s : Arm64.State) (a : Logic.Val × 
     (∀ sL, ISA.AArch64.Rel.Run codeL DL s sL → (ISA.AArch64.Typed.Sig.spec sigL T).Done a s sL) ∧
     (∀ sR, ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR → (ISA.AArch64.Typed.Sig.spec sigR T).Done a (s.setPC eR) sR) ∧
     (∀ sL sR, ISA.AArch64.Rel.Run codeL DL s sL → ISA.AArch64.Rel.Run codeR DR (s.setPC eR) sR →
-      (ISA.AArch64.Rel.obsOf cert).Eq s sL sR) :=
-  {total_left}
+      (ISA.AArch64.Rel.obsOf cert).Eq s sL sR) ∧
+    {left} :=
+  total_equiv T s a a heL hpL hmL heR (ISA.AArch64.Rel.sigWeaker_sound weaker_ok hpL eR)
+    (ISA.AArch64.Rel.mapped_weaker weaker_ok hpL eR hmL) hkL
+    (ISA.AArch64.Rel.protected_weaker weaker_ok hpL eR hkR)
 "
             );
         }
@@ -588,12 +621,14 @@ theorem total_equiv_left (T : Typed.TokEnv) (s : Arm64.State) (a : Logic.Val × 
     } else {
         crate::equivalence::TOTAL_EQUIV
     };
-    // a native proof's hand-proved goals may use bv_decide
-    let policy = if hand && !o.kernel {
-        nocompiler_proof::axioms::AxiomPolicy::Native(&["native_decide", "bv_decide"])
-    } else {
-        crate::equivalence::relational_policy(o.kernel)
-    };
+    let (head, theorem) = crate::equivalence::typed_placement(
+        o,
+        nocompiler_format::relocatable::Isa::AArch64,
+        head,
+        &mut thms,
+        theorem,
+    )?;
+    let policy = crate::equivalence::path_policy(o.kernel, hand);
     let p = match split {
         Some((cert_def, each)) if !o.kernel => {
             // the head module: the definitions and the certificate; the others reopen `RelCheck`
@@ -617,6 +652,9 @@ theorem total_equiv_left (T : Typed.TokEnv) (s : Arm64.State) (a : Logic.Val × 
         }
     };
     let good = p.good;
+    if good && o.typed_images.is_some() {
+        res.insert("theorem".into(), json!(theorem));
+    }
     let hyps = same_hypotheses(cert);
     if !hyps.is_empty() {
         res.insert("hypotheses".into(), json!(hyps));
@@ -769,6 +807,315 @@ end RelCheck
     }
 }
 
+fn check_elf_hashes(l: &Side, r: &Side) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    for side in [l, r] {
+        let bytes = std::fs::read(&side.elf).map_err(|e| format!("{}: {e}", side.elf))?;
+        if format!("{:x}", Sha256::digest(bytes)) != side.elf_sha256 {
+            return Err(format!(
+                "{} changed during fixed-contract verification",
+                side.elf
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn image_bindings(l: &Side, r: &Side, tactic: &str) -> Result<String, String> {
+    let mut binding = String::new();
+    for (side, input) in [("L", l), ("R", r)] {
+        let path = std::path::absolute(&input.elf).map_err(|e| e.to_string())?;
+        let path = json!(path.to_str().ok_or("ELF path must be UTF-8")?);
+        let base = input.base;
+        binding += &format!(
+                "def bytes{side} : ByteArray := elf_file {path}
+def img{side} : ELF.Image.Image := (ELF.Image.parse bytes{side}).getD (ELF.Image.decode ByteArray.empty)
+theorem parsed{side} : ELF.Image.parse bytes{side} = some img{side} :=
+  Replacement.InPlace.parse_getD (by {tactic})
+theorem bound{side} : Binding.rvBind img{side} {base} code{side} = true := by {tactic}
+"
+            );
+    }
+    Ok(binding)
+}
+
+/// Use the same placement theorem as an imported object proof. The ordinary
+/// fixed checker works at the original virtual addresses, so its labels and
+/// certificate do not need any rebasing.
+fn linked_refinement(
+    l: &Side,
+    r: &Side,
+    tactic: &str,
+    claim: &str,
+    proof: &str,
+    window: bool,
+) -> Result<String, String> {
+    let binding = image_bindings(l, r, tactic)?;
+    let (a, b) = (l.base, r.base);
+    let fact = if window { "checked.1" } else { "checked" };
+    Ok(format!(
+        "open NoCompiler.Deployment NoCompiler.Deployment.Binding.AArch64Canonical
+{binding}
+theorem checked : {claim} := {proof}
+theorem contextual_refinement (lbL lbR : Nat) (mL mR : Arm64.Memory)
+    (hL : Binding.Holds imgL lbL (ISA.AArch64.Rel.view mL)) (xL : Binding.HoldsExec imgL lbL mL)
+    (hR : Binding.Holds imgR lbR (ISA.AArch64.Rel.view mR)) (xR : Binding.HoldsExec imgR lbR mR)
+    (aL : aligned (BitVec.ofNat 64 (lbL + {a})) 4)
+    (aR : aligned (BitVec.ofNat 64 (lbR + {b})) 4) :
+    ELF.Image.parse bytesL = some imgL ∧ ELF.Image.parse bytesR = some imgR ∧
+    ({claim}) ∧
+    Code.LoadedA ⟨BitVec.ofNat 64 (lbL + {a}), codeL.words⟩ mL ∧
+    Code.LoadedA ⟨BitVec.ofNat 64 (lbR + {b}), codeR.words⟩ mR ∧
+    LoadedRefinement codeL.words codeR.words (BitVec.ofNat 64 (lbL + {a}))
+      (BitVec.ofNat 64 (lbR + {b})) mL mR eL eR :=
+  ⟨parsedL, parsedR, checked,
+    linkRefinement (wl := codeL.words) (wr := codeR.words) (srcL := eL) (srcR := eR)
+      (by {tactic}) (by {tactic}) (by decide) (by decide) {fact}
+      (vaL := {a}) (vaR := {b}) (Bool.and_eq_true_iff.mp boundL).2
+      (Bool.and_eq_true_iff.mp boundR).2 hL xL hR xR aL aR⟩
+"
+    ))
+}
+
+fn bound_statement(
+    l: &Side,
+    r: &Side,
+    tactic: &str,
+    name: &str,
+    claim: &str,
+    proof: &str,
+) -> Result<String, String> {
+    let binding = image_bindings(l, r, tactic)?;
+    Ok(format!(
+        "open NoCompiler.Deployment\n{binding}
+theorem {name} (mL mR : Arm64.Memory)
+    (hL : Binding.Holds imgL 0 (ISA.AArch64.Rel.view mL)) (xL : Binding.HoldsExec imgL 0 mL)
+    (hR : Binding.Holds imgR 0 (ISA.AArch64.Rel.view mR)) (xR : Binding.HoldsExec imgR 0 mR) :
+    ELF.Image.parse bytesL = some imgL ∧ ELF.Image.parse bytesR = some imgR ∧
+    codeL.LoadedA mL ∧ codeR.LoadedA mR ∧
+      {claim} :=
+  ⟨parsedL, parsedR, Binding.a64Bind_loaded boundL hL xL (by decide),
+    Binding.a64Bind_loaded boundR hR xR (by decide),
+    {proof}⟩
+"
+    ))
+}
+
+fn prove_full_observations(
+    o: &Opts,
+    l: &Side,
+    r: &Side,
+    tmp: &Path,
+    res: &mut Map<String, Value>,
+) -> Result<u8, String> {
+    if typed(l, r) {
+        res.insert("verdict".into(), json!("cert-error"));
+        res.insert(
+            "error".into(),
+            json!("--full-observations currently proves partial equivalence of untyped code"),
+        );
+        return Ok(2);
+    }
+    // Replay the entire function, not a second slice theorem. This checks
+    // the actual prefix and all continuations under one fixed entry predicate.
+    let context = if o.contextual_region {
+        let resolve = || {
+            if o.bind_window && (l.entry != r.entry || l.size != r.size || l.size == 0) {
+                return Err("in-place windows must have identical nonempty bounds".to_owned());
+            }
+            let left = crate::deployment::image::enclosing_function(l)?;
+            let right = crate::deployment::image::enclosing_function(r)?;
+            if o.bind_window
+                && (left.func != right.func || left.entry != right.entry || left.size != right.size)
+            {
+                return Err("enclosing function symbols or bounds differ".to_owned());
+            }
+            Ok((left, right))
+        };
+        match resolve() {
+            Ok(pair) => Some(pair),
+            Err(error) => {
+                res.insert("verdict".into(), json!("cert-error"));
+                res.insert("error".into(), json!(error));
+                return Ok(2);
+            }
+        }
+    } else {
+        None
+    };
+    let window = (l.entry, l.entry + l.size);
+    let (l, r) = context.as_ref().map_or((l, r), |(a, b)| (a, b));
+    let given = o
+        .cert
+        .as_ref()
+        .map(std::fs::read_to_string)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let certificate = match crate::equivalence::path::certificate(
+        given.as_deref().unwrap_or_default(),
+        crate::certificate::Target::Aarch64,
+        true,
+        Some((&l.labels, &r.labels)),
+    ) {
+        Ok(cert) => cert,
+        Err(error) => {
+            res.insert("verdict".into(), json!("cert-error"));
+            res.insert("error".into(), json!(error));
+            return Ok(2);
+        }
+    };
+    let goals = crate::checker::general::load_goals(o, tmp)?;
+    if goals.iter().any(|g| !g.proof.proved()) {
+        res.insert("verdict".into(), json!("reject"));
+        res.insert(
+            "why".into(),
+            json!("unproved HandGoal for the fixed contract"),
+        );
+        return Ok(1);
+    }
+    let header = format!(
+        "import NoCompiler.Deployment.Binding.AArch64Canonical\nimport NoCompiler.Deployment.ELF.ImageZones\nimport NoCompiler.Deployment.Replacement.InPlace.L2\n{}",
+        header(l, r)
+    );
+    let header = if goals.is_empty() {
+        header
+    } else {
+        crate::checker::general::goals_head(&header, &goals)?
+    };
+    let tactic = if o.kernel {
+        "decide +kernel"
+    } else {
+        "native_decide"
+    };
+    let linked = crate::deployment::image::is_elf_pair(&o.left, &o.right);
+    let crate::equivalence::fixed::FixedProof {
+        declarations,
+        claim: relation,
+        term: checked,
+    } = crate::equivalence::fixed::prove(
+        "codeL DL eL codeR DR eR",
+        "cert",
+        !goals.is_empty(),
+        o.require_refinement,
+        tactic,
+    );
+    let proof_statement = if o.contextual_region {
+        if !linked {
+            return Err("contextual proof requires two ELF images".into());
+        }
+        let (lo, hi) = window;
+        let name = if o.require_refinement {
+            "contextual_refinement"
+        } else {
+            "contextual_equiv"
+        };
+        let (claim, derivation) = if o.bind_window {
+            (
+                format!(
+                    "{relation} ∧
+      imgL.entry = imgR.entry ∧ imgL.phdrs = imgR.phdrs ∧
+      ∀ a, ELF.Image.inZ [({lo}, {hi})] a = false →
+        imgL.byte a = imgR.byte a ∧ imgL.readable a = imgR.readable a ∧
+        imgL.writable a = imgR.writable a ∧ imgL.executable a = imgR.executable a"
+                ),
+                format!(
+                    "⟨{checked},
+      ELF.Image.Image.sameOutsideZ_inPlace (Z := [({lo}, {hi})]) (by {tactic})⟩"
+                ),
+            )
+        } else {
+            (relation, checked)
+        };
+        if o.require_refinement {
+            linked_refinement(l, r, tactic, &claim, &derivation, o.bind_window)?
+        } else {
+            bound_statement(l, r, tactic, name, &claim, &derivation)?
+        }
+    } else if linked {
+        bound_statement(l, r, tactic, "full_observations", &relation, &checked)?
+    } else {
+        format!("theorem full_observations : {relation} := {checked}\n")
+    };
+    let module = format!(
+        "{header}
+open NoCompiler.Deployment
+def cert : Cert := {certificate}
+{declarations}
+{proof_statement}
+end RelCheck\n"
+    );
+    let theorem = if o.require_refinement {
+        "RelCheck.contextual_refinement"
+    } else if o.contextual_region {
+        "RelCheck.contextual_equiv"
+    } else {
+        "RelCheck.full_observations"
+    };
+    let policy = if goals.is_empty() {
+        crate::equivalence::relational_policy(o.kernel)
+    } else if o.kernel {
+        nocompiler_proof::axioms::AxiomPolicy::Kernel
+    } else {
+        nocompiler_proof::axioms::AxiomPolicy::Native(&nocompiler_proof::axioms::NATIVE_KINDS)
+    };
+    let proof = crate::equivalence::prove_module(&module, theorem, policy, o.kernel, tmp, res)?;
+    if proof.good {
+        check_elf_hashes(l, r)?;
+        res.insert("theorem".into(), json!(theorem));
+        if linked {
+            res.insert(
+                "elf_binding".into(),
+                json!({"left": l.elf_sha256, "right": r.elf_sha256}),
+            );
+        }
+        if o.contextual_region {
+            res.insert(
+                "context".into(),
+                json!({
+                    "independent_load_biases":o.require_refinement,
+                    "separate_loaded_memories":o.require_refinement,
+                    "method":"whole-function-replay", "symbol":l.func,
+                    "function":[l.entry,l.entry+l.size], "window":[window.0,window.1],
+                    "candidate_symbol":r.func,"candidate_function":[r.entry,r.entry+r.size],
+                    "outside_window":if o.bind_window {"elf-image-agreement"} else {"unconstrained"}, "termination_verified":o.require_refinement,
+                    "symbol_bounds":"elf-symbol-table",
+                    "observation_point":"function-exit"
+                }),
+            );
+        }
+        let code_changed = l.words != r.words;
+        res.insert("code_changed".into(), json!(code_changed));
+        res.insert("fixed_contract_verified".into(), json!(linked));
+        res.insert(
+            "proof".into(),
+            json!(if o.require_refinement {
+                "total"
+            } else {
+                "partial"
+            }),
+        );
+        res.insert("termination_verified".into(), json!(o.require_refinement));
+        res.insert("verdict".into(), json!("accept"));
+        res.insert(
+            "observations".into(),
+            json!({
+                "general_registers": "all", "simd_register_bits": "all", "nzcv": "all", "memory_bytes": "all",
+                "fpsr": if o.require_refinement { "all" } else { "unobserved" },
+            }),
+        );
+        res.insert("input_contract".into(), json!("common-entry"));
+        res.insert("redistribution_verified".into(), json!(false));
+        Ok(0)
+    } else {
+        Ok(crate::equivalence::record_proof_failure(
+            res,
+            &proof.run,
+            proof.audit.as_deref(),
+        ))
+    }
+}
+
 pub fn general(
     o: &Opts,
     l: &Side,
@@ -779,6 +1126,12 @@ pub fn general(
     res: &mut Map<String, Value>,
 ) -> Result<u8, String> {
     res.insert("target".into(), json!("aarch64"));
+    if o.full_observations {
+        return prove_full_observations(o, l, r, tmp, res);
+    }
+    if o.approx.is_none() {
+        res.insert("simd_observations".into(), json!("unconstrained"));
+    }
     // a typed pair's zone is the larger `stack` of the signatures (the theorem requires
     // `zone ≤ max stack`, `outsOk`); an untyped pair's, without `--zone`, the larger frame
     let zone = if o.zone.is_some() || zone > 0 || typed(l, r) {
@@ -1044,7 +1397,7 @@ pub fn general(
             // decider; framed: `checkF`'s ISA and registers), its numbers and its first failure
             // printed (`REL stats`, `REL fail`)
             "why0.isNone".to_string()
-        } else if !typed(l, r) && !o.kernel && blocks.is_empty() {
+        } else if (!typed(l, r) || o.lemmas.is_some()) && !o.kernel && blocks.is_empty() {
             // goal mode: the logged check (`--goal-secs` watches it)
             format!(
                 "NoCompiler.Rel.Gen.checkWith ({isa}) (NoCompiler.ISA.RV64.Rel.logDec log (decH hand (refutesT X0.table X0.search))) ISA.AArch64.Rel.keep codeL DL eL codeR DR eR X0",
@@ -1258,7 +1611,8 @@ pub fn general(
     same.extend(selfs.iter().copied());
     // (with same-callee calls Stage 1 decides with `checkC` alone: the goal-log run is the plain
     // checker, which would run the listed callees' code instead)
-    let goal_mode = !typed(l, r) && !o.kernel && same.is_empty();
+    let goal_mode =
+        (!typed(l, r) || o.lemmas.is_some()) && !o.kernel && same.is_empty() && blocks.is_empty();
     let mut goals = load_goals_a64(o, goal_mode, tmp)?;
     let mk_head = |goals: &[GoalItem]| -> Result<String, String> {
         let mut base = with_same_dom(&header(l, r), &same);
@@ -1620,7 +1974,7 @@ end RelCheck
 }
 
 /// The `(goal …)` items of `--lemmas` for an AArch64 pair: goals only (rewrite lemmas are the
-/// RV64 shared graph's), for untyped pairs in native mode.
+/// RV64 shared graph's), for path proofs in native mode.
 fn load_goals_a64(o: &Opts, goal_mode: bool, tmp: &Path) -> Result<Vec<GoalItem>, String> {
     let Some(f) = &o.lemmas else {
         return Ok(vec![]);
@@ -1632,7 +1986,10 @@ fn load_goals_a64(o: &Opts, goal_mode: bool, tmp: &Path) -> Result<Vec<GoalItem>
         ));
     }
     if !goal_mode {
-        return Err("--lemmas on AArch64: goals need an untyped pair in native mode".into());
+        return Err(
+            "--lemmas on AArch64: goals need a native path proof without calls or reorder blocks"
+                .into(),
+        );
     }
     load_goals(o, tmp)
 }

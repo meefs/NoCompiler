@@ -177,10 +177,10 @@ private def flowValue (q : FlowSide) (op : NoCompiler.ISA.AArch64.Lowering.Value
   | [dst] => (valueTerm q op srcs).bind (flowWrite q dst)
   | _ => none
 
-private def laneAddress (a : Tm) (offset : Nat) : Tm :=
+def laneAddress (a : Tm) (offset : Nat) : Tm :=
   nf (.rop .add a (.lit (BitVec.ofNat 64 offset)))
 
-private def storeLanes (mem a : Tm) (e : Nat) (f : Nat → Tm) : Nat → Tm
+def storeLanes (mem a : Tm) (e : Nat) (f : Nat → Tm) : Nat → Tm
   | 0 => mem
   | k + 1 => .st (e / 8) (storeLanes mem a e f k) (laneAddress a (k * (e / 8))) (f k)
 
@@ -663,11 +663,11 @@ private theorem mulElem_sound {ρ : Env} {q : FlowSide} {m : MState 64 NoCompile
   have restored := rep_pc covered q.side.pc m.pc h.1.1
   exact ⟨restored, h.2⟩
 
-private theorem laneAddress_W (ρ : Env) (ea : Tm) (k : Nat) : (laneAddress ea k).W ρ = ea.W ρ + BitVec.ofNat 64 k := by
+theorem laneAddress_W (ρ : Env) (ea : Tm) (k : Nat) : (laneAddress ea k).W ρ = ea.W ρ + BitVec.ofNat 64 k := by
   simp [laneAddress, nf_W, Tm.W_rop, evalR, Tm.W_lit]
 
 /-- The memory after the stores of lanes `0 … K-1`. -/
-private theorem storeLanes_sound {ρ : Env} {M ea : Tm} {e : Nat} (he : okE e = true) {f : Nat → Tm}
+theorem storeLanes_sound {ρ : Env} {M ea : Tm} {e : Nat} (he : okE e = true) {f : Nat → Tm}
     {V : BitVec 128} : ∀ K, K * (e / 8) ≤ 16 → (∀ j, j < K → (f j).W ρ = laneN V e j) →
     (storeLanes M ea e f K).M ρ = writeLE (M.M ρ) (ea.W ρ) V.toNat (K * (e / 8)) := by
   obtain ⟨he8, hb⟩ := okE_bytes he

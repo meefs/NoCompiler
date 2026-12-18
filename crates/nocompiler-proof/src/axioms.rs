@@ -203,11 +203,31 @@ impl Evidence<'_> {
 /// Check a generated module and return the named theorem's audited axioms, accepted by the
 /// selected proof mode ([`AxiomPolicy::configured`]).
 pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec<String>, String> {
+    run_lean_with_limits(lean_dir, module_text, theorem, Limits::default())
+}
+
+pub fn run_lean_with_limits(
+    lean_dir: &Path,
+    module_text: &str,
+    theorem: &str,
+    limits: Limits<'_>,
+) -> Result<Vec<String>, String> {
+    run_lean_with_imports(lean_dir, module_text, theorem, limits, None)
+}
+
+/// Audit a theorem using a private directory of trusted compiled dependencies.
+pub fn run_lean_with_imports(
+    lean_dir: &Path,
+    module_text: &str,
+    theorem: &str,
+    limits: Limits<'_>,
+    imports: Option<&Path>,
+) -> Result<Vec<String>, String> {
     let evidence = Evidence {
         theorem,
         policy: AxiomPolicy::configured(),
     };
-    let job = run_module(lean_dir, &evidence.module(module_text))?;
+    let job = run_module_with_limits(lean_dir, &evidence.module(module_text), limits, imports)?;
     let axioms = evidence
         .report(&job)
         .ok_or_else(|| format!("no valid axiom report for {theorem}"))?;
@@ -222,11 +242,29 @@ pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec
 }
 
 pub fn run_module(lean_dir: &Path, source: &str) -> Result<Run, String> {
+    run_module_with_limits(lean_dir, source, Limits::default(), None)
+}
+
+fn run_module_with_limits(
+    lean_dir: &Path,
+    source: &str,
+    limits: Limits<'_>,
+    imports: Option<&Path>,
+) -> Result<Run, String> {
     let temp = lean_runtime::workspace("nocompiler-proof-", None)
         .map_err(|e| format!("Lean workspace: {e}"))?;
     let file = temp.path().join("Proof.lean");
     std::fs::write(&file, source).map_err(|e| format!("{}: {e}", file.display()))?;
-    let job = lean_runtime::run(lean_dir, &file, Mode::Env, Limits::default());
+    let job = lean_runtime::run_with(
+        lean_dir,
+        &file,
+        Mode::Env,
+        limits,
+        &lean_runtime::Extra {
+            lean_path: imports.map(Path::to_owned),
+            ..Default::default()
+        },
+    );
     if !job.success() {
         let diagnostic = job.diagnostic();
         return Err(if diagnostic.is_empty() {

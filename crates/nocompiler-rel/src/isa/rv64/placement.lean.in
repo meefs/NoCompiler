@@ -1,0 +1,27 @@
+
+open NoCompiler.Deployment.Binding.RV64Canonical
+theorem placed_refinement (T : Typed.TokEnv) (s : State) (a : Logic.Val × Typed.TokFp)
+    (left : Entry DL eL s) (hp : fnL.sig.Pre T a.1 a.2 s) (right : Entry DR eR (s.setPc eR))
+    (x y : Word) (hx : aligned x 4) (hy : aligned y 4)
+    (ol : ¬ (dom (eL+x) codeL.words).mem (s.reg Reg.ra))
+    (oright : ¬ (dom (eR+y) codeR.words).mem (s.reg Reg.ra)) :
+    bindsL = true ∧ bindsR = true ∧
+    Core.TotalRefine (Step ⟨eL+x,codeL.words⟩ ((fnL.sig.spec T).perm a s)) (Step ⟨eR+y,codeR.words⟩ ((fnR.sig.spec T).perm a (s.setPc eR)))
+      (inRun (dom (eL+x) codeL.words)) (inRun (dom (eR+y) codeR.words))
+      (cert.obs.Eq s) (Mixed.shiftPc x s) (Mixed.shiftPc y (s.setPc eR)) := by
+  refine ⟨by nocompiler_kernel, by nocompiler_kernel, ?_⟩
+  have pair := total_equiv_left T s a left hp right
+  obtain ⟨l,rl⟩ := runPerm (ISA.RV64.Typed.Fn.check_sound_leaf fnL codeL T chkL rfl (by decide) a s left hp)
+  obtain ⟨r,rr⟩ := runPerm (ISA.RV64.Typed.Fn.check_sound_leaf fnR codeR T chkR rfl (by decide) a _ right
+    (sigWeaker_sound weaker_ok hp eR))
+  have okL : checkedReturns codeL.words = true := by nocompiler_kernel
+  have okR : checkedReturns codeR.words = true := by nocompiler_kernel
+  have il : (dom eL codeL.words).mem s.pc := by rw [left.pc]; decide +kernel
+  have ir : (dom eR codeR.words).mem eR := by decide +kernel
+  have runL := returningRunPerm (base := eL) (s := s) rfl hx okL left.ret ol left.retAligned il left.live rl
+  have runR := returningRunPerm (base := eR) (s := s.setPc eR) rfl hy okR right.ret oright
+    right.retAligned ir right.live rr
+  exact Core.TotalRefine.of_matched_runs (returnsDet _ okL) (returnsDet _ okR)
+    runL runR (pair.2.2.2 l r
+      (Run.ofCore (rl.liftStep (Step.mono (Machine.Perm.le_top _))))
+      (Run.ofCore (rr.liftStep (Step.mono (Machine.Perm.le_top _)))))

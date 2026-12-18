@@ -24,6 +24,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
     {S : Ty} {s : State} {ι : Val} {k : Nat} {i : Instr}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0))
+    (hD : Machine.Dom.sub [(f.entry,f.byteSize)] D)
     (hcall : f.CalleesWith prof c D E.T resolved)
     (hk : k < f.size) (hpc : s.pc = f.pcOf k) (hd : InD D s)
     (hi : c.instr s.pc = some i)
@@ -56,9 +57,13 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
       | some body =>
         simp [hl, hb] at hc
         exact NoCompiler.ISA.Armv7EM.Typed.Fn.ValueFlow.checkExecuted_sound (prof := prof) sf he hpre h hpc hnoPc hcond hjProf hl hb hc
+  have taken : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false := by
+    cases hIn : s.inITBlock
+    · rfl
+    · simp [hcond hIn]
   have linearStep {j : Instr} (hj : c.instr s.pc = some j)
       (hjProf : prof.allowsFeature j.feature = true)
-      (hc : f.checkLinear k S j = true) :
+      (localPc : returnOp j = false) (hc : f.checkLinear k S j = true) :
       PointProgressWith prof c f E D resolved (k, ι) s := by
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ := loweredStep hjProf hc
     obtain ⟨hleft, hedge⟩ := Bool.and_eq_true_iff.mp hpost
@@ -66,15 +71,15 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
     have hretFalse : q.returning = false := by simpa only [Bool.not_eq_true'] using hnotRet
     have hpcNext : s'.pc = f.pcOf (k + 1) := by
       simpa [hretFalse, eq_of_beq hnextPc] using hpc'
-    exact step_to_edge sf he hpre hk hd (.exec hd.2 hj hok hex) hpcNext hnext hlow hedge
+    exact step_to_edge sf he hpre hk hd (.exec hd.2 hj hok hex) hD (by simp [exitsAt,taken,hj,localPc]) hpcNext hnext hlow hedge
   have returnStep {j : Instr} (hj : c.instr s.pc = some j)
       (hjProf : prof.allowsFeature j.feature = true)
-      (hc : f.checkReturn k S j = true) :
+      (exitPc : returnOp j = true) (hc : f.checkReturn k S j = true) :
       PointProgressWith prof c f E D resolved (k, ι) s := by
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, _, hpost⟩ := loweredStep hjProf hc
     obtain ⟨hleft, hretOk⟩ := Bool.and_eq_true_iff.mp hpost
     obtain ⟨hret, hit⟩ := Bool.and_eq_true_iff.mp hleft
-    exact step_to_ret sf he hpre hd (.exec hd.2 hj hok hex) (by simpa [hret] using hpc')
+    exact step_to_ret sf he hpre hd (.exec hd.2 hj hok hex) (by simp [exitsAt,taken,hj,exitPc]) (by simpa [hret] using hpc')
       (hnext.it.trans (eq_of_beq hit)) hnext hretOk
   have callStep {j : Instr} (hj : c.instr s.pc = some j)
       (hjProf : prof.allowsFeature j.feature = true)
@@ -103,7 +108,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
         exact .call (applyCall_parts sf he hpre hprot hcall hk hm hd
           (.exec hd.2 hj hok hex) h htgt hlink hnext.it hnext.live hmem hregs happ hedge)
   by_cases hlinear : NoCompiler.ISA.Armv7EM.Typed.Fn.linearTransfer i = true
-  · exact linearStep hi hprof (by simpa only [NoCompiler.ISA.Armv7EM.Typed.Fn.stepBody, hlinear, ↓reduceIte] using hstep)
+  · exact linearStep hi hprof (by cases i <;> simp_all only [Fn.linearTransfer,returnOp,Bool.not_eq_true',Bool.false_eq_true]) (by simpa only [NoCompiler.ISA.Armv7EM.Typed.Fn.stepBody, hlinear, ↓reduceIte] using hstep)
   simp only [NoCompiler.ISA.Armv7EM.Typed.Fn.stepBody, hlinear] at hstep
   cases i with
   | nop | it =>
@@ -112,9 +117,9 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
     obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
     have hpc' : q.pc = f.pcOf (k + 1) := beq_iff_eq.mp hnext
     rw [hpc'] at hex
-    exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
+    exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hD (by simp [exitsAt,hi,returnOp]) rfl
       (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
-  | pop | ldm => exact returnStep hi hprof hstep
+  | pop | ldm => exact returnStep hi hprof (by simpa [Fn.linearTransfer, returnOp] using hlinear) hstep
   | b =>
     dsimp only at hstep
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ := loweredStep hprof hstep
@@ -130,7 +135,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
       have hretFalse : q.returning = false := by simpa only [Bool.not_eq_true'] using hnotRet
       have hpcNext : s'.pc = f.pcOf k' := by
         simpa [hretFalse, htarget] using hpc'
-      exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hpcNext hnext hlow hedge
+      exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hD (by simp [exitsAt,hi,returnOp]) hpcNext hnext hlow hedge
   | bCond cond imm wd =>
     dsimp only at hstep
     by_cases hIn : ((S.it.toNat &&& 0xF) != 0) = true
@@ -172,7 +177,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
           have hnoPcSt : ∀ p ∈ (match S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond true) with
               | some p => S.addFacts [p] | none => S).regs, p.1 ≠ NoCompiler.ISA.Armv7EM.Reg4.pc := by
             cases S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond true) <;> exact hnoPc
-          exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) htgtEq.symm
+          exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hD (by simp [exitsAt,hi,returnOp]) htgtEq.symm
             (hSt.setPc_it hnoPcSt q.pc q.it) (fun _ _ => rfl) hpost
     | false =>
       have hSf : Holds f E (match S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond false) with
@@ -196,7 +201,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
         have hnoPcSf : ∀ p ∈ (match S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond false) with
             | some p => S.addFacts [p] | none => S).regs, p.1 ≠ NoCompiler.ISA.Armv7EM.Reg4.pc := by
           cases S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond false) <;> exact hnoPc
-        exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) (eq_of_beq hnext)
+        exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hD (by simp [exitsAt,hi,returnOp]) (eq_of_beq hnext)
           (hSf.setPc_it hnoPcSf q.pc q.it) (fun _ _ => rfl) hedge
   | cbz nz rn imm =>
     dsimp only at hstep
@@ -285,7 +290,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
             exact eq_of_beq hp
           have hnoPcSt : ∀ p ∈ (match fPair.1 with | some p => S.addFacts [p] | none => S).regs, p.1 ≠ NoCompiler.ISA.Armv7EM.Reg4.pc := by
             cases fPair.1 <;> exact hnoPc
-          exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) htgtEq.symm
+          exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hD (by simp [exitsAt,hi,returnOp]) htgtEq.symm
             (hSt.setPc_it hnoPcSt q.pc q.it) (fun _ _ => rfl) hpost
     | false =>
       have hSf : Holds f E (match fPair.2 with | some p => S.addFacts [p] | none => S) s ι := by
@@ -308,11 +313,11 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
         obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
         have hnoPcSf : ∀ p ∈ (match fPair.2 with | some p => S.addFacts [p] | none => S).regs, p.1 ≠ NoCompiler.ISA.Armv7EM.Reg4.pc := by
           cases fPair.2 <;> exact hnoPc
-        exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) (eq_of_beq hnext)
+        exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hD (by simp [exitsAt,hi,returnOp]) (eq_of_beq hnext)
           (hSf.setPc_it hnoPcSf q.pc q.it) (fun _ _ => rfl) hedge
   | bl imm => exact callStep hi hprof hill hw (.inl ⟨imm, rfl⟩) hstep
   | blx rm => exact callStep hi hprof hill hw (.inr ⟨rm, rfl⟩) hstep
-  | bx => exact returnStep hi hprof hstep
+  | bx => exact returnStep hi hprof rfl hstep
   | _ => cases hstep
 
 set_option maxHeartbeats 2000000 in
@@ -400,7 +405,7 @@ theorem point_progress_with {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
               have := ent_sound hbot ι hHSt; simp [Constr.holds, Constr.eval] at this
             · have hnoPcSt : ∀ p ∈ St.regs, p.1 ≠ NoCompiler.ISA.Armv7EM.Reg4.pc := by
                 dsimp only [St]; cases S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond true) <;> exact hnoPc
-              exact takenEdge_sound sf he hpre hprot hcall hk hpc hd hi' hprof hw hill
+              exact takenEdge_sound sf he hpre hprot hD hcall hk hpc hd hi' hprof hw hill
                 (fun _ => hch) hnoPcSt hitWf hSt hstOk
           | false =>
             -- Skipped IT instruction: `exec` does nothing except advance PC and advance IT!
@@ -432,11 +437,11 @@ theorem point_progress_with {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
                 .exec hd.2 hi' hokSkip hexSkip
               have hnoPcSs : ∀ p ∈ Ss.regs, p.1 ≠ NoCompiler.ISA.Armv7EM.Reg4.pc := by
                 dsimp only [Ss]; cases S.flags.bind (fun fl => NoCompiler.ISA.Armv7EM.Typed.Fn.condFact (f.hypsOf S) fl cond false) <;> exact hnoPc
-              exact step_to_edge sf he hpre hk hd hst rfl (hSs.setPc_it hnoPcSs _ _) (fun _ _ => rfl) hedgeOk
+              exact step_to_edge sf he hpre hk hd hst hD (by simp [exitsAt,hsIn,hch]) rfl (hSs.setPc_it hnoPcSs _ _) (fun _ _ => rfl) hedgeOk
         · -- Not in IT block: call `takenEdge_sound` directly!
           have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
           simp only [hInF, Bool.not_false, ↓reduceIte] at hi0
-          exact takenEdge_sound sf he hpre hprot hcall hk hpc hd hi' hprof hw hill
+          exact takenEdge_sound sf he hpre hprot hD hcall hk hpc hd hi' hprof hw hill
             (fun hInS => by rw [hinIT, hInF] at hInS; cases hInS) hnoPc hitWf h hi0
       · have hne : (f.offOf (k + 1) != f.offOf k + i.width) = true := bne_iff_ne.2 hw
         simp [hne] at hi0
@@ -485,6 +490,25 @@ theorem at_entry {f : Fn} {D : Dom32} {T : TokEnv32} {ιp : Val}
   exact ⟨(0, _), hk0, hpc0, S0, hty0, h1⟩
 
 /-- The checked postcondition holds after any unrestricted step of a leaf. -/
+theorem point_step_flow {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
+    (sf : StructFacts f) (hck : ∀ k < f.size, f.instrOk prof c k = true)
+    (hleaf : f.callees = []) (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
+    {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 s t : State} {a : Nat × Val}
+    (he : Entry D f.entry s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig T ιp F s0)
+    (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0))
+    (hat : At f ⟨T, ιp, F, s0⟩ a s)
+    (hstep : Step prof c NoCompiler.ISA.Armv7EM.Perm32.top s t) :
+    PointPost f ⟨T, ιp, F, s0⟩ D a t ∧ CheckedFlow c D s0 s t := by
+  have hcall : f.CalleesOk prof c D T := fun _ hm => by rw [hleaf] at hm; cases hm
+  cases point_progress_with sf hD hck he hcall.withTrivial hpre hprot (itTypesWf_spec sf.itWf) a s hat with
+  | call tr =>
+    obtain ⟨_, _, _, _, _, tr⟩ := tr
+    exact absurd hleaf tr.hasCallee
+  | one _ hs hp flow =>
+    have eq := Step.det hs (Step.restrict hs hstep)
+    subst t
+    exact ⟨hp, flow⟩
+
 theorem point_step {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
     (sf : StructFacts f) (hck : ∀ k < f.size, f.instrOk prof c k = true)
     (hleaf : f.callees = []) (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
@@ -493,16 +517,8 @@ theorem point_step {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
     (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0))
     (hat : At f ⟨T, ιp, F, s0⟩ a s)
     (hstep : Step prof c NoCompiler.ISA.Armv7EM.Perm32.top s t) :
-    PointPost f ⟨T, ιp, F, s0⟩ D a t := by
-  have hcall : f.CalleesOk prof c D T := fun _ hm => by rw [hleaf] at hm; cases hm
-  cases point_progress_with sf hD hck he hcall.withTrivial hpre hprot (itTypesWf_spec sf.itWf) a s hat with
-  | call tr =>
-    obtain ⟨_, _, _, _, _, tr⟩ := tr
-    exact absurd hleaf tr.hasCallee
-  | one _ hs hp =>
-    have eq := Step.det hs (Step.restrict hs hstep)
-    subst t
-    exact hp
+    PointPost f ⟨T, ιp, F, s0⟩ D a t :=
+  (point_step_flow sf hck hleaf hD he hpre hprot hat hstep).1
 
 private theorem offsets_strict : ∀ (xs : List Nat) (i j : Nat),
     NoCompiler.ISA.Armv7EM.Typed.Fn.offsetsOk xs = true → i < j → j < xs.length → xs.getD i 0 < xs.getD j 0

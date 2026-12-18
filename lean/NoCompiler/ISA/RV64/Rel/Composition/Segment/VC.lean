@@ -1,3 +1,4 @@
+import NoCompiler.Rel.Checker.Gen.Segment
 import NoCompiler.ISA.RV64.Rel.Composition.WriteFootprint
 import NoCompiler.ISA.RV64.Rel.Composition.Point
 open NoCompiler.ISA.RV64
@@ -292,20 +293,20 @@ theorem consume_seededWith {c : Code} {D : Dom} {cuts : List (Word × Nat)} {fue
     (vc : SegmentVC regs ((exploreSeededWith dec loads c D cuts fuel pc seed).getD []) s Post) :
     ∃ u m, Post u ∧ Steps c D s u ∧ m < n ∧
       Gen.RunN (M := traceMach u.trace) c D m u sf := by
-  have checked : exploreSeededWith dec loads c D cuts fuel pc seed =
-      some ((exploreSeededWith dec loads c D cuts fuel pc seed).getD []) := by
-    cases h : exploreSeededWith dec loads c D cuts fuel pc seed with
-    | none => simp [h] at ok
-    | some => rfl
   have rep : Gen.Rep (traceMach s.trace) NoCompiler.ISA.RV64.Rel.Lowered.isa.ra (entryEnv s) (entrySide pc) s :=
     ⟨atPC, live, fun _ _ => rfl, fun _ h => absurd h (Nat.not_lt_zero _), rfl, trivial, rfl⟩
-  obtain ⟨o, ho, path, u, m, repr, rest, progress, taken⟩ :=
-    Gen.explore_sound (traceSym s.trace) { segmentCfg c D cuts with dec := dec, ldf := loads } rfl decSound loadSound (Gen.callsOk_nil rfl)
-      (show aligned ((entryEnv s).w 1) 4 from alignedRA) rfl
-      _ _ _ _ _ checked s n rep seedSound rfl run
-  have exitRep := sideRep_of_rep repr
-  exact ⟨u, m, ObservationVCs.sound vc _ (List.mem_map_of_mem ho) u
-      (SegmentObservation.of_rep path exitRep), steps_of_gen taken, progress, exitRep.2.2.1 ▸ rest⟩
+  have segment := Gen.consumeSegment (traceSym s.trace)
+    { segmentCfg c D cuts with dec := dec, ldf := loads } rfl decSound loadSound
+    (Gen.callsOk_nil rfl) (show aligned ((entryEnv s).w 1) 4 from alignedRA) rfl
+    (fuel := fuel) (σ := entrySide pc) (seed := seed) (post := fun u => Post u ∧ u.trace = s.trace)
+    ok rep seedSound rfl run
+  have ends := segment (by
+    intro o ho path u repr
+    have exitRep := sideRep_of_rep repr
+    exact ⟨ObservationVCs.sound vc _ (List.mem_map_of_mem ho) u
+      (SegmentObservation.of_rep path exitRep), exitRep.2.2.1⟩)
+  obtain ⟨u, m, ⟨post, trace⟩, taken, progress, rest⟩ := ends
+  exact ⟨u, m, post, steps_of_gen taken, progress, trace ▸ rest⟩
 
 theorem consume_seeded {c : Code} {D : Dom} {cuts : List (Word × Nat)} {fuel : Nat}
     {pc : Word} {seed : Path} {s sf : State} {n : Nat} {Post : State → Prop}

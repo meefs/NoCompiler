@@ -5,6 +5,13 @@ use crate::language::syntax::{Annot, SInv, SSig, parse_annot_for};
 use crate::target::Target;
 use std::collections::BTreeMap;
 
+/// Effects of the single-result DSP instructions in PureOp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DspEffect {
+    Packed,
+    StickyQ,
+}
+
 /// ARMv7E-M condition codes (matching `ISA.Armv7EM.Cond`, 4-bit encoding).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cond {
@@ -96,6 +103,7 @@ pub enum ShiftKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instr {
     Nop,
+    Udf,
     MovImm {
         rd: u8,
         imm: i64,
@@ -162,17 +170,22 @@ pub enum Instr {
         rn: u8,
         rm: u8,
     },
+    /// SSAT/USAT can set sticky Q, but leave NZCV unchanged.
+    Saturate {
+        rd: u8,
+    },
     /// Bitwise / shift / mul / extend / DSP producing an opaque (or shifted) 32-bit value.
     PureOp {
         rd: u8,
         set_flags: bool,
-        dsp: bool,
+        dsp: Option<DspEffect>,
         /// `Some((kind, rn, amount))` for `lsl`/`lsr`/`asr rd, rn, #amount` (`lsl` amounts
         /// `0..32`, `lsr`/`asr` amounts `1..=32`).
         shift_imm: Option<(ShiftKind, u8, u8)>,
         /// `udiv`/`sdiv`: the model faults on a zero divisor, so these need a divisor proof.
         divide: bool,
         /// `Some((rn, mask_bits))` for `and rd, rn, #(2^k - 1)` / `uxtb` / `uxth`.
+        clear_mask: bool,
         zero_mask: Option<(u8, u8)>,
     },
     /// Flag-setting test without writing a register (`tst`).
@@ -231,8 +244,9 @@ pub enum Instr {
         /// Initial 8-bit `ITSTATE` value `(first_cond << 4) | mask`.
         it_state: u8,
     },
-    /// `umull`/`smull rdlo, rdhi, rn, rm`: the 64-bit product's two words.
+    /// Two destinations of a long multiply or multiply-accumulate.
     MulLong {
+        dsp: bool,
         lo: u8,
         hi: u8,
     },
@@ -285,7 +299,10 @@ pub fn it_conditions(it_state: u8) -> Vec<Cond> {
 
 impl Instr {
     pub fn is_dsp(&self) -> bool {
-        matches!(self, Instr::PureOp { dsp: true, .. })
+        matches!(
+            self,
+            Instr::PureOp { dsp: Some(_), .. } | Instr::MulLong { dsp: true, .. }
+        )
     }
 
     /// Rough byte width when no linked ELF is supplied (2 or 4).
@@ -297,7 +314,7 @@ impl Instr {
             | Instr::Strd { .. }
             | Instr::Bl { .. }
             | Instr::MulLong { .. } => 4,
-            Instr::PureOp { dsp: true, .. } => 4,
+            Instr::PureOp { dsp: Some(_), .. } | Instr::Saturate { .. } => 4,
             Instr::Load {
                 mode: AddrMode::PreIndex { .. } | AddrMode::PostIndex { .. },
                 ..
@@ -523,6 +540,46 @@ fn encode_it_state(mn: &str, cond: Cond) -> Option<u8> {
     Some(((cond as u8) << 4) | mask)
 }
 
+/// Classify and validate together so adding a mnemonic cannot silently
+/// give it the generic register-only transfer.
+fn dsp_operands(mn: &str, ops: &[&str]) -> Result<Option<DspEffect>, String> {
+    use DspEffect::*;
+    let (effect, regs) = match mn {
+        "pkhbt" | "sxtab16" | "smulbb" | "smulbt" | "smultb" | "smultt" => (Packed, 3),
+        "qadd" | "qsub" | "qdadd" | "qdsub" => (StickyQ, 3),
+        "smlabb" | "smlabt" | "smlatb" | "smlatt" => (StickyQ, 4),
+        _ => return Ok(None),
+    };
+    let invalid = || format!("invalid operands for {mn}");
+    let Some(registers) = ops.get(..regs) else {
+        return Err(invalid());
+    };
+    if !registers
+        .iter()
+        .all(|r| matches!(parse_reg(r), Some(0..=12 | 14)))
+    {
+        return Err(invalid());
+    }
+    match &ops[regs..] {
+        [] => (),
+        [shift] if effect == Packed => {
+            let mut tokens = shift.split_whitespace();
+            let kind = tokens.next().ok_or_else(invalid)?.to_ascii_lowercase();
+            let amount = tokens.next().and_then(parse_imm).ok_or_else(invalid)?;
+            if tokens.next().is_some()
+                || !matches!(
+                    (mn, kind.as_str(), amount),
+                    ("pkhbt", "lsl", 0..=31) | ("sxtab16", "ror", 0 | 8 | 16 | 24)
+                )
+            {
+                return Err(invalid());
+            }
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(Some(effect))
+}
+
 fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     // Strip `.w` / `.n` Thumb width qualifier from mnemonic (e.g. `ldr.w`, `bne.w`, `adds.n`).
     let mn = mn_raw
@@ -530,6 +587,9 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         .or_else(|| mn_raw.strip_suffix(".n"))
         .unwrap_or(mn_raw);
     let ops = split_ops(rest);
+    if mn == "udf" && ops.len() == 1 && parse_imm(ops[0]).is_some_and(|v| (0..=255).contains(&v)) {
+        return Ok(Instr::Udf);
+    }
     if mn == "nop" {
         return Ok(Instr::Nop);
     }
@@ -597,21 +657,28 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         let (regs, pop_pc) = parse_reg_list(ops[0])?;
         return Ok(Instr::Pop { regs, pop_pc });
     }
-    if (mn == "umull" || mn == "smull") && ops.len() == 4 {
+    let dsp = matches!(
+        mn,
+        "smlalbb" | "smlalbt" | "smlaltb" | "smlaltt" | "smlald" | "smlaldx"
+    );
+    if (dsp || matches!(mn, "umull" | "smull" | "smlal")) && ops.len() == 4 {
         let reg = |s: &str| parse_reg(s).ok_or_else(|| format!("bad register '{s}'"));
         let (lo, hi) = (reg(ops[0])?, reg(ops[1])?);
         reg(ops[2])?;
         reg(ops[3])?;
-        return Ok(Instr::MulLong { lo, hi });
+        return Ok(Instr::MulLong { lo, hi, dsp });
     }
     if let Some(cond) = mn
         .strip_prefix("mov")
+        .or_else(|| mn.strip_prefix("pop"))
         .filter(|suffix| suffix.len() == 2)
         .and_then(Cond::parse)
         .filter(|&cond| cond != Cond::Al)
     {
-        return match parse_instr("mov", rest)? {
-            instr @ (Instr::MovImm { .. } | Instr::MovReg { .. }) => Ok(Instr::Predicated {
+        return match parse_instr(&mn[..3], rest)? {
+            instr @ (Instr::MovImm { .. }
+            | Instr::MovReg { .. }
+            | Instr::Pop { pop_pc: true, .. }) => Ok(Instr::Predicated {
                 cond,
                 instr: Box::new(instr),
             }),
@@ -772,54 +839,70 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             Instr::Strd { rt, rt2, mode }
         });
     }
-    if matches!(
-        mn,
-        "lsl"
-            | "lsls"
-            | "lsr"
-            | "lsrs"
-            | "asr"
-            | "asrs"
-            | "and"
-            | "ands"
-            | "orr"
-            | "orrs"
-            | "eor"
-            | "eors"
-            | "bic"
-            | "bics"
-            | "mvn"
-            | "mvns"
-            | "mul"
-            | "muls"
-            | "mla"
-            | "mls"
-            | "uxtb"
-            | "uxth"
-            | "sxtb"
-            | "sxth"
-            | "ubfx"
-            | "sbfx"
-            | "udiv"
-            | "sdiv"
-            | "qadd"
-            | "qsub"
-            | "qdadd"
-            | "qdsub"
-            | "smlabb"
-            | "smlabt"
-            | "smlatb"
-            | "smlatt"
-    ) && !ops.is_empty()
+    if matches!(mn, "ssat" | "usat") {
+        let invalid = || format!("invalid operands for {mn}");
+        let [dest, bits, src, rest @ ..] = ops.as_slice() else {
+            return Err(invalid());
+        };
+        let data_reg = |r| parse_reg(r).filter(|&n| matches!(n, 0..=12 | 14));
+        let rd = data_reg(dest).ok_or_else(invalid)?;
+        data_reg(src).ok_or_else(invalid)?;
+        let widths = if mn == "ssat" { 1..=32 } else { 0..=31 };
+        if !parse_imm(bits).is_some_and(|n| widths.contains(&n)) {
+            return Err(invalid());
+        }
+        match rest {
+            [] => (),
+            [shift]
+                if shift.split_whitespace().count() == 2
+                    && matches!(
+                        parse_shift(shift)?,
+                        (ShiftKind::Lsl, _) | (ShiftKind::Asr, 1..=31)
+                    ) => {}
+            _ => return Err(invalid()),
+        }
+        return Ok(Instr::Saturate { rd });
+    }
+    let dsp = dsp_operands(mn, &ops)?;
+    if dsp.is_some()
+        || matches!(
+            mn,
+            "lsl"
+                | "lsls"
+                | "lsr"
+                | "lsrs"
+                | "asr"
+                | "asrs"
+                | "and"
+                | "ands"
+                | "orr"
+                | "orrs"
+                | "eor"
+                | "eors"
+                | "bic"
+                | "bics"
+                | "mvn"
+                | "mvns"
+                | "mul"
+                | "muls"
+                | "adc"
+                | "ror"
+                | "mla"
+                | "mls"
+                | "uxtb"
+                | "uxth"
+                | "sxtb"
+                | "sxth"
+                | "ubfx"
+                | "sbfx"
+                | "udiv"
+                | "sdiv"
+        ) && !ops.is_empty()
     {
         let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
         let set_flags = matches!(
             mn,
             "lsls" | "lsrs" | "asrs" | "ands" | "orrs" | "eors" | "bics" | "mvns" | "muls"
-        );
-        let dsp = matches!(
-            mn,
-            "qadd" | "qsub" | "qdadd" | "qdsub" | "smlabb" | "smlabt" | "smlatb" | "smlatt"
         );
         let shift_kind = match mn {
             "lsl" | "lsls" => Some(ShiftKind::Lsl),
@@ -841,6 +924,14 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             ok.then_some((kind, rn, amount))
         });
         let zero_mask = match mn {
+            "and" | "ands" | "bic" | "bics" if ops.len() == 3 => parse_reg(ops[1]).zip(
+                parse_imm(ops[2])
+                    .and_then(|n| u32::try_from(n).ok())
+                    .and_then(|n| n.checked_add(1))
+                    .filter(|d| d.is_power_of_two())
+                    .map(|d| d.trailing_zeros() as u8),
+            ),
+
             "uxtb" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 8)),
             "uxth" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 16)),
             _ => None,
@@ -851,6 +942,7 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             dsp,
             shift_imm,
             divide: matches!(mn, "udiv" | "sdiv"),
+            clear_mask: matches!(mn, "bic" | "bics"),
             zero_mask,
         });
     }
@@ -1007,4 +1099,56 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
         funcs,
         invs: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saturation_operands() {
+        for (mn, ops) in [("ssat", "r0, #16, r1, asr #15"), ("usat", "r0, #0, lr")] {
+            assert!(matches!(
+                parse_instr(mn, ops),
+                Ok(Instr::Saturate { rd: 0 })
+            ));
+        }
+        for (mn, ops) in [
+            ("ssat", "r0, #0, r1"),
+            ("usat", "r0, #32, r2"),
+            ("ssat", "r0, #16, r1, asr #0"),
+            ("ssat", "sp, #8, r2"),
+            ("ssat", "r0, #16, r1, lsr #1"),
+        ] {
+            assert!(parse_instr(mn, ops).is_err());
+        }
+    }
+
+    #[test]
+    fn dsp_shapes_and_flags() {
+        for (mn, operands, effect) in [
+            ("pkhbt", "r12, r3, r3, lsl #16", DspEffect::Packed),
+            ("sxtab16", "r4, r12, r4, ror #8", DspEffect::Packed),
+            ("smultt", "r4, r5, r6", DspEffect::Packed),
+            ("qadd", "r0, r0, r1", DspEffect::StickyQ),
+            ("smlabb", "r1, r2, r3, lr", DspEffect::StickyQ),
+        ] {
+            let ins = parse_instr(mn, operands).unwrap();
+            assert!(ins.is_dsp());
+            assert!(matches!(ins, Instr::PureOp { dsp: Some(e), .. } if e == effect));
+        }
+        for (mn, operands) in [
+            ("smulbb", "r2, r3, r4, lsl #8"),
+            ("qadd", "r0, r1"),
+            ("qsub", "r0, r1, #3"),
+            ("smlatt", "r0, r1, r2"),
+            ("qdadd", "r0, r1, r2, r3"),
+            ("pkhbt", "r0, sp, r2"),
+            ("pkhbt", "r0, r1, r2, lsl #32"),
+            ("sxtab16", "r0, r1, r2, ror #7"),
+            ("sxtab16", "r0, r1, r2, lsl #8"),
+        ] {
+            assert!(parse_instr(mn, operands).is_err(), "{mn} {operands}");
+        }
+    }
 }

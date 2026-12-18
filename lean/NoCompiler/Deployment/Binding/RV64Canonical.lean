@@ -1,3 +1,4 @@
+import NoCompiler.Core.Refine
 import NoCompiler.Deployment.Binding.ObjectCode
 import NoCompiler.ISA.RV64.Model.Mixed.Relocate
 import NoCompiler.ISA.RV64.Rel.Equiv
@@ -164,6 +165,20 @@ def checkedReturns (ws : Array (BitVec 32)) : Bool :=
   (List.range ws.size).all fun k =>
     (ws[k]?.bind decode).all (returningCheck (ws.size * 4) k)
 
+/-- A checked return block has no environment-dependent system steps. -/
+theorem returnsDet {P : Perm} {ws : Array (BitVec 32)} (base : Word) (ok : checkedReturns ws = true) :
+    Core.Det (Step ⟨base, ws⟩ P) (inRun (dom base ws)) := by
+  intro s l r _ left right
+  cases left with
+  | exec _ hi _ ex =>
+    cases right with
+    | exec _ hj _ ey => rw [hi] at hj; cases hj; rw [ex] at ey; cases ey; rfl
+    | sys _ hj _ _ => rw [hj] at hi; cases hi; rw [exec_ecall] at ex; cases ex
+  | sys _ hi _ _ =>
+    have bad := (checkedAt (test := returningCheck (ws.size * 4))
+      (fun k hk => List.all_eq_true.mp ok k (List.mem_range.mpr hk)) hi).2
+    simp [returningCheck, safe, returnInstr] at bad
+
 private theorem relativePc {base : Word} {ws : Array (BitVec 32)} {s t : State} {i : Instr}
     (inside : stays (ws.size * 4) (s.pc - base) i = true)
     (safeI : safe i = true) (run : exec i s = some t) :
@@ -205,20 +220,31 @@ private theorem returnExec (s : State) (hal : aligned (s.reg Reg.ra) 4) :
     NoCompiler.Rel.and_not_one_of_aligned hal
   simp [returnInstr, exec, jumpTo, State.setReg, masked, hal]
 
-private theorem returningRun {base : Word} {ws : Array (BitVec 32)} {s t : State}
-    (align : aligned (-base) 4) (checked : checkedReturns ws = true)
+/-- Retain the signature permission when extracting a concrete run. -/
+theorem runPerm {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s : State}
+    (h : Exec c P D Q s) : ∃ t, Core.Run (Step c P) (inRun D) s t := by
+  unfold Exec at h
+  induction h with
+  | done hq => exact ⟨_, .done fun ⟨hm,he⟩ => hq.1.elim (· hm) (· he)⟩
+  | step hd hex _ ih =>
+    obtain ⟨u, one⟩ := hex
+    obtain ⟨t, tail⟩ := ih u one
+    obtain ⟨_, _, _, live⟩ := one.instrOk
+    exact ⟨t, .step ⟨hd, live⟩ one tail⟩
+
+theorem returningRunPerm {P : Perm} {base d dst : Word} (offset : base+d = dst) {ws : Array (BitVec 32)} {s t : State}
+    (align : aligned d 4) (checked : checkedReturns ws = true)
     (outside : ¬ (dom base ws).mem (s.reg Reg.ra))
-    (outsideZero : ¬ (dom 0 ws).mem (s.reg Reg.ra))
+    (outsideDest : ¬ (dom dst ws).mem (s.reg Reg.ra))
     (linkAligned : aligned (s.reg Reg.ra) 4)
     (inside : (dom base ws).mem s.pc) (live : s.exit = none)
-    (run : Run ⟨base, ws⟩ (dom base ws) s t) :
-    Run ⟨0, ws⟩ (dom 0 ws) (shiftPc (-base) s) t := by
-  have zero : base + -base = 0 := by bv_omega
+    (run : Core.Run (Step ⟨base, ws⟩ P) (inRun (dom base ws)) s t) :
+    Core.Run (Step ⟨dst, ws⟩ P) (inRun (dom dst ws)) (shiftPc d s) t := by
   induction run with
-  | done done => exact False.elim (done.elim (· inside) (· live))
+  | done done => exact False.elim (done ⟨inside, live⟩)
   | @step s u t active one tail transfer =>
-    have activeZero : (dom 0 ws).mem (shiftPc (-base) s).pc :=
-      zero ▸ (domShift base (-base) ws _).mpr active
+    have activeDest : (dom dst ws).mem (shiftPc d s).pc :=
+      offset ▸ (domShift base d ws _).mpr active.1
     have classify {i : Instr} (d : (⟨base, ws⟩ : Code).instr s.pc = some i) :
         (decide (i = returnInstr) ||
           (safe i && keepsLink i && stays (ws.size * 4) (s.pc-base) i)) = true := by
@@ -232,9 +258,9 @@ private theorem returningRun {base : Word} {ws : Array (BitVec 32)} {s t : State
         omega
       simpa only [returningCheck, off] using got.2
     have fetch {i : Instr} (h : (⟨base, ws⟩ : Code).instr s.pc = some i) :
-        (⟨0, ws⟩ : Code).instr (shiftPc (-base) s).pc = some i := by
-      have bound := instrShift base (-base) ws s.pc
-      rw [zero, h] at bound
+        (⟨dst, ws⟩ : Code).instr (shiftPc d s).pc = some i := by
+      have bound := instrShift base d ws s.pc
+      rw [offset, h] at bound
       exact bound
     cases one with
     | @exec i alive decoded permit execute =>
@@ -246,47 +272,56 @@ private theorem returningRun {base : Word} {ws : Array (BitVec 32)} {s t : State
         cases Option.some.inj execute
         cases tail with
         | done _ =>
-          refine .step activeZero (.exec alive (fetch decoded) trivial ?_) (.done (.inl outsideZero))
+          refine .step ⟨activeDest, live⟩ (.exec alive (fetch decoded) trivial ?_) (.done fun h => outsideDest h.1)
           exact returnExec _ linkAligned
-        | step active' _ _ => exact False.elim (outside active')
+        | step active' _ _ => exact False.elim (outside active'.1)
       · obtain ⟨safeI, noLink, localEdge⟩ := by
           simpa only [Bool.and_eq_true, and_assoc] using hregular
         have nextInside := relativePc (base := base) (ws := ws) localEdge safeI execute
         obtain ⟨link, ex⟩ := execPreservesLink noLink execute
-        have tail' := transfer (link ▸ outside) (link ▸ outsideZero)
+        have tail' := transfer (link ▸ outside) (link ▸ outsideDest)
           (link ▸ linkAligned) nextInside (ex.trans live)
-        have relocated : Step ⟨0, ws⟩ .top (shiftPc (-base) s) (shiftPc (-base) u) := by
+        have relocated : Step ⟨dst, ws⟩ P (shiftPc d s) (shiftPc d u) := by
           refine .exec alive (fetch decoded) ?_ ?_
           · cases i <;> exact permit
           · rw [execShift _ _ _ align (Bool.and_eq_true_iff.mp safeI).2, execute]
             rfl
-        exact .step activeZero relocated tail'
+        exact .step ⟨activeDest, live⟩ relocated tail'
     | sys alive decoded _ _ =>
       have invalid := classify decoded
       simp [safe, returnInstr] at invalid
 
-/-- The same checker can also prove a whole leaf region. Every successful exit
-    stays at the caller's absolute return address during transport. -/
+theorem returningRunAt {base d dst : Word} (offset : base+d = dst) {ws : Array (BitVec 32)} {s t : State}
+    (align : aligned d 4) (checked : checkedReturns ws = true)
+    (outside : ¬ (dom base ws).mem (s.reg Reg.ra))
+    (outsideDest : ¬ (dom dst ws).mem (s.reg Reg.ra))
+    (linkAligned : aligned (s.reg Reg.ra) 4)
+    (inside : (dom base ws).mem s.pc) (live : s.exit = none)
+    (run : Run ⟨base, ws⟩ (dom base ws) s t) :
+    Run ⟨dst, ws⟩ (dom dst ws) (shiftPc d s) t :=
+  Run.ofCore (returningRunPerm offset align checked outside outsideDest linkAligned inside live run.toCore)
+
 theorem placedReturns {wl wr : Array (BitVec 32)} {pre : State → Prop} {obs : Obs}
     (base : Word) (align : aligned (-base) 4)
+    (dest : Word) (alignR : aligned (-dest) 4)
     (okL : checkedReturns wl = true) (okR : checkedReturns wr = true)
     (nonemptyL : 0 < wl.size) (nonemptyR : 0 < wr.size)
     (canonical : PartialEquiv ⟨0, wl⟩ (dom 0 wl) 0 ⟨0, wr⟩ (dom 0 wr) 0 pre obs)
     (s l r : State) (entry : s.pc = base)
     (relEntry : RelEntry (dom 0 wl) (dom 0 wr) (shiftPc (-base) s))
-    (retL : ¬ (dom base wl).mem (s.reg Reg.ra)) (retR : ¬ (dom base wr).mem (s.reg Reg.ra))
+    (retL : ¬ (dom base wl).mem (s.reg Reg.ra)) (retR : ¬ (dom dest wr).mem (s.reg Reg.ra))
     (hp : pre (shiftPc (-base) s)) (left : Run ⟨base, wl⟩ (dom base wl) s l)
-    (right : Run ⟨base, wr⟩ (dom base wr) s r) : obs.Eq s l r := by
+    (right : Run ⟨dest, wr⟩ (dom dest wr) (s.setPc dest) r) : obs.Eq s l r := by
   have zero : base + -base = 0 := by bv_omega
   have pc0 : (shiftPc (-base) s).pc = 0 := by simp [shiftPc, State.setPc, entry, zero]
-  have rightEntry : (shiftPc (-base) s).setPc 0 = shiftPc (-base) s := by
-    simp [shiftPc, State.setPc, entry, zero]
+  have rightEntry : shiftPc (-dest) (s.setPc dest) = (shiftPc (-base) s).setPc 0 := by
+    simp [shiftPc, State.setPc, show dest + -dest = 0 by bv_omega]
   have insideL : (dom base wl).mem s.pc := by
     simp [entry, dom, NoCompiler.Machine.Dom.mem, nonemptyL, -BitVec.toNat_sub]
-  have insideR : (dom base wr).mem s.pc := by
-    simp [entry, dom, NoCompiler.Machine.Dom.mem, nonemptyR, -BitVec.toNat_sub]
-  have l0 := returningRun align okL retL relEntry.retL relEntry.retAligned insideL relEntry.live left
-  have r0 := returningRun align okR retR relEntry.retR relEntry.retAligned insideR relEntry.live right
-  exact canonical (shiftPc (-base) s) l r pc0 relEntry hp l0 (rightEntry.symm ▸ r0)
+  have insideR : (dom dest wr).mem dest := by
+    simp [dom, NoCompiler.Machine.Dom.mem, nonemptyR, -BitVec.toNat_sub]
+  have l0 := returningRunAt (show base + -base = 0 by bv_omega) align okL retL relEntry.retL relEntry.retAligned insideL relEntry.live left
+  have r0 := returningRunAt (s := s.setPc dest) (show dest + -dest = 0 by bv_omega) alignR okR retR relEntry.retR relEntry.retAligned insideR relEntry.live right
+  exact canonical (shiftPc (-base) s) l r pc0 relEntry hp l0 (rightEntry ▸ r0)
 
 end NoCompiler.Deployment.Binding.RV64Canonical

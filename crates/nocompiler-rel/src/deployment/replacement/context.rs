@@ -190,6 +190,10 @@ pub struct ReplacementOptions {
 impl ReplacementOptions {
     /// The first option given that only the replacement route takes.
     pub fn first_given(&self) -> Option<&'static str> {
+        self.given().next()
+    }
+
+    pub(crate) fn given(&self) -> impl Iterator<Item = &'static str> {
         [
             ("--in-place", self.in_place),
             ("--certificate", self.certificate.is_some()),
@@ -211,7 +215,7 @@ impl ReplacementOptions {
             ("--indirect-call", !self.indirect_calls.is_empty()),
         ]
         .into_iter()
-        .find_map(|(n, on)| on.then_some(n))
+        .filter_map(|(n, on)| on.then_some(n))
     }
 
     /// The Lean project (`--lean-dir`, default `lean`).
@@ -649,6 +653,13 @@ pub(crate) fn report_level(res: &mut serde_json::Map<String, Value>, route: Rout
         Some("verified-replacement") => "region",
         _ => return,
     };
+    if level == "L2" {
+        res.insert("redistribution_verified".into(), json!(false));
+        res.insert("entry_and_live_out_verified".into(), json!(false));
+        if res.get("target").and_then(Value::as_str) == Some("aarch64") {
+            res.insert("simd_observations".into(), json!("unconstrained"));
+        }
+    }
     let (scope, property) = route.gives();
     res.insert("status".into(), json!("proved"));
     res.insert("level".into(), json!(level));
@@ -771,6 +782,17 @@ impl VerifyArgs {
                 "--outs requires an in-place Thumb region proof".into(),
             ));
         }
+        let partial_range = matches!(
+            route,
+            Route::InPlaceFunctions | Route::InPlace | Route::ElfBinding | Route::Placed
+        ) && [&self.left, &self.right]
+            .iter()
+            .any(|s| crate::deployment::image::contains_range(s));
+        if partial_range && self.scope == Some(Scope::Function) {
+            return finish(invalid(
+                "--scope function cannot be established from explicit byte ranges".into(),
+            ));
+        }
         // What the inputs can give, against what was asked for, before any proof is run.
         let (scope, property) = route.gives();
         // `region` asks for the replacement route, which every route here is
@@ -839,6 +861,11 @@ impl VerifyArgs {
         };
         if let Some((mut res, code)) = deployed {
             report_level(&mut res, route);
+            if partial_range && res.get("level").and_then(Value::as_str) == Some("L2") {
+                res.insert("status".into(), json!("region-proved"));
+                res.insert("scope".into(), json!("region"));
+                res.insert("optimization_verified".into(), json!(false));
+            }
             return finish((res, code));
         }
         let o = Opts {

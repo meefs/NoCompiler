@@ -1,3 +1,5 @@
+import NoCompiler.ISA.Armv7EM.Model.Adequacy
+import NoCompiler.Core.Refine
 import NoCompiler.Rel.Checker.TypedPointView
 import NoCompiler.Rel.Checker.TypeGuided
 import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Point
@@ -201,7 +203,7 @@ theorem checkV_sound {prof : Profile} {cL cR : Code} {DL DR : Dom32} {eL eR : Ad
 
 /-! ## Lifting partial equivalence with unary termination / permission-checked safety -/
 
-private theorem perm32_le_top (P : Perm32) : P.le NoCompiler.ISA.Armv7EM.Perm32.top :=
+theorem perm32_le_top (P : Perm32) : P.le NoCompiler.ISA.Armv7EM.Perm32.top :=
   ⟨fun x _ => NoCompiler.ISA.Armv7EM.Perm32.top_readable x, fun x _ => NoCompiler.ISA.Armv7EM.Perm32.top_writable x⟩
 
 /-- **Total equivalence from unary `Exec` on both sides.** Combines permission-checked terminating
@@ -250,6 +252,113 @@ theorem equiv_of_meets {prof : Profile} {cL cR : Code} {DL DR : Dom32} {eL eR : 
     ⟨heL.live, heL.itClear, heL.lrThumb, heL.lrNotExc, heL.retOutside,
       by simpa [State.setPc, State.reg] using heR.retOutside, hsp⟩
   exact equiv_of_exec hpe s xL xR heL.pc hent hpre
+
+/-- The execution relation used by a certificate must cover every run
+from a valid typed entry. No additional caller assumptions are allowed. -/
+def CoversTypedRuns (prof : Profile) (f : Fn) (c : Code) (step : State → State → Prop) : Prop :=
+  ∀ (T : TokEnv32) (a : Logic.Val × TokFp32) (s t : State),
+    Entry [(f.entry,f.byteSize)] f.entry s →
+    (Sig32.spec f.sig T).pre a s →
+    Protected c ((Sig32.spec f.sig T).perm a s) →
+    Run prof c [(f.entry,f.byteSize)] s t →
+    Core.Run step (InD [(f.entry,f.byteSize)]) s t
+
+theorem preAtRight {fL fR : Fn} {T : TokEnv32} {a : Logic.Val × TokFp32} {s : State}
+    (hs : fL.sig = fR.sig) (hin : ∀ p ∈ fL.sig.inRegs, regOfTyped p.1 ≠ Reg4.pc)
+    (hp : (Sig32.spec fL.sig T).pre a s) : (Sig32.spec fR.sig T).pre a (s.setPc fR.entry) := by
+    rw [← hs]
+    refine ⟨?_,hp.2⟩
+    intro p hm
+    simpa [State.reg, State.setPc, hin p hm] using hp.1 p hm
+
+
+/-- Only register bounds entailed by an unconditional entry capability can be
+    imported into a certificate. The byte length must be a positive constant. -/
+def entryBound (σ : NoCompiler.Typed.Sig) (t : Tm) : Bool :=
+  σ.inRegs.any fun (r,e) => decide (r.val < 15) && σ.entryCaps.any fun c =>
+    match c.guard, c.kind with
+    | .tt, .bytes b =>
+      b.base == e && b.len.terms.isEmpty && decide (0 < b.len.const ∧ b.len.const ≤ 2^32) &&
+        t == .bnot (.br .bltu (.lit (BitVec.ofNat 64 (2^32 - b.len.const.toNat))) (.var r.val))
+    | _, _ => false
+
+theorem entryBound_sound {σ : NoCompiler.Typed.Sig} {T : TokEnv32} {a : Logic.Val × TokFp32}
+    {s : State} {t : Tm} (prof : Profile) (hp : (Sig32.spec σ T).pre a s)
+    (h : entryBound σ t = true) : t.B (Gen.entryEnv (M := mach prof) s) = true := by
+  obtain ⟨⟨r,e⟩,mem,ok⟩ := List.any_eq_true.mp h
+  obtain ⟨hr,cs⟩ := Bool.and_eq_true_iff.mp ok
+  have hr : r.val < 15 := of_decide_eq_true hr
+  obtain ⟨c,mc,hc⟩ := List.any_eq_true.mp cs
+  have valid := hp.2.2.1 c mc
+  split at hc <;> try contradiction
+  rename_i b guard kind
+  simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff, decide_eq_true_eq] at hc
+  obtain ⟨⟨⟨base,len⟩,pos,lim⟩,rfl⟩ := hc
+  rw [capValid32_eq,NoCompiler.Typed.CapW.valid,guard,kind] at valid
+  obtain ⟨lo,_,hi,_⟩ := valid rfl
+  rw [base] at hi lo
+  have L : b.len.eval a.1 = b.len.const := by simp [Logic.IExpr.eval,len]
+  rw [L] at hi
+  have val := hp.1 (r,e) mem
+  change ((s.reg (regOfTyped r)).toNat : Int) % 2^32 = e.eval a.1 % 2^32 at val
+  rw [Int.emod_eq_of_lt (by omega) (by have := (s.reg (regOfTyped r)).isLt; omega),
+      Int.emod_eq_of_lt (by omega) (by omega)] at val
+  have hreg : regOfTyped r ≠ Reg4.pc := by
+    simp [regOfTyped,Reg4.pc,Fin.ext_iff]; omega
+  rw [State.reg,ite_eq_right hreg] at val
+  simp [Tm.B,Tm.eval,evalBr,Gen.entryEnv,Gen.regN,mach,regN,hr,show r.val < 32 by omega,
+    BitVec.ult,regOfTyped,Nat.mod_eq_of_lt (show r.val < 16 by omega)] at val ⊢
+  omega
+
+/-- Reuse the relational check under the original Thumb signature. No
+certificate entry assumptions or enlarged private stack are allowed. -/
+theorem typedRefinement {prof : Profile} {cL cR : Code} {fL fR : Fn} {X : Cert}
+    (hL : fL.check prof cL = true) (hR : fR.check prof cR = true)
+    (hnL : fL.callees = []) (hnR : fR.callees = [])
+    (hs : fL.sig = fR.sig)
+    {stepL stepR : State → State → Prop}
+    (hpe : Core.PartialEquiv stepL (InD [(fL.entry,fL.byteSize)])
+      stepR (InD [(fR.entry,fR.byteSize)]) (fun s => s) (fun s => s.setPc fR.entry)
+      (fun s => s.pc = fL.entry ∧ RelEntry [(fL.entry,fL.byteSize)] [(fR.entry,fR.byteSize)]
+        (obsOf X).zone s ∧ Pre prof X s) (obsOf X).Eq)
+    (coverL : CoversTypedRuns prof fL cL stepL) (coverR : CoversTypedRuns prof fR cR stepR)
+    (bounds : X.pre.all (entryBound fL.sig) = true)
+    (hz : (obsOf X).zone ≤ fL.sig.stack)
+    (hin : ∀ p ∈ fL.sig.inRegs, regOfTyped p.1 ≠ Reg4.pc)
+    (hout : ∀ p ∈ fL.sig.outRegs, regOfTyped p.1 ∈ (obsOf X).outs)
+    (T : TokEnv32) (a : Logic.Val × TokFp32) (s : State)
+    (heL : Entry [(fL.entry, fL.byteSize)] fL.entry s)
+    (heR : Entry [(fR.entry, fR.byteSize)] fR.entry (s.setPc fR.entry))
+    (hp : (Sig32.spec fL.sig T).pre a s)
+    (hkL : Protected cL ((Sig32.spec fL.sig T).perm a s))
+    (hkR : Protected cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry))) :
+    Core.TotalRefine (Step prof cL ((Sig32.spec fL.sig T).perm a s))
+      (Step prof cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry)))
+      (InD [(fL.entry, fL.byteSize)]) (InD [(fR.entry, fR.byteSize)])
+      ((obsOf X).Eq s) s (s.setPc fR.entry) ∧
+    (∀ p ∈ fL.sig.outRegs, regOfTyped p.1 ∈ (obsOf X).outs) ∧
+    (∃ l r, Core.Run (Step prof cL ((Sig32.spec fL.sig T).perm a s)) (InD [(fL.entry, fL.byteSize)]) s l ∧
+      Core.Run (Step prof cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry))) (InD [(fR.entry, fR.byteSize)]) (s.setPc fR.entry) r ∧ (obsOf X).Eq s l r) := by
+  have hpR := preAtRight (fL := fL) (fR := fR) hs hin hp
+  have left := fL.check_sound cL T hL hnL
+  have right := fR.check_sound cR T hR hnR
+  have hpre : Pre prof X s := fun _ hm =>
+    entryBound_sound (a := a) prof hp (List.all_eq_true.mp bounds _ hm)
+  have partialAt : PartialEquiv prof cL [(fL.entry,fL.byteSize)] fL.entry
+      cR [(fR.entry,fR.byteSize)] fR.entry (fun u => u = s) (obsOf X) := by
+    rintro u l r ⟨pc, entry, eq⟩ rl rr
+    subst u
+    exact hpe s l r ⟨pc,entry,hpre⟩ (coverL T a s l heL hp hkL rl)
+      (coverR T a _ r heR hpR hkR rr)
+  have pair := equiv_of_meets left right partialAt s a a heL hp hkL heR hpR hkR
+    (Nat.le_trans hz hp.2.2.2.2.2) rfl
+  have agree := pair.2.2.2
+  obtain ⟨l,rl,_⟩ := Core.Exec.run_exists (fun _ _ h => h) (left a s heL hp hkL)
+  obtain ⟨r,rr,_⟩ := Core.Exec.run_exists (fun _ _ h => h) (right a _ heR hpR hkR)
+  refine ⟨Core.TotalRefine.of_exec (left a s heL hp hkL) (right a _ heR hpR hkR) ?_, hout, l, r, rl, rr,
+    agree l r (rl.liftStep (Step.mono (perm32_le_top _))) (rr.liftStep (Step.mono (perm32_le_top _)))⟩
+  exact fun l r hl hr => agree l r (hl.liftStep (Step.mono (perm32_le_top _)))
+    (hr.liftStep (Step.mono (perm32_le_top _)))
 
 end NoCompiler.ISA.Armv7EM.Rel
 
@@ -711,5 +820,44 @@ theorem uniFrom_of_closed_program {prof : Profile} {fL fR : Fn} {cL cR : Code}
     (points_of_closed_program checkedL memL heL hpL hkL coversL disjointL)
     (points_of_closed_program checkedR memR heR hpR hkR coversR disjointR)
     hu
+
+end NoCompiler.ISA.Armv7EM.Rel
+
+namespace NoCompiler.ISA.Armv7EM.Rel
+
+theorem loadedRun {prof : Profile} {c : Code} {P : Perm32} {D : Dom32} {s t : State}
+    (protectedCode : Protected c P) (loaded : c.Loaded s.mem)
+    (trace : Core.Run (Step prof c P) (InD D) s t) :
+    Core.Run (HwStep prof) (InD D) s t := by
+  induction trace with
+  | done out => exact .done out
+  | step inside step _ ih =>
+    exact .step inside (Step.toHw loaded step) (ih (Loaded.of_step loaded protectedCode step))
+
+private theorem hardwareDet {prof : Profile} {s a b : State}
+    (l : HwStep prof s a) (r : HwStep prof s b) : a = b := by
+  cases l with
+  | exec _ fetch decode act =>
+    cases r with
+    | exec _ fetch' decode' act' =>
+      rw [fetch] at fetch'
+      cases fetch'
+      rw [decode] at decode'
+      cases decode'
+      rw [act] at act'
+      cases act'
+      rfl
+
+/-- The same observations on actual instruction fetches, using the checked
+    permission at each step to keep the executable image intact. -/
+theorem hardwareRefinement {prof : Profile} {cl cr : Code} {pl pr : Perm32}
+    {dl dr : Dom32} {s u : State} {obs : State → State → Prop}
+    (hl : Protected cl pl) (hr : Protected cr pr) (ll : cl.Loaded s.mem) (lr : cr.Loaded u.mem)
+    (runs : ∃ a b, Core.Run (Step prof cl pl) (InD dl) s a ∧
+      Core.Run (Step prof cr pr) (InD dr) u b ∧ obs a b) :
+    Core.TotalRefine (HwStep prof) (HwStep prof) (InD dl) (InD dr) obs s u := by
+  obtain ⟨a,b,left,right,equal⟩ := runs
+  exact Core.TotalRefine.of_matched_runs (fun _ _ _ _ => hardwareDet)
+    (fun _ _ _ _ => hardwareDet) (loadedRun hl ll left) (loadedRun hr lr right) equal
 
 end NoCompiler.ISA.Armv7EM.Rel

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Rust-side checks of nocompiler-rel, in parallel (no Lean job):
+# Parallel nocompiler-rel checks (typed-hints also runs Lean):
 #   cargo fmt --all --check, cargo clippy --workspace --all-targets -- -D warnings (CI's commands),
 #   cargo test -p nocompiler-rel, and the suites fiat.sh, tflm.sh, relcert.sh, typed-hints.sh.
 #
@@ -8,7 +8,7 @@
 # Each check runs under a wall-clock budget (RUST_CHECKS_SECS, default 600 s; the suites also keep
 # their own per-case and per-suite budgets) and writes LOGDIR/NAME.log (default: a temporary
 # directory, kept when something fails). Prints one line per check as it ends, then a summary;
-# exit 1 if any check failed. The Lean modes (FIAT_LEAN=1, TFLM_LEAN=1) and `--prove` runs are
+# exit 1 if any check failed. Additional Lean modes (FIAT_LEAN=1, TFLM_LEAN=1) and `--prove` runs are
 # not here: run those one at a time.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -1,6 +1,7 @@
 // sum with an index counting up and the loop test on it
 	.text
 	.globl	sum
+	.type sum,@function
 	.p2align	2
 #: fn sum [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)
@@ -24,3 +25,4 @@ sum:
 .Lz:
 	mov	x0, #0
 	ret
+	.size sum, .-sum

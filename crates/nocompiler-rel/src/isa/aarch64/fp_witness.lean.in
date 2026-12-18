@@ -1,0 +1,17 @@
+open NoCompiler.ISA.AArch64.Rel NoCompiler.ISA.AArch64.Rel.Approx NoCompiler.Rel.Approx
+def witness : Arm64.State := WITNESS_STATE
+def Satisfiable : Prop := ∃ s : Arm64.State, s.pc = eL ∧ RelEntry DL DR s ∧ originalPre s ∧ spec.Pre s ∧
+    ∀ l, spec.loop = some l → 0 < (l.n.W (Gen.entryEnv (M := mach) s)).toNat
+theorem pre_satisfiable : Satisfiable := by
+  refine ⟨witness, rfl, ⟨rfl, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  all_goals try decide +kernel
+  all_goals simp [originalPre, spec, ASpec.Pre, RangesOk, ProxOk, ALoopSpec.Pre, or_imp, forall_and]
+  all_goals repeat' apply And.intro
+  all_goals first
+    | rfl
+    | decide +kernel
+    | exact Or.inl rfl
+    | apply allFinite; decide +kernel
+    | apply separated; decide +kernel
+    | apply hasRange; decide +kernel
+    | apply hasGap; decide +kernel

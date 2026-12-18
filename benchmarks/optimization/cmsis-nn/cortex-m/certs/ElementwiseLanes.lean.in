@@ -1,0 +1,21 @@
+import NoCompiler.Tactic.Packed
+open NoCompiler.Machine.Bytes.Packed
+
+open NoCompiler NoCompiler.Rel
+
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+hand_goal goal_1 := by solvePackedAdd
+hand_goal goal_2 := by solvePackedAdd
+hand_goal goal_3 := by solvePackedAdd
+hand_goal goal_4 := by solvePackedAdd
+hand_goal cut_goal_1 := by solvePackedCut
+hand_goal cut_goal_2 := by solvePackedCut
+hand_goal cut_goal_3 := by solvePackedCut
+hand_goal cut_goal_4 := by solvePackedCut
+hand_goal cut_goal_5 := by solvePackedCut
+hand_goal cut_goal_6 := by solvePackedCut
+hand_goal cut_goal_7 := by solvePackedCut
+hand_goal cut_goal_8 := by solvePackedCut
+hand_goal cut_goal_9 := by solvePackedCut

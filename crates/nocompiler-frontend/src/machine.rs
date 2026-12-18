@@ -1299,8 +1299,15 @@ fn lower_thumb(
 ) -> (MachineOp, Option<CmpUpdate>) {
     use thumb::{AddrMode, Instr as T, ShiftKind};
     match instr {
+        T::Udf => (
+            MachineOp::Clobber {
+                clobbers: (0..=14).map(Reg).collect(),
+                writeback: None,
+            },
+            Some(CmpUpdate::Clear),
+        ),
         T::Nop | T::It { .. } => (MachineOp::Nop, None),
-        T::MulLong { lo, hi } => (
+        T::MulLong { lo, hi, .. } => (
             MachineOp::Clobber {
                 clobbers: vec![Reg(*lo), Reg(*hi)],
                 writeback: None,
@@ -1472,6 +1479,13 @@ fn lower_thumb(
         T::CmnImm { .. } | T::CmnReg { .. } | T::TestFlags => {
             (MachineOp::Nop, Some(CmpUpdate::Clear))
         }
+        T::Saturate { rd } => (
+            MachineOp::Clobber {
+                clobbers: vec![Reg(*rd)],
+                writeback: None,
+            },
+            None,
+        ),
         T::PureOp {
             rd,
             set_flags,

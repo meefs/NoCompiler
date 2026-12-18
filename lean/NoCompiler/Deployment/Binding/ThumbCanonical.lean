@@ -76,6 +76,7 @@ inductive Safe : Instr → Type
       Safe (.umlal rdLo rdHi rn rm)
   | subtractShifted : rd ≠ Reg4.pc → rn ≠ Reg4.pc → rm ≠ Reg4.pc → rd ≠ Reg4.sp →
       Safe (.subReg rd rn rm shift amt flags it width)
+  | addCarryImmediate : rd ≠ Reg4.pc → rn ≠ Reg4.pc → rd ≠ Reg4.sp → Safe (.adcImm rd rn imm flags)
   | addCarryShifted : rd ≠ Reg4.pc → rn ≠ Reg4.pc → rm ≠ Reg4.pc → rd ≠ Reg4.sp →
       Safe (.adcReg rd rn rm shift amt flags it width)
   | reverseSubtract : rd ≠ Reg4.pc → rn ≠ Reg4.pc → rd ≠ Reg4.sp →
@@ -88,8 +89,8 @@ inductive Safe : Instr → Type
       Safe (.smulxy rd rn rm nTop mTop)
   | loadDouble : rt ≠ Reg4.pc → rt2 ≠ Reg4.pc → rn ≠ Reg4.pc → rt ≠ Reg4.sp → rt2 ≠ Reg4.sp →
       Safe (.ldrd rt rt2 rn (.off imm))
-  | addLanes : rd ≠ Reg4.pc → rd ≠ Reg4.sp → rn ≠ Reg4.pc → rm ≠ Reg4.pc →
-      Safe (.padd16 signed sub rd rn rm)
+  | loadDoublePre : rt ≠ Reg4.pc → rt2 ≠ Reg4.pc → rn ≠ Reg4.pc → rt ≠ Reg4.sp → rt2 ≠ Reg4.sp →
+      Safe (.ldrd rt rt2 rn (.pre imm))
   | storeOffset : rt ≠ Reg4.pc → rn ≠ Reg4.pc → Safe (.str w rt rn (.off imm) width)
 
 def safe : (i : Instr) → Option (Safe i)
@@ -163,6 +164,8 @@ def safe : (i : Instr) → Option (Safe i)
       some (.unsignedAccumulate h.1 h.2.1 h.2.2.1 h.2.2.2) else none
   | .subReg rd rn rm .. => if h : rd ≠ Reg4.pc ∧ rn ≠ Reg4.pc ∧ rm ≠ Reg4.pc ∧ rd ≠ Reg4.sp then
       some (.subtractShifted h.1 h.2.1 h.2.2.1 h.2.2.2) else none
+  | .adcImm rd rn .. => if h : rd ≠ Reg4.pc ∧ rn ≠ Reg4.pc ∧ rd ≠ Reg4.sp then
+      some (.addCarryImmediate h.1 h.2.1 h.2.2) else none
   | .adcReg rd rn rm .. => if h : rd ≠ Reg4.pc ∧ rn ≠ Reg4.pc ∧ rm ≠ Reg4.pc ∧ rd ≠ Reg4.sp then
       some (.addCarryShifted h.1 h.2.1 h.2.2.1 h.2.2.2) else none
   | .rsbImm rd rn .. => if h : rd ≠ Reg4.pc ∧ rn ≠ Reg4.pc ∧ rd ≠ Reg4.sp then
@@ -175,14 +178,18 @@ def safe : (i : Instr) → Option (Safe i)
       some (.multiplyHalfwords h.1 h.2.1 h.2.2.1 h.2.2.2) else none
   | .ldrd rt rt2 rn (.off _) => if h : rt ≠ Reg4.pc ∧ rt2 ≠ Reg4.pc ∧ rn ≠ Reg4.pc ∧ rt ≠ Reg4.sp ∧ rt2 ≠ Reg4.sp then
       some (.loadDouble h.1 h.2.1 h.2.2.1 h.2.2.2.1 h.2.2.2.2) else none
-  | .padd16 _ _ rd rn rm => if h : rd ≠ Reg4.pc ∧ rd ≠ Reg4.sp ∧ rn ≠ Reg4.pc ∧ rm ≠ Reg4.pc then
-      some (.addLanes h.1 h.2.1 h.2.2.1 h.2.2.2) else none
+  | .ldrd rt rt2 rn (.pre _) => if h : rt ≠ Reg4.pc ∧ rt2 ≠ Reg4.pc ∧ rn ≠ Reg4.pc ∧ rt ≠ Reg4.sp ∧ rt2 ≠ Reg4.sp then
+      some (.loadDoublePre h.1 h.2.1 h.2.2.1 h.2.2.2.1 h.2.2.2.2) else none
+  -- APSR.GE is not represented by the current machine state.
+  | .padd16 .. => none
   | .str _ rt rn (.off _) _ => if h : rt ≠ Reg4.pc ∧ rn ≠ Reg4.pc then
       some (.storeOffset h.1 h.2) else none
   | _ => none
 
-private theorem parityShift (a d : Addr32) (even : d.getLsbD 0 = false) :
-    (a+d).getLsbD 0 = a.getLsbD 0 := by bv_decide
+theorem parityShift (a d : Addr32) (even : d.getLsbD 0 = false) :
+    (a+d).getLsbD 0 = a.getLsbD 0 := by
+  rw [BitVec.getLsbD_add (by decide)]
+  simp [show d[0] = false from even]
 
 set_option maxHeartbeats 2800000 in
 theorem execShift (prof : Profile) (d : Addr32) (s : State) {i : Instr}
@@ -234,7 +241,7 @@ private def checkedEveryOffset (hs : Array Halfword) : Bool :=
   (List.range (hs.size * 2)).all fun off =>
     ((⟨0, hs⟩ : Code).instr (BitVec.ofNat 32 off)).all fun i => (offsetSafe i).isSome
 
-private theorem instrShift (base d : Addr32) (hs : Array Halfword) (p : Addr32)
+theorem instrShift (base d : Addr32) (hs : Array Halfword) (p : Addr32)
     (even : d.getLsbD 0 = false) :
     (⟨base+d, hs⟩ : Code).instr (p+d) = (⟨base, hs⟩ : Code).instr p := by
   have fetch (q : Addr32) :
@@ -246,9 +253,9 @@ private theorem instrShift (base d : Addr32) (hs : Array Halfword) (p : Addr32)
   unfold Code.instr Code.fetchRaw
   rw [fetch, next, fetch]
 
-private theorem allowed {i : Instr} (prof : Profile) (d : Addr32) (s : State)
-    (ok : Safe i) (prior : InstrOk prof Perm32.top i s) :
-    InstrOk prof Perm32.top i (shiftPc d s) := by
+theorem allowed {P : Perm32} {i : Instr} (prof : Profile) (d : Addr32) (s : State)
+    (ok : Safe i) (prior : InstrOk prof P i s) :
+    InstrOk prof P i (shiftPc d s) := by
   cases ok <;> simpa [InstrOk, access, shiftPc, State.setPc, State.inITBlock,
     State.lastInITBlock, State.currentCond, evalAddrMode, evalDualMode, State.reg, *] using prior
 
@@ -260,7 +267,7 @@ private theorem offsetAllowed {i : Instr} (prof : Profile) (d : Addr32) (s : Sta
   | it => simpa [InstrOk, access, shiftPc, State.setPc, State.inITBlock,
       State.lastInITBlock, State.currentCond] using prior
 
-private theorem domShift (base d : Addr32) (hs : Array Halfword) (s : State) :
+theorem domShift (base d : Addr32) (hs : Array Halfword) (s : State) :
     InD (dom (base+d) hs) (shiftPc d s) ↔ InD (dom base hs) s := by
   have diff : s.pc+d-(base+d) = s.pc-base := by bv_omega
   simp [InD, dom, NoCompiler.Machine.Dom.mem, shiftPc, State.setPc, diff, -BitVec.toNat_sub]
@@ -306,8 +313,9 @@ private def returnWitness : (i : Instr) → Option (PLift (i = returnInstr))
 
 private def keepsLink : Instr → Bool
   | .str _ _ rn (.pre _) _ | .str _ _ rn (.post _) _ => decide (rn ≠ Reg4.lr)
+  | .ldrd rt rt2 rn (.pre _) => decide (rt ≠ Reg4.lr ∧ rt2 ≠ Reg4.lr ∧ rn ≠ Reg4.lr)
   | .ldrd rt rt2 .. => decide (rt ≠ Reg4.lr ∧ rt2 ≠ Reg4.lr)
-  | .padd16 _ _ rd .. | .mla rd .. | .bfx _ rd .. | .smulxy rd .. | .subReg rd .. | .adcReg rd .. | .rsbImm rd ..
+  | .padd16 _ _ rd .. | .mla rd .. | .bfx _ rd .. | .smulxy rd .. | .subReg rd .. | .adcImm rd .. | .adcReg rd .. | .rsbImm rd ..
   | .pkh _ rd .. | .smuad rd .. | .smlaxy rd .. => decide (rd ≠ Reg4.lr)
   | .smlald rdLo rdHi .. | .smlal rdLo rdHi .. | .smull rdLo rdHi .. | .umull rdLo rdHi .. | .umlal rdLo rdHi .. => decide (rdLo ≠ Reg4.lr ∧ rdHi ≠ Reg4.lr)
   | .ldr _ _ rt rn (.pre _) _ | .ldr _ _ rt rn (.post _) _ => decide (rt ≠ Reg4.lr ∧ rn ≠ Reg4.lr)
@@ -413,7 +421,7 @@ private theorem execLocalFacts {prof : Profile} {s t : State} {i : Instr}
 
 /-- Candidate starts obtained by walking decoded instruction widths. The check
     below independently verifies closure at every in-region branch destination. -/
-private def instructionStarts (hs : Array Halfword) : List Addr32 :=
+def instructionStarts (hs : Array Halfword) : List Addr32 :=
   ((List.range hs.size).foldl (fun (offset, starts) _ =>
     if offset.toNat < hs.size * 2 then
       match (⟨0, hs⟩ : Code).instr offset with
@@ -438,7 +446,7 @@ private theorem nextPc_mem {i : Instr} (valid : Safe i) (s : State) (base : Addr
     split <;> simp [next, far, Instr.width]
   | branch => simp [nextPc, nextTargets, far]
   | nop | immediate | movRegister | extendRegister | addConst | subConst | dualAccumulate | addShifted | shiftByReg |
-    shiftByImm | saturate | multiply | multiplySubtract | clearBits | storeRegister | logicImmediate | logicRegister | extendLanes | accumulateLanes | compareImmediate | compareRegister | longAccumulate | loadRegister | loadPre | loadPost | loadOffset | packHalfwords | multiplyLanes | storePost | multiplyLong | storePre | accumulateHalfwords | storeDouble | unsignedLong | unsignedAccumulate | subtractShifted | addCarryShifted | reverseSubtract | multiplyAdd | extractBits | multiplyHalfwords | loadDouble | addLanes | storeOffset =>
+    shiftByImm | saturate | multiply | multiplySubtract | clearBits | storeRegister | logicImmediate | logicRegister | extendLanes | accumulateLanes | compareImmediate | compareRegister | longAccumulate | loadRegister | loadPre | loadPost | loadOffset | packHalfwords | multiplyLanes | storePost | multiplyLong | storePre | accumulateHalfwords | storeDouble | unsignedLong | unsignedAccumulate | subtractShifted | addCarryImmediate | addCarryShifted | reverseSubtract | multiplyAdd | extractBits | multiplyHalfwords | loadDouble | loadDoublePre | storeOffset =>
       simp [nextPc, nextTargets, next]
 
 /-- Exclude one offset from all possible prefix successors, keeping IT clear. -/
@@ -591,7 +599,7 @@ private theorem execLocalInside {prof : Profile} {base : Addr32} {hs : Array Hal
       · simpa [nextPc, h, next, -BitVec.toNat_sub] using localEdge.2
     | branch =>
       simpa [stays, nextPc, far, -BitVec.toNat_sub] using localEdge
-    | nop | immediate | movRegister | extendRegister | addConst | subConst | dualAccumulate | addShifted | shiftByReg | shiftByImm | saturate | multiply | multiplySubtract | clearBits | storeRegister | logicImmediate | logicRegister | extendLanes | accumulateLanes | compareImmediate | compareRegister | longAccumulate | loadRegister | loadPre | loadPost | loadOffset | packHalfwords | multiplyLanes | storePost | multiplyLong | storePre | accumulateHalfwords | storeDouble | unsignedLong | unsignedAccumulate | subtractShifted | addCarryShifted | reverseSubtract | multiplyAdd | extractBits | multiplyHalfwords | loadDouble | addLanes | storeOffset =>
+    | nop | immediate | movRegister | extendRegister | addConst | subConst | dualAccumulate | addShifted | shiftByReg | shiftByImm | saturate | multiply | multiplySubtract | clearBits | storeRegister | logicImmediate | logicRegister | extendLanes | accumulateLanes | compareImmediate | compareRegister | longAccumulate | loadRegister | loadPre | loadPost | loadOffset | packHalfwords | multiplyLanes | storePost | multiplyLong | storePre | accumulateHalfwords | storeDouble | unsignedLong | unsignedAccumulate | subtractShifted | addCarryImmediate | addCarryShifted | reverseSubtract | multiplyAdd | extractBits | multiplyHalfwords | loadDouble | loadDoublePre | storeOffset =>
       simpa [stays, nextPc, next, -BitVec.toNat_sub] using localEdge
   refine ⟨?_, link noLink, clean, live⟩
   simpa only [dom, NoCompiler.Machine.Dom.mem, List.any_cons, List.any_nil,
@@ -605,20 +613,22 @@ private theorem returnEffect (prof : Profile) (s : State) (clear : s.itState = 0
   simp [exec, returnInstr, itIllegal, Instr.isBranch, State.inITBlock, clear, feature,
     spWriteGuard, bxWritePC, thumb, Nat.not_le_of_lt exc, State.setPc, State.advanceIT, returnPc]
 
-private theorem returningStep {prof : Profile} {base : Addr32} {hs : Array Halfword} {s t : State}
-    (even : (-base).getLsbD 0 = false) (checked : checkedReturns hs = true)
+private theorem returningStep {P : Perm32} {prof : Profile} {base d dst : Addr32} (offset : base+d = dst) (normal : (-base).getLsbD 0 = false) {hs : Array Halfword} {s t : State}
+    (even : (d).getLsbD 0 = false) (checked : checkedReturns hs = true)
     (inside : (dom base hs).mem s.pc) (it : s.itState = 0)
     (thumb : (s.reg Reg4.lr).getLsbD 0 = true) (exc : (s.reg Reg4.lr).toNat < 0xF0000000)
-    (one : Step prof ⟨base, hs⟩ .top s t) :
-    (t.pc = returnPc (s.reg Reg4.lr) ∧ Step prof ⟨0, hs⟩ .top (shiftPc (-base) s) t) ∨
+    (one : Step prof ⟨base, hs⟩ P s t) :
+    (t.pc = returnPc (s.reg Reg4.lr) ∧ Step prof ⟨dst, hs⟩ P (shiftPc d s) t) ∨
     (InD (dom base hs) t ∧ t.reg Reg4.lr = s.reg Reg4.lr ∧ t.itState = 0 ∧
-      Step prof ⟨0, hs⟩ .top (shiftPc (-base) s) (shiftPc (-base) t)) := by
+      Step prof ⟨dst, hs⟩ P (shiftPc d s) (shiftPc d t)) := by
   have zero : base + -base = 0 := by bv_omega
   have toOffset : s.pc + -base = s.pc-base := by bv_omega
   cases one with
   | @exec i live di permitted acted =>
-    have normalized := instrShift base (-base) hs s.pc even
+    have normalized := instrShift base (-base) hs s.pc normal
     rw [zero, di] at normalized
+    have relocated := instrShift base d hs s.pc even
+    rw [offset,di] at relocated
     have qOffset : (s.pc-base).toNat < hs.size * 2 := by
       simpa [dom, NoCompiler.Machine.Dom.mem, -BitVec.toNat_sub] using inside
     have index : BitVec.ofNat 32 (s.pc-base).toNat = s.pc-base := by
@@ -639,7 +649,7 @@ private theorem returningStep {prof : Profile} {base : Addr32} {hs : Array Halfw
       have final := returnEffect prof s it thumb exc feature
       rw [final] at acted
       cases Option.some.inj acted
-      refine .inl ⟨rfl, .exec live normalized ?_ ?_⟩
+      refine .inl ⟨rfl, .exec live relocated ?_ ?_⟩
       · simpa [InstrOk, access, shiftPc, State.setPc, State.inITBlock, State.lastInITBlock,
           State.currentCond, returnInstr] using permitted
       · exact returnEffect prof _ it thumb exc feature
@@ -648,56 +658,57 @@ private theorem returningStep {prof : Profile} {base : Addr32} {hs : Array Halfw
       obtain ⟨valid, _⟩ := Option.isSome_iff_exists.mp safeI
       obtain ⟨active, link, clear, alive⟩ := execLocalInside valid noLink it both.2 acted
       refine .inr ⟨⟨active, alive.trans live⟩, link, clear,
-        .exec live normalized (allowed prof (-base) s valid permitted) ?_⟩
+        .exec live relocated (allowed prof d s valid permitted) ?_⟩
       rw [execShift prof _ s even valid, acted]
       rfl
 
-private theorem returningRun {prof : Profile} {base : Addr32} {hs : Array Halfword} {s t : State}
-    (even : (-base).getLsbD 0 = false) (checked : checkedReturns hs = true)
+theorem returningRunAt {P : Perm32} {prof : Profile} {base d dst : Addr32} (offset : base+d = dst) {hs : Array Halfword} {s t : State}
+    (normal : (-base).getLsbD 0 = false) (even : d.getLsbD 0 = false) (checked : checkedReturns hs = true)
     (inside : InD (dom base hs) s) (it : s.itState = 0)
     (thumb : (s.reg Reg4.lr).getLsbD 0 = true) (exc : (s.reg Reg4.lr).toNat < 0xF0000000)
     (out : ¬ (dom base hs).mem (returnPc (s.reg Reg4.lr)))
-    (outZero : ¬ (dom 0 hs).mem (returnPc (s.reg Reg4.lr)))
-    (run : Run prof ⟨base, hs⟩ (dom base hs) s t) :
-    Run prof ⟨0, hs⟩ (dom 0 hs) (shiftPc (-base) s) t := by
-  have zero : base + -base = 0 := by bv_omega
+    (outDest : ¬ (dom dst hs).mem (returnPc (s.reg Reg4.lr)))
+    (run : Core.Run (Step prof ⟨base, hs⟩ P) (InD (dom base hs)) s t) :
+    Core.Run (Step prof ⟨dst, hs⟩ P) (InD (dom dst hs)) (shiftPc d s) t := by
   induction run with
   | done done => exact False.elim (done inside)
   | @step s u t active one tail transfer =>
-    have activeZero : InD (dom 0 hs) (shiftPc (-base) s) :=
-      zero ▸ (domShift base (-base) hs _).mpr active
-    rcases returningStep even checked active.1 it thumb exc one with
+    have activeDest : InD (dom dst hs) (shiftPc d s) :=
+      offset ▸ (domShift base d hs _).mpr active
+    rcases returningStep offset normal even checked active.1 it thumb exc one with
       ⟨pc, step⟩ | ⟨next, link, clear, step⟩
     · cases tail with
-      | done _ => exact .step activeZero step (.done fun active' => outZero (pc ▸ active'.1))
+      | done _ => exact .step activeDest step (.done fun active' => outDest (pc ▸ active'.1))
       | step active' _ _ => exact False.elim (out (pc ▸ active'.1))
-    · exact .step activeZero step
-        (transfer next clear (link ▸ thumb) (link ▸ exc) (link ▸ out) (link ▸ outZero))
+    · exact .step activeDest step
+        (transfer next clear (link ▸ thumb) (link ▸ exc) (link ▸ out) (link ▸ outDest))
 
 theorem placedReturns {wl wr : Array Halfword} {pre : State → Prop} {obs : Obs}
     (prof : Profile) (base : Addr32) (even : (-base).getLsbD 0 = false)
+    (dest : Addr32) (evenR : (-dest).getLsbD 0 = false)
     (okL : checkedReturns wl = true) (okR : checkedReturns wr = true)
     (nonemptyL : 0 < wl.size) (nonemptyR : 0 < wr.size)
     (canonical : PartialEquiv prof ⟨0, wl⟩ (dom 0 wl) 0 ⟨0, wr⟩ (dom 0 wr) 0 pre obs)
     (s l r : State) (entry : s.pc = base)
     (relEntry : RelEntry (dom 0 wl) (dom 0 wr) obs.zone (shiftPc (-base) s))
     (retL : ¬ (dom base wl).mem (returnPc (s.reg Reg4.lr)))
-    (retR : ¬ (dom base wr).mem (returnPc (s.reg Reg4.lr)))
+    (retR : ¬ (dom dest wr).mem (returnPc (s.reg Reg4.lr)))
     (hp : pre (shiftPc (-base) s))
     (left : Run prof ⟨base, wl⟩ (dom base wl) s l)
-    (right : Run prof ⟨base, wr⟩ (dom base wr) s r) : obs.Eq s l r := by
+    (right : Run prof ⟨dest, wr⟩ (dom dest wr) (s.setPc dest) r) : obs.Eq s l r := by
   have zero : base + -base = 0 := by bv_omega
   have pc0 : (shiftPc (-base) s).pc = 0 := by simp [shiftPc, State.setPc, entry, zero]
-  have rightEntry : (shiftPc (-base) s).setPc 0 = shiftPc (-base) s := by
-    simp [shiftPc, State.setPc, entry, zero]
+  have rightEntry : shiftPc (-dest) (s.setPc dest) = (shiftPc (-base) s).setPc 0 := by
+    simp [shiftPc, State.setPc, show dest + -dest = 0 by bv_omega]
   have insideL : (dom base wl).mem s.pc := by
     simp [dom, NoCompiler.Machine.Dom.mem, entry, nonemptyL, -BitVec.toNat_sub]
-  have insideR : (dom base wr).mem s.pc := by
-    simp [dom, NoCompiler.Machine.Dom.mem, entry, nonemptyR, -BitVec.toNat_sub]
-  have l0 := returningRun even okL ⟨insideL, relEntry.live⟩ relEntry.itClear
+  have insideR : (dom dest wr).mem dest := by
+    simp [dom, NoCompiler.Machine.Dom.mem, nonemptyR, -BitVec.toNat_sub]
+  have l0 := returningRunAt (show base + -base = 0 by bv_omega) even even okL ⟨insideL, relEntry.live⟩ relEntry.itClear
     relEntry.lrThumb relEntry.lrNotExc retL relEntry.retL left
-  have r0 := returningRun even okR ⟨insideR, relEntry.live⟩ relEntry.itClear
+  have r0 := returningRunAt (s := s.setPc dest) (show dest + -dest = 0 by bv_omega) evenR evenR okR ⟨insideR, relEntry.live⟩ relEntry.itClear
     relEntry.lrThumb relEntry.lrNotExc retR relEntry.retR right
-  exact canonical (shiftPc (-base) s) l r ⟨pc0, relEntry, hp⟩ l0 (rightEntry.symm ▸ r0)
+  rw [rightEntry] at r0
+  exact canonical (shiftPc (-base) s) l r ⟨pc0, relEntry, hp⟩ l0 r0
 
 end NoCompiler.Deployment.Binding.ThumbCanonical

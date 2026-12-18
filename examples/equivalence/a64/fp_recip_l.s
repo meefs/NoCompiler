@@ -4,7 +4,8 @@
 #:   in     x0: int(ω)
 #:   borrow ω ↦ bytes[4] rw
 #:   stack  0
-#~ fp recip s0:f32[-1,1] s1:f32[0.5,1] --fp-out s0
+#~ witness recip {"maps":[[0,4]],"simd":[[1,1065353216,0]]}
+#~ fp recip --outs none s0:f32[-1,1] s1:f32[0.5,1] --fp-out s0 --approx 1e-6
 	.text
 	.globl recip
 	.p2align 2

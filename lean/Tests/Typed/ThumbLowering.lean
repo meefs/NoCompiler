@@ -187,6 +187,12 @@ example : moveFlags (.addReg NoCompiler.ISA.Armv7EM.Reg4.sp NoCompiler.ISA.Armv7
 example : moveFlags (.adcReg NoCompiler.ISA.Armv7EM.Reg4.r0 NoCompiler.ISA.Armv7EM.Reg4.r0 NoCompiler.ISA.Armv7EM.Reg4.r1 .lsl 0 true false 2)
     { multiplyInput with flagC := true } = some (some (6#32, false, false, false)) := by decide +kernel
 
+example : moveFlags (.adcImm NoCompiler.ISA.Armv7EM.Reg4.r0 NoCompiler.ISA.Armv7EM.Reg4.r0 7 true)
+    { multiplyInput with flagC := true } = some (some (10#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.adcImm NoCompiler.ISA.Armv7EM.Reg4.r0 NoCompiler.ISA.Armv7EM.Reg4.r0 7 true)
+    { multiplyInput with flagC := false } = some (some (9#32, false, false, false)) := by decide +kernel
+
 example : moveFlags (.sbcReg NoCompiler.ISA.Armv7EM.Reg4.r0 NoCompiler.ISA.Armv7EM.Reg4.r0 NoCompiler.ISA.Armv7EM.Reg4.r1 .lsl 0 true false 2) multiplyInput =
     some (some (0xfffffffe#32, true, false, false)) := by decide +kernel
 

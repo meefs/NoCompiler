@@ -116,4 +116,88 @@ theorem laneN_lt (v : BitVec 128) {e : Nat} (he : e ≤ 64) (i : Nat) : (laneN v
   rw [laneN, BitVec.toNat_ofNat]
   exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (Nat.mod_lt _ (Nat.two_pow_pos e))
 
+private theorem laneN_gather (e n : Nat) (he : 0 < e) (he' : e ≤ 64)
+    (hn : n * e ≤ 128) (src : Nat → BitVec 128) (idx : Nat → Nat) (i : Nat) :
+    laneN ((List.range n).foldl (fun acc j =>
+      acc ||| (getSimdLane (src j) e (idx j) <<< (j * e))) 0#128) e i =
+      if i < n then laneN (src i) e (idx i) else 0 := by
+  have h := laneN_pack he he' (fun j => getSimdLane (src j) e (idx j)) hn i
+  have masked (v : BitVec 128) (k : Nat) :
+      getSimdLane v e k &&& lmask e = getSimdLane v e k := by
+    unfold getSimdLane lmask
+    rw [BitVec.and_assoc, BitVec.and_self]
+  unfold pack packStep at h
+  simp only [masked, List.range_eq_range', getSimdLane_laneN he',
+    Nat.mod_eq_of_lt (laneN_lt _ he' _), BitVec.ofNat_toNat, BitVec.setWidth_eq] at h ⊢
+  exact h
+
+/-- Lane mapping for LD2/LD3/LD4, including zeroing the unused high half. -/
+theorem laneN_deinterleave (q : Bool) (size : BitVec 2) (count channel : Nat)
+    (c0 c1 c2 c3 : BitVec 128) (i : Nat) :
+    let e := 8 <<< size.toNat
+    let n := (if q then 128 else 64) / e
+    let pos := i * count + channel
+    let chunk := match pos / n with | 0 => c0 | 1 => c1 | 2 => c2 | _ => c3
+    laneN (simdDeinterleaveReg q size count channel c0 c1 c2 c3) e i =
+      if i < n then laneN chunk e (pos % n) else 0 := by
+  let e := 8 <<< size.toNat
+  let n := (if q then 128 else 64) / e
+  exact laneN_gather e n (by revert size; decide) (by revert size; decide)
+    (by revert q size; decide)
+    (fun j => match (j * count + channel) / n with | 0 => c0 | 1 => c1 | 2 => c2 | _ => c3)
+    (fun j => (j * count + channel) % n) i
+
+/-- Lane mapping for ST2/ST3/ST4, with the architectural register wrap. -/
+theorem laneN_interleave (q : Bool) (size : BitVec 2) (count : Nat) (vt : BitVec 5)
+    (rd : BitVec 5 → BitVec 128) (r : BitVec 5) (i : Nat) :
+    let e := 8 <<< size.toNat
+    let n := (if q then 128 else 64) / e
+    let pos := (r - vt).toNat * n + i
+    laneN (simdInterleaveChunk q size count vt rd r) e i =
+      if i < n then laneN (rd (vt + BitVec.ofNat 5 (pos % count))) e (pos / count) else 0 := by
+  let e := 8 <<< size.toNat
+  let n := (if q then 128 else 64) / e
+  exact laneN_gather e n (by revert size; decide) (by revert size; decide)
+    (by revert q size; decide)
+    (fun j => rd (vt + BitVec.ofNat 5 (((r - vt).toNat * n + j) % count)))
+    (fun j => ((r - vt).toNat * n + j) / count) i
+
+/-- Symbolic lane projection for multiple-structure loads. Each source
+    is a chunk of consecutive memory, indexed by chunk and lane. -/
+def deinterleaveT (q : Bool) (size : BitVec 2) (count channel : Nat)
+    (chunks : Nat → Nat → Tm) (i : Nat) : Tm :=
+  let n := (if q then 128 else 64) / (8 <<< size.toNat)
+  let pos := i * count + channel
+  if i < n then chunks (pos / n) (pos % n) else .lit 0
+
+theorem deinterleaveT_sound (ρ : Env) (q : Bool) (size : BitVec 2) (count channel : Nat)
+    (chunks : Nat → Nat → Tm) (c0 c1 c2 c3 : BitVec 128) (i : Nat)
+    (h : ∀ k j, (chunks k j).W ρ =
+      laneN (match k with | 0 => c0 | 1 => c1 | 2 => c2 | _ => c3) (8 <<< size.toNat) j) :
+    (deinterleaveT q size count channel chunks i).W ρ =
+      laneN (simdDeinterleaveReg q size count channel c0 c1 c2 c3) (8 <<< size.toNat) i := by
+  rw [laneN_deinterleave]
+  simp only [deinterleaveT]
+  by_cases hi : i < (if q then 128 else 64) / (8 <<< size.toNat) <;> simp only [hi, ite_true, ite_false]
+  · exact h _ _
+  · rfl
+
+/-- Symbolic lane projection for multiple-structure stores. -/
+def interleaveT (q : Bool) (size : BitVec 2) (count : Nat) (vt : BitVec 5)
+    (regs : BitVec 5 → Nat → Tm) (r : BitVec 5) (i : Nat) : Tm :=
+  let n := (if q then 128 else 64) / (8 <<< size.toNat)
+  let pos := (r - vt).toNat * n + i
+  if i < n then regs (vt + BitVec.ofNat 5 (pos % count)) (pos / count) else .lit 0
+
+theorem interleaveT_sound (ρ : Env) (q : Bool) (size : BitVec 2) (count : Nat)
+    (vt : BitVec 5) (regs : BitVec 5 → Nat → Tm) (rd : BitVec 5 → BitVec 128)
+    (r : BitVec 5) (i : Nat)
+    (h : ∀ k j, (regs k j).W ρ = laneN (rd k) (8 <<< size.toNat) j) :
+    (interleaveT q size count vt regs r i).W ρ =
+      laneN (simdInterleaveChunk q size count vt rd r) (8 <<< size.toNat) i := by
+  rw [laneN_interleave]
+  simp only [interleaveT]
+  by_cases hi : i < (if q then 128 else 64) / (8 <<< size.toNat) <;> simp only [hi, ite_true, ite_false]
+  · exact h _ _
+  · rfl
 end NoCompiler.ISA.AArch64.Rel

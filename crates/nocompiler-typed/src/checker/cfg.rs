@@ -199,6 +199,7 @@ pub(crate) fn tau_region(
 pub(crate) enum Step<Edge, State> {
     Edges(Vec<(usize, Edge)>),
     Return(State),
+    ConditionalReturn(State, usize, Edge),
 }
 
 type PointInput<'a, C, E, State, Error> =
@@ -246,6 +247,10 @@ pub(crate) fn check_points<C, E, State, Error>(
         };
         let edges = match transfer(context, source, state)? {
             Step::Edges(edges) => edges,
+            Step::ConditionalReturn(state, next, edge) => {
+                check_return(context, source, state)?;
+                vec![(next, edge)]
+            }
             Step::Return(state) => {
                 check_return(context, source, state)?;
                 continue;

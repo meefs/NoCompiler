@@ -1,31 +1,17 @@
+import NoCompiler.Machine.Bytes.Packed
 import NoCompiler.Rel.Symbolic.HandGoal
-import NoCompiler.ISA.AArch64.Rel.VecMem
+import NoCompiler.Machine.Bytes.LittleEndian
 
-open NoCompiler NoCompiler.Rel
+open NoCompiler NoCompiler.Rel NoCompiler.Machine.Bytes.Packed
 set_option maxRecDepth 4096
 set_option maxHeartbeats 1200000
-
-private theorem signLowHalf (x : Word) :
-    (281474976710656#64 * x).sshiftRight 48 = (x.setWidth 16).signExtend 64 := by
-  rw [BitVec.mul_comm, show 281474976710656#64 = BitVec.twoPow 64 48 from rfl,
-    ← BitVec.shiftLeft_eq_mul_twoPow]
-  apply BitVec.eq_of_getLsbD_eq
-  intro bit hbit
-  simp only [BitVec.getLsbD_sshiftRight, BitVec.getLsbD_signExtend,
-    BitVec.getLsbD_shiftLeft, BitVec.msb_eq_getLsbD_last, BitVec.getLsbD_setWidth]
-  by_cases low : bit < 16
-  · simp [low, show ¬64 ≤ bit by omega, show ¬48 + bit < 48 by omega,
-      show 48 + bit < 64 by omega, show 48 + bit - 48 = bit by omega]
-    intro _
-    omega
-  · simp [hbit, low, show ¬48 + bit < 64 by omega]
 
 private theorem finalPair_load (m : Word → Byte) (addr : Word) :
     let packed := (BitVec.ofNat 32 (readLE m addr 4)).setWidth 64
     loadVal .lh m addr = (281474976710656#64 * packed).sshiftRight 48 ∧
     loadVal .lh m (addr + 2#64) = (281474976710656#64 * (packed >>> 16)).sshiftRight 48 := by
-  have lo := NoCompiler.ISA.AArch64.Rel.readLE_digits m addr (n := 4) (k := 0) (b := 2) (by decide)
-  have hi := NoCompiler.ISA.AArch64.Rel.readLE_digits m addr (n := 4) (k := 2) (b := 2) (by decide)
+  have lo := NoCompiler.Machine.Bytes.readLE_digits m addr (n := 4) (k := 0) (b := 2) (by decide)
+  have hi := NoCompiler.Machine.Bytes.readLE_digits m addr (n := 4) (k := 2) (b := 2) (by decide)
   simp at lo hi
   simp only [loadVal]
   rw [← lo, ← hi]

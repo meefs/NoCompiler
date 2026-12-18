@@ -25,6 +25,8 @@ base), except that an untrusted root itself is never trusted.
 namespace NcAudit
 open Lean
 
+def replayNative : Bool := @NATIVE@
+
 def trustedRoots : Array Name := #[`Init, `Lean@TRUSTED@]
 def untrustedRoots : Array Name := #[@UNTRUSTED@]
 def targetModule : Option Name := @MODULE@
@@ -93,33 +95,68 @@ run_cmd do
   let t := closure env trustedRoots.toList {}
   let all := closure env untrustedRoots.toList {}
   let trusted (m : Name) : Bool :=
-    t.contains m || (!untrustedRoots.contains m && trustedPrefixes.any (·.isPrefixOf m))
+    !untrustedRoots.contains m && (t.contains m || trustedPrefixes.any (·.isPrefixOf m))
   let u := all.toList.filter (!trusted ·)
   let uset := u.foldl (·.insert ·) ({} : NameSet)
+  let axioms ← match theoremName with
+    | some thm =>
+      let saved ← getEnv
+      setEnv env
+      let axioms ← if (env.find? thm).isSome then collectAxioms thm else pure #[]
+      setEnv saved
+      pure axioms
+    | none => pure #[]
   let mut violations : Array Json := #[]
+  let mut equations : Array (Name × Expr) := #[]
   for m in u do
     let some i := env.getModuleIdx? m | continue
     let md := env.header.moduleData[i.toNat]!
     for (ext, es) in md.entries do
+      -- Recursive definitions register their generated equations. This
+      -- extension records metadata and does not install an elaborator.
+      if ext == `Lean.Elab.Structural.eqnInfoExt then continue
       let low := ext.toString.toLower
       if es.size > 0 && deniedExt.any (low.contains ·) then
         violations := violations.push <| Json.mkObj
           [("module", str m), ("extension", str ext), ("entries", toJson es.size)]
     for c in md.constNames do
       let some ci := env.find? c | continue
+      -- A native-looking name alone is insufficient. Check the exact
+      -- closed Boolean equation emitted by Lean.Meta.nativeEqTrue.
+      if let .axiomInfo ax := ci then
+        let args := ax.type.getAppArgs
+        if ax.type.isAppOfArity ``Eq 3 && args[0]!.isConstOf ``Bool &&
+            args[2]!.isConstOf ``Bool.true && !args[1]!.hasLooseBVars then
+          if theoremName.isNone || axioms.contains c then
+            equations := equations.push (c, args[1]!)
+        else
+          violations := violations.push <| Json.mkObj
+            [("module", str m), ("invalid_native_axiom", str c)]
       if let some h := ci.type.getAppFn.constName? then
         if metaType h then
           violations := violations.push <| Json.mkObj
             [("module", str m), ("constant", str c), ("type", str h)]
+  -- Verify the Boolean computation again in a fresh environment. Never
+  -- use the newly generated declaration as evidence for the audited theorem.
+  -- Kernel mode forbids native dependencies and never executes this step.
+  if replayNative && violations.isEmpty && !equations.isEmpty then
+    let saved ← getEnv
+    for (name, e) in equations do
+      setEnv env
+      let ok ← try
+        Lean.Elab.Command.liftTermElabM do
+          match ← Lean.Meta.nativeEqTrue `audit e with
+          | .success _ => pure true
+          | .notTrue => pure false
+      catch _ => pure false
+      setEnv saved
+      unless ok do
+        violations := violations.push <| Json.mkObj [("invalid_native_axiom", str name)]
   let mut fields : List (String × Json) :=
     [("untrusted_modules", toJson (u.map toString)), ("violations", toJson violations)]
   if let some thm := theoremName then
     match env.find? thm with
     | some (.thmInfo v) =>
-      let saved ← getEnv
-      setEnv env
-      let axioms ← collectAxioms thm
-      setEnv saved
       let tset := (env.header.moduleNames.filter trusted).foldl (·.insert ·) ({} : NameSet)
       let bad := stmtDeps env tset uset v.type.getUsedConstants.toList {} #[]
       fields := fields ++

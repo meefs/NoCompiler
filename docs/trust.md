@@ -45,6 +45,31 @@ Native mode trusts, beyond the kernel, the Lean compiler and runtime: the compil
 
 Native evaluation is sound only for definitions whose compiled code is their definition. A check run by `native_decide` must therefore not reach an `@[implemented_by]` or `@[extern]` definition outside Lean's core. The library tactics refuse such a goal before evaluating it, and a test checks every checker the tools evaluate natively. The certificate searches (inference, the SMT bridge) do use `implemented_by`; they run only to produce certificates, never inside a native check.
 
+### Hand-written facts
+
+Local search compiles named path goals and RV64 rewrites in a separate
+module and checks the final theorem's reported axioms. These results depend
+on the local proof code and tools. A local report is unsuitable as a
+third-party attestation.
+
+For independent verification, rerun the proof with `NOCOMPILER_AUDIT_HAND=1`
+in a clean, evaluator-controlled build. This is also the path taken by
+explicit rewrite checks and kernel-only proofs. It derives an expected
+proposition from the parsed
+literals or rewrite patterns. The audit imports both as data with extensions
+disabled and asks the kernel for definitional equality. A matching statement
+does not by itself authorize an axiom. The audit checks the transitive axiom
+list and scans untrusted modules for changes to elaboration. In native mode
+it also checks the form of native Boolean equations declared there and runs
+the computations again with Lean. Kernel-only mode skips native evaluation
+and rejects dependencies on native axioms.
+
+This is a proof check, not a process sandbox. Compiling submitted Lean and
+running native computations can execute code. Use an isolated builder with
+trusted tools, a clean module search path and an evaluator-owned input
+contract. A locally computed hash records identity. Approval comes from
+whoever controls the pin and the build environment.
+
 ## 3. Trusted base
 
 | Component | RV64 | AArch64 | ARMv7E-M (Thumb-2) | How it is checked |

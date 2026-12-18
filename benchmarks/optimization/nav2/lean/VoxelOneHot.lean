@@ -1,73 +1,6 @@
-import NoCompiler.Rel.Symbolic.HandGoal
-open NoCompiler
-
-open NoCompiler.Rel
-
-private def countBitTerm (t : Tm) : Nat → Tm
-  | 0 => .rop .and t (.lit 1)
-  | n + 1 => .rop .and (.lit 1) (.sh .srli t (n + 1))
-
-private def countWordTerm (t : Tm) : Nat → Tm
-  | 0 => countBitTerm t 0
-  | n + 1 => .rop .add (countWordTerm t n) (countBitTerm t (n + 1))
-
-private def countBitWord (x : Word) : Nat → Word
-  | 0 => x &&& 1
-  | n + 1 => 1 &&& (x >>> (n + 1))
-
-private def countWord (x : Word) : Nat → Word
-  | 0 => countBitWord x 0
-  | n + 1 => countWord x n + countBitWord x (n + 1)
-
-private theorem countBitTerm_W (ρ : Env) (t : Tm) (n : Nat) :
-    (countBitTerm t n).W ρ = countBitWord (t.W ρ) n := by
-  cases n <;> rfl
-
-private theorem countWordTerm_W (ρ : Env) (t : Tm) (n : Nat) :
-    (countWordTerm t n).W ρ = countWord (t.W ρ) n := by
-  induction n with
-  | zero => exact countBitTerm_W ρ t 0
-  | succ n ih =>
-    simp only [countWordTerm, countWord, Tm.W_rop, evalR, ih, countBitTerm_W]
-
-private def rawPopSum (x : Word) : Word := countWord x 31
-
-private theorem countWordTerm32_W (ρ : Env) (t : Tm) :
-    (countWordTerm t 31).W ρ = rawPopSum (t.W ρ) := countWordTerm_W ρ t 31
-
-theorem rawPopSum8 (x : Word) :
-    (rawPopSum x).setWidth 8 = (x.setWidth 32).cpop.setWidth 8 := by
-  simp only [rawPopSum, countWord, countBitWord, fun (a b : Word) => BitVec.setWidth_add (i := 8) a b (by decide)]
-  bv_decide (config := { timeout := 45 })
-
-private theorem oneHot32 (x : BitVec 32) (h : x ≠ 0) :
-    (x.cpop == 1#32) = ((x &&& (x - 1#32)) == 0#32) := by
-  bv_decide
-
-private theorem byteIsOne (x : Word) :
-    ((255#64 &&& x) + 18446744073709551615#64 == 0#64) = (x.setWidth 8 == 1#8) := by
-  bv_decide
-
-private theorem cpopIsOne (x : BitVec 32) : (x.cpop.setWidth 8 == 1#8) = (x.cpop == 1#32) := by
-  bv_decide
-
-private theorem clearLowest (x : Word) :
-    ((4294967295#64 &&& (x &&& (x + 18446744073709551615#64))) == 0#64) =
-      ((x.setWidth 32 &&& (x.setWidth 32 - 1#32)) == 0#32) := by
-  bv_decide
-
-private theorem branchMatches (x : Word) (hnz : (x == 0#64) = false)
-    (hwide : (4294967295#64).ult x = false) :
-    ((255#64 &&& rawPopSum x) + 18446744073709551615#64 == 0#64) =
-      ((4294967295#64 &&& (x &&& (x + 18446744073709551615#64))) == 0#64) := by
-  have hnz32 : x.setWidth 32 ≠ 0 := by bv_decide
-  rw [byteIsOne, rawPopSum8, cpopIsOne, oneHot32 _ hnz32, clearLowest]
-
-private theorem selfDifference (x : Word) :
-    (x + 18446744073709551615#64 * x == 0#64) = true := by
-  have h : 18446744073709551615#64 * x = -x := (BitVec.neg_eq_neg_one_mul x).symm
-  rw [h, BitVec.add_right_neg]
-  simp
+import NoCompiler.Rel.Symbolic.Arithmetic.BitCount
+import NoCompiler.Machine.Bytes.Packed
+open NoCompiler NoCompiler.Rel NoCompiler.Rel.BitCount
 
 private def popOneTest (t : Tm) : Tm :=
   .br .beq (.rop .add (.rop .and (.lit 255) (countWordTerm t 31)) (.lit (-1))) (.lit 0)
@@ -113,7 +46,7 @@ private theorem compareMeaning (ρ : Env) (p q : Tm) :
 
 private theorem diffClassEq (a b : Bool) (h : a = b) : diffClass a b = true := by
   subst b
-  exact selfDifference (classWord a)
+  exact NoCompiler.Machine.Bytes.Packed.sumCancel (classWord a)
 
 private theorem compareClassifications_B (ρ : Env) (t : Tm)
     (nonzero : (t.W ρ == 0#64) = false) (bounded : (4294967295#64).ult (t.W ρ) = false) :

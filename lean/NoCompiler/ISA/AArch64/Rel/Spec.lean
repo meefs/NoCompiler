@@ -16,8 +16,7 @@ no fault.
 runs are over: where control went, the execution status, the registers `o.outs` (the results:
 x0, x1), AAPCS64's callee-saved general-purpose registers (x19 to x29, sp), and every byte of
 memory except the `o.zone` bytes below the entry sp (the functions' stack frames, dead after the
-return). The flags, the other registers and the stack below sp are free to differ. (The SIMD
-registers are not compared: no instruction of the profile writes them, so every run keeps them.)
+return). The flags, the other registers and the stack below sp are free to differ. SIMD and flags require an explicit observation, as in ExactVec.
 
 `PartialEquiv`: started in the same state (the pc at each entry), any two finished runs are
 observably equal. With both functions' `Meets` (they terminate, meet their signatures), this is
@@ -37,14 +36,23 @@ structure Obs where
   zone : Nat
   deriving Repr
 
+/-- The control and register component shared by exact and approximate
+    observations. The rest of the observation must hold as well. -/
+abbrev Obs.withState (o : Obs) (sL sR : Arm64.State) (rest : Prop) : Prop :=
+  sL.pc = sR.pc ∧ sL.status = sR.status ∧
+    (∀ r ∈ o.outs ++ preservedRegs, reg sL r = reg sR r) ∧ rest
+
+/-- Compare memory outside the same entry-relative stack zone. A policy
+    may exempt a byte from equality when it has a separate FP obligation. -/
+abbrev Obs.memory (o : Obs) (s0 sL sR : Arm64.State) (policy : Word → Prop → Prop) : Prop :=
+  ∀ x, ¬ (Spec.stackRegion s0 o.zone).mem x → policy x (mem sL x = mem sR x)
+
 /-- The two final states look the same to the caller of the call entered in `s0`. (The status
     conjunct always holds of finished runs: every `NoCompiler.ISA.AArch64.Step` ends `Running`. It is kept so that
     the statement does not depend on that; nothing in the profile writes a trace, so there is no
     trace conjunct as in RISC-V's `Obs.Eq`.) -/
 def Obs.Eq (o : Obs) (s0 sL sR : Arm64.State) : Prop :=
-  sL.pc = sR.pc ∧ sL.status = sR.status ∧
-    (∀ r ∈ o.outs ++ preservedRegs, reg sL r = reg sR r) ∧
-    (∀ x, ¬ (Spec.stackRegion s0 o.zone).mem x → mem sL x = mem sR x)
+  o.withState sL sR (o.memory s0 sL sR (fun _ eq => eq))
 
 /-- The entry conditions shared by both sides: running, the return address (x30) outside both
     code regions and 4-byte aligned (as `Entry` requires of a call). -/

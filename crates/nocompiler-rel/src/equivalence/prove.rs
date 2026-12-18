@@ -91,8 +91,93 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     };
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let tmp = tmp.canonicalize().map_err(|e| e.to_string())?;
-    let l = side(&o.left, "left", &tmp)?;
-    let r = side(&o.right, "right", &tmp)?;
+    crate::equivalence::invalidate_stage2(&tmp)?;
+    let mut checked = o.clone();
+    let (l, r, binding) = if let Some([left, right]) = &o.typed_images {
+        use crate::deployment::typed_image::annotated;
+        let (l, bl, dl) = annotated(&o.left, left, "left", &tmp, o.approx.is_some())?;
+        let (r, br, dr) = annotated(&o.right, right, "right", &tmp, o.approx.is_some())?;
+        checked.artifact_checks = dl + &dr;
+        (
+            l,
+            r,
+            Some(json!({"status":"tool-checked", "placement_verified":false,
+            "left":bl,"right":br})),
+        )
+    } else {
+        (
+            side(&o.left, "left", &tmp)?,
+            side(&o.right, "right", &tmp)?,
+            None,
+        )
+    };
+    let thumb = crate::isa::armv7em::is_thumb(&l);
+    let (mut report, mut code) = prove_sides(&checked, tmp.clone(), l, r)?;
+    if tmp.join("hand/NcCheck/Proof.olean").is_file() {
+        report.insert(
+            "hand_proof_check".into(),
+            json!(if crate::checker::general::independent_audit(o.kernel) {
+                "independent"
+            } else {
+                "local"
+            }),
+        );
+    }
+    if let Some(mut binding) = binding {
+        let placed =
+            report.get("theorem").and_then(Value::as_str) == Some(PLACED_REFINEMENT) && code == 0;
+        let bound = placed
+            || (code == 0 && report.get("theorem").and_then(Value::as_str) == Some(BOUND_TYPED));
+        binding["artifact_bytes_verified"] = json!(bound);
+        binding["placement_verified"] = json!(placed);
+        if placed {
+            binding["placement_conditions"] = json!({
+                "independent_offsets":true,
+                "signature_permissions":true,
+                "artifact_bytes_verified":true,
+                "symbol_selection_verified":false,
+                "source_entry_required":true,
+                "return_outside_source_and_destination":true,
+                "loaded_memory_verified":false,
+                "hardware_refinement": if thumb { "conditional-on-compatible-loaded-images" } else { "unchecked" },
+                "dynamic_relocations_verified":false,
+            });
+        }
+        report.insert("typed_image_binding".into(), binding);
+        report.insert("redistribution_verified".into(), json!(false));
+        let typed_total = bound
+            && if o.require_refinement {
+                placed
+            } else {
+                match report.get("proof").and_then(Value::as_str) {
+                    Some("total-left") => true,
+                    Some("total") => {
+                        report.get("theorem").and_then(Value::as_str) == Some(BOUND_TYPED)
+                    }
+                    Some("approx-total") => {
+                        report.get("typed_pre_satisfiability_verified") == Some(&Value::Bool(true))
+                    }
+                    _ => false,
+                }
+            };
+        if code == 0 && !typed_total {
+            report.insert("verdict".into(), json!("not-proved"));
+            report.insert(
+                "error".into(),
+                json!("a total proof from the original signature is required"),
+            );
+            code = 1;
+        }
+    }
+    Ok((report, code))
+}
+
+fn prove_sides(
+    o: &Opts,
+    tmp: PathBuf,
+    l: Side,
+    r: Side,
+) -> Result<(Map<String, Value>, u8), String> {
     let a64 = crate::isa::aarch64::is_a64(&l) || crate::isa::aarch64::is_a64(&r);
     let thumb = crate::isa::armv7em::is_thumb(&l) || crate::isa::armv7em::is_thumb(&r);
     match o.target.as_deref() {

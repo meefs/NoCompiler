@@ -88,8 +88,15 @@ pub struct Opts {
     pub target: Option<String>,
     pub(crate) replacement: bool,
     pub(crate) require_typed: bool,
+    pub(crate) artifact_checks: String,
+    pub(crate) typed_images: Option<[String; 2]>,
     /// `--approx EPS`: error-bounded equivalence of the declared floating-point outputs (AArch64).
     pub approx: Option<crate::isa::aarch64::approx::ApproxArgs>,
+    pub(crate) full_observations: bool,
+    /// Prove the enclosing function with an in-place change limited to the supplied window.
+    pub(crate) contextual_region: bool,
+    pub(crate) require_refinement: bool,
+    pub(crate) bind_window: bool,
 }
 
 impl Opts {
@@ -128,7 +135,13 @@ impl Default for Opts {
             target: None,
             replacement: false,
             require_typed: false,
+            artifact_checks: String::new(),
+            typed_images: None,
             approx: None,
+            full_observations: false,
+            contextual_region: false,
+            require_refinement: false,
+            bind_window: false,
         }
     }
 }

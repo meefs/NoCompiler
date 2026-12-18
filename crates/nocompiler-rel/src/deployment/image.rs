@@ -53,8 +53,8 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
                 if (0xFB10..=0xFB4F).contains(&hw) {
                     return true;
                 }
-                // SMLALBB/BT/TB/TT, SMLALD{X} (0xFBC0..0xFBCF, hw2[7:6] == 0b10)
-                if (0xFBC0..=0xFBCF).contains(&hw) && (hw2 & 0x00C0) == 0x0080 {
+                // SMLALBB/BT/TB/TT, SMLALD{X} (0xFBC0..0xFBCF, hw2[7:4] in 8..=13)
+                if (0xFBC0..=0xFBCF).contains(&hw) && (8..=13).contains(&((hw2 >> 4) & 15)) {
                     return true;
                 }
                 // parallel addition and subtraction (0xFA80..0xFAFF, hw2 1111 xxxx 0xxx xxxx)
@@ -82,7 +82,7 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
     false
 }
 
-/// Read a Thumb-2 (`EM_ARM` ELF32 `ET_EXEC`) side by symbol name or explicit `START:END` range.
+/// Read Thumb-2 code from firmware or a named, sized Thumb function in a shared image.
 pub(crate) fn read_thumb_side(
     spec: &str,
     elf_path: &str,
@@ -94,9 +94,9 @@ pub(crate) fn read_thumb_side(
         return Err(format!("{elf_path}: not a little-endian ELF32 file"));
     }
     let kind = u16_le(bytes, 0x10).ok_or("truncated ELF32")?;
-    if kind != 2 {
+    if !matches!(kind, 2 | 3) {
         return Err(format!(
-            "{elf_path}: expected a linked ET_EXEC ARM/Thumb executable (ELF type {kind})"
+            "{elf_path}: expected a linked ET_EXEC or ET_DYN ARM/Thumb image (ELF type {kind})"
         ));
     }
     let machine = u16_le(bytes, 0x12).ok_or("truncated ELF32")?;
@@ -150,8 +150,16 @@ pub(crate) fn read_thumb_side(
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
+    // EM_ARM alone cannot distinguish ARM from Thumb. For shared images
+    // require the Thumb function marker and reject unresolved relocation tables.
+    if kind == 3 && (rest.len() != 1 || secs.iter().any(|s| matches!(s.1, 4 | 9 | 19) && s.4 != 0))
+    {
+        return Err(format!(
+            "{elf_path}: select a named Thumb function in an image without relocations"
+        ));
+    }
     let mut syms = Vec::new();
-    for s in secs.iter().filter(|s| s.1 == 2) {
+    for s in secs.iter().filter(|s| s.1 == 2 || (kind == 3 && s.1 == 11)) {
         let sym_str = secs.get(s.5).map(|t| t.3).unwrap_or(0);
         for k in 0..s.4 / 16 {
             let e = s.3 + k * 16;
@@ -167,6 +175,13 @@ pub(crate) fn read_thumb_side(
             let name = cstr(bytes, sym_str + n as usize).unwrap_or_default();
             let mut addr = u64::from(v);
             let is_func = (info & 0xf) == 2;
+            if kind == 3
+                && name == rest[0]
+                && sh != 0
+                && (!is_func || sh != text_idx || addr & 1 == 0 || sz == 0)
+            {
+                return Err(format!("{spec}: expected a sized Thumb function in .text"));
+            }
             if is_func || (sh == text_idx && addr % 2 == 1) {
                 addr &= !1;
             }
@@ -179,6 +194,13 @@ pub(crate) fn read_thumb_side(
             let s = syms.iter().find(|s| s.0 == *f && s.1 != 0).ok_or_else(|| {
                 format!("{f}: not a symbol of {elf_path} (stripped? give START:END)")
             })?;
+            if kind == 3
+                && syms
+                    .iter()
+                    .any(|other| other.0 == *f && other.1 != 0 && other != s)
+            {
+                return Err(format!("{spec}: conflicting Thumb symbol definitions"));
+            }
             let size = if s.3 != 0 {
                 s.3
             } else {
@@ -357,6 +379,64 @@ fn num(s: &str) -> Result<u64, String> {
     .map_err(|_| format!("{s}: expected an address"))
 }
 
+/// Mixed lists are only as strong as their weakest component.
+pub(crate) fn contains_range(spec: &str) -> bool {
+    elf_path(spec)
+        .and_then(|path| spec[path.len()..].strip_prefix(':'))
+        .is_some_and(|items| {
+            items.split(',').any(|item| {
+                item.split_once(':')
+                    .is_some_and(|(start, end)| num(start).is_ok() && num(end).is_ok())
+            })
+        })
+}
+
+/// Resolve a patch to one sized STT_FUNC. Never infer a larger proof domain
+/// from the end of .text or from a nearby label. Check the same bytes are
+/// being used for the input window, the symbol and the enclosing code.
+pub(crate) fn enclosing_function(window: &Side) -> Result<Side, String> {
+    use nocompiler_format::elf64::{Elf, SHF_EXECINSTR};
+    let bytes = std::fs::read(&window.elf).map_err(|e| e.to_string())?;
+    if format!("{:x}", Sha256::digest(&bytes)) != window.elf_sha256 {
+        return Err("ELF changed during function lookup".into());
+    }
+    let elf = Elf::parse(&bytes).map_err(|e| e.to_string())?;
+    let end = window
+        .entry
+        .checked_add(window.size)
+        .ok_or("window overflow")?;
+    let mut functions = elf.symbols.iter().filter(|s| {
+        s.kind == 2
+            && s.shndx != 0
+            && s.size != 0
+            && s.value < end
+            && s.value
+                .checked_add(s.size)
+                .is_some_and(|hi| window.entry < hi)
+            && elf
+                .sections
+                .get(usize::from(s.shndx))
+                .is_some_and(|sec| sec.name == ".text" && sec.flags & SHF_EXECINSTR != 0)
+    });
+    let sym = functions
+        .next()
+        .ok_or("no sized function covers the patch window")?;
+    let limit = sym.value + sym.size;
+    if sym.name.is_empty() || sym.value > window.entry || limit < end || functions.next().is_some()
+    {
+        return Err("patch must lie inside one unambiguous function".into());
+    }
+    let mut side = read_side(
+        &format!("{}:{}:{}", window.elf, sym.value, limit),
+        &window.elf,
+    )?;
+    if side.elf_sha256 != window.elf_sha256 {
+        return Err("ELF changed while reading enclosing function".into());
+    }
+    side.func = sym.name.clone();
+    Ok(side)
+}
+
 /// A Thumb ELF spec containing only explicit numeric ranges.
 pub(crate) fn are_thumb_ranges(spec: &str) -> bool {
     let Some(path) = elf_path(spec) else {
@@ -464,8 +544,12 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
             ));
         }
     };
-    let end = text.addr + 4 * words.len() as u64;
-    if entry % 4 != 0 || size % 4 != 0 || entry < text.addr || entry + size > end {
+    let end = text
+        .addr
+        .checked_add(text.size)
+        .ok_or("text range overflow")?;
+    let limit = entry.checked_add(size).ok_or("function range overflow")?;
+    if entry % 4 != 0 || size % 4 != 0 || entry < text.addr || limit > end {
         return Err(format!(
             "{spec}: the region [{entry:#x}, {:#x}) is not aligned words inside .text [{:#x}, {end:#x})",
             entry + size,
@@ -1127,7 +1211,13 @@ pub fn verify(
             lean_path: dir
                 .join("RelSHead.olean")
                 .is_file()
-                .then(|| dir.to_path_buf()),
+                .then(|| dir.to_path_buf())
+                .or_else(|| {
+                    module
+                        .lines()
+                        .any(|l| l.trim() == "import NcCheck.Proof")
+                        .then(|| dir.join("hand"))
+                }),
             ..Default::default()
         };
         // the module re-checks the Stage 2 theorem: with native proofs, `lake lean` (the
@@ -1519,6 +1609,8 @@ mod tests {
             (0xfa11, 0xf082),
             (0xfa91, 0xf002),
             (0xfa81, 0xf042),
+            (0xfbc0, 0xcec1), // smlald
+            (0xfbc0, 0xced1), // smlaldx
         ] {
             assert!(dsp(h0, h1), "{h0:04x} {h1:04x}");
         }
@@ -1529,6 +1621,7 @@ mod tests {
             (0xea01, 0x0002),
             (0xea41, 0x4002),
             (0xfa01, 0xf002),
+            (0xfbc0, 0xce01), // smlal
         ] {
             assert!(!dsp(h0, h1), "{h0:04x} {h1:04x}");
         }

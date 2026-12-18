@@ -1,11 +1,21 @@
-# CMSIS-DSP f32 (AArch64 clang) — approximate equivalence, 90 pairs
+# Historical CMSIS-DSP f32 bound exploration (AArch64 clang)
+
+The 90 rows below contain 71 accepted comparisons with other variants,
+9 accepted self-comparisons and 10 failures. The experiment searched for
+tolerances. It did not measure how many candidates met a fixed accuracy target.
+Distinct variant names do not establish different code or a speedup. The old
+harness compiled the test objects separately, omitted some assumptions and
+failed attempts, and did not detect non-finite output reliably. Treat the
+timings and observed errors as historical data. See [the current protocol](README.md)
+for fixed-tolerance verification on the executed ELF.
+
 
 Each candidate against the portable reference (ref: -O2, no vectorization, no contraction): 10
 functions × 9 variants, N = 1000, elements in [-1, 1]; observed error under qemu, 2000 random
-trials. Regenerate: build.sh, run.py, table.py (REL_TIMEOUT 300 s for dot_prod..rms, 120 s for the
+trials. Historical settings (REL_TIMEOUT 300 s for dot_prod..rms, 120 s for the
 map functions, unroll and neon rerun at 120 s; after a timeout no other lane hint is tried).
 
-Proved (80): ref and fma for all 10 functions but mean/rms, i.e. dot_prod, power (bound 0.12 at
+Accepted in the original search (80): ref and fma for all 10 functions but mean/rms, i.e. dot_prod, power (bound 0.12 at
 N = 1000; observed 1.1e-5 / 9.2e-5 for fma) and the six map functions (scale, offset, add, mult,
 negate, abs: bound ~0, the same operations), 3-6 s each; since P2a the unroll variant
 (ARM_MATH_LOOPUNROLL: counter `n >> 2`, four elements per iteration, remainder loop `n & 3`) of
@@ -136,7 +146,8 @@ Not proved, by cause (from the code and the checker's explanation):
 | abs | vec2fast | accept | 1:2 | 6.8e-49 | 25 | 0 | 0 |  |
 | abs | vec4fast | accept | 1:4 | 6.8e-49 | 53 | 0 | 0 |  |
 
-- proved: 80
+- Accepted variants: 71
+- Accepted reference checks: 9
 - loop shapes do not match (no cut pair): 7
 - two accumulators (unrolled reduction): 2
 - rejected at stage 1: 1

@@ -26,6 +26,16 @@ use serde_json::{Value, json};
 
 #[derive(Subcommand)]
 pub enum ProofCommand {
+    /// Reuse a trusted typed placement proof on two FILE:FUNCTION selectors.
+    /// Pin the audited Stage2 module with NOCOMPILER_PROOF_SHA256.
+    Bind {
+        proof: PathBuf,
+        original: String,
+        candidate: String,
+        /// Save the checked link theorem and its inputs in a new directory.
+        #[arg(long)]
+        keep: Option<PathBuf>,
+    },
     /// Write Lean definitions for a replacement, whatever the checkers say: the region and the
     /// obligation a hand proof gives; one file (`-o`); or the program's modules (`--modules`).
     Export(Box<ExportArgs>),
@@ -88,6 +98,9 @@ pub struct CheckArgs {
     /// statement about these ELF bytes.
     #[arg(long = "for", value_name = "ELF:FUNC", requires = "candidate")]
     pub for_: Option<String>,
+    /// Verifier-owned Lean specification defining approvedStatement : Prop.
+    #[arg(long, value_name = "FILE.lean", conflicts_with = "for_")]
+    pub expect: Option<PathBuf>,
     /// With --for: the candidate replacement (`CAND.s[:FUNCTION]`).
     #[arg(long, value_name = "CAND", requires = "for_")]
     pub candidate: Option<PathBuf>,
@@ -277,11 +290,60 @@ impl ExportArgs {
     }
 }
 
+fn read_approved_statement(
+    path: &Path,
+) -> Result<nocompiler_proof::check::ExpectedStatement, String> {
+    use nocompiler_proof::{check::ExpectedStatement, report::Guarantees};
+    let source = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut imports = Vec::new();
+    let mut definitions = String::new();
+    let mut body = false;
+    for line in source.lines() {
+        if !body {
+            if let Some(module) = line.trim().strip_prefix("import ") {
+                imports.push(module.to_owned());
+                continue;
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            body = true;
+        }
+        definitions.push_str(line);
+        definitions.push('\n');
+    }
+    Ok(ExpectedStatement {
+        imports,
+        definitions,
+        statement: "approvedStatement".into(),
+        artifacts: vec![],
+        property: Property::Equivalence,
+        scope: Scope::Function,
+        target: None,
+        guarantees: Guarantees::default(),
+    })
+}
+
 impl CheckArgs {
     fn run(self) -> ExitCode {
         let lean_dir = self.lean_dir.unwrap_or_else(default_lean_dir);
         let expected = match &self.for_ {
-            None => None,
+            None => match self
+                .expect
+                .as_deref()
+                .map(read_approved_statement)
+                .transpose()
+            {
+                Ok(expected) => expected,
+                Err(error) => {
+                    return failed(
+                        Property::Equivalence,
+                        Scope::Function,
+                        Reason::InvalidInput,
+                        error,
+                    );
+                }
+            },
             Some(target) => {
                 let bound = split_target(target).and_then(|(elf, func)| {
                     nocompiler_rel::api::expected_for(
@@ -404,6 +466,33 @@ impl ProofCommand {
             Self::Check(args) => args.run(),
             Self::Inspect(args) => args.run(),
             Self::Replay(args) => args.run(),
+            Self::Bind {
+                proof,
+                original,
+                candidate,
+                keep,
+            } => {
+                let result = std::env::var("NOCOMPILER_PROOF_SHA256")
+                    .map_err(|_| "missing trusted NOCOMPILER_PROOF_SHA256".to_owned())
+                    .and_then(|digest| {
+                        nocompiler_rel::api::reuse::bind_with_output(
+                            &proof,
+                            &digest,
+                            [&original, &candidate],
+                            keep.as_deref(),
+                        )
+                    });
+                match result {
+                    Ok(report) => {
+                        println!("{report}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        println!("{}", json!({"status":"not-bound","error":error}));
+                        ExitCode::FAILURE
+                    }
+                }
+            }
         }
     }
 }

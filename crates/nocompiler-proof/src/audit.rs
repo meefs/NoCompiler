@@ -81,6 +81,10 @@ fn names(xs: &[String]) -> Result<String, String> {
 
 /// The audit's Lean source.
 pub fn audit_source(spec: &AuditSpec) -> Result<String, String> {
+    source_with_policy(spec, AxiomPolicy::Kernel)
+}
+
+fn source_with_policy(spec: &AuditSpec, policy: AxiomPolicy<'_>) -> Result<String, String> {
     if spec.imports.is_empty() {
         return Err("audit: nothing to import".into());
     }
@@ -102,6 +106,10 @@ pub fn audit_source(spec: &AuditSpec) -> Result<String, String> {
             },
         ),
         ("UNTRUSTED", names(&spec.untrusted)?),
+        (
+            "NATIVE",
+            matches!(policy, AxiomPolicy::Native(_)).to_string(),
+        ),
         ("MODULE", module),
         ("THEOREM", theorem),
         ("IMPORTS", names(&spec.imports)?),
@@ -167,6 +175,16 @@ impl AuditReport {
         spec: &AuditSpec,
         policy: AxiomPolicy<'_>,
     ) -> Result<Vec<String>, String> {
+        if self
+            .violations
+            .iter()
+            .any(|v| v.contains("invalid_native_axiom"))
+        {
+            return Err(format!(
+                "native axiom validation failed: {}",
+                self.violations.join("; ")
+            ));
+        }
         if !self.violations.is_empty() {
             return Err(format!(
                 "untrusted module changes elaboration (syntax/macro/elaborator/instance/alias/initializer): {}",
@@ -238,7 +256,7 @@ pub fn run_audit_with(
         report: None,
         verdict: Err(e),
     };
-    let source = match audit_source(spec) {
+    let source = match source_with_policy(spec, policy) {
         Ok(s) => s,
         Err(e) => return fail(e),
     };

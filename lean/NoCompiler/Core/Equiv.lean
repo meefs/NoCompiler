@@ -189,3 +189,59 @@ theorem equiv_of_exec {stepL stepL' stepR stepR' : σ → σ → Prop} {inL inR 
 end
 
 end NoCompiler.Core
+
+namespace NoCompiler.Core
+
+variable {S : Type}
+
+/-- A finished function run can be factored at the first exit from any
+subdomain. The continuation retains the original function domain. -/
+theorem Run.splitAtExit {step : S → S → Prop} {whole segment : S → Prop}
+    (inside : ∀ s, segment s → whole s) {s t : S}
+    (run : Run step whole s t) :
+    ∃ m, Run step segment s m ∧ Run step whole m t := by
+  classical
+  induction run with
+  | done outside =>
+    exact ⟨_, .done (fun h => outside (inside _ h)), .done outside⟩
+  | @step s u t hw next tail ih =>
+    by_cases hs : segment s
+    · obtain ⟨m, front, rest⟩ := ih
+      exact ⟨m, .step hs next front, rest⟩
+    · exact ⟨s, .done hs, .step hw next tail⟩
+
+/-- Compose a prefix, a certified region and a continuation in the enclosing
+function. The entry bridge must establish the region precondition on all
+reachable prefix exits. The continuation bridge must consume only the
+observation guaranteed by the region proof. -/
+theorem PartialEquiv.of_prefix_region_continuation
+    {stepL stepR : S → S → Prop}
+    {wholeL wholeR prefixL prefixR regionL regionR : S → Prop}
+    {startL startR enterL enterR : S → S}
+    {pre regionPre : S → Prop}
+    {obs regionObs : S → S → S → Prop}
+    (prefixInL : ∀ s, prefixL s → wholeL s)
+    (prefixInR : ∀ s, prefixR s → wholeR s)
+    (regionInL : ∀ s, regionL s → wholeL s)
+    (regionInR : ∀ s, regionR s → wholeR s)
+    (region : PartialEquiv stepL regionL stepR regionR enterL enterR regionPre regionObs)
+    (entry : ∀ s l r, pre s →
+      Run stepL prefixL (startL s) l → Run stepR prefixR (startR s) r →
+      ∃ a, regionPre a ∧ enterL a = l ∧ enterR a = r)
+    (continuation : ∀ s a l r f g, pre s →
+      Run stepL prefixL (startL s) (enterL a) →
+      Run stepR prefixR (startR s) (enterR a) →
+      regionObs a l r → Run stepL wholeL l f → Run stepR wholeR r g → obs s f g) :
+    PartialEquiv stepL wholeL stepR wholeR startL startR pre obs := by
+  intro s f g hs left right
+  obtain ⟨l, prefixLeft, tailLeft⟩ := left.splitAtExit prefixInL
+  obtain ⟨r, prefixRight, tailRight⟩ := right.splitAtExit prefixInR
+  obtain ⟨a, ha, hl, hr⟩ := entry s l r hs prefixLeft prefixRight
+  obtain ⟨u, regionLeft, restLeft⟩ := tailLeft.splitAtExit regionInL
+  obtain ⟨v, regionRight, restRight⟩ := tailRight.splitAtExit regionInR
+  rw [← hl] at prefixLeft regionLeft
+  rw [← hr] at prefixRight regionRight
+  exact continuation s a u v f g hs prefixLeft prefixRight
+    (region a u v ha regionLeft regionRight) restLeft restRight
+
+end NoCompiler.Core

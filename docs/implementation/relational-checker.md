@@ -680,7 +680,29 @@ Each is proved by, in order:
 4. else not at all.
 
 A named proof is checked against the statement (`theorem hg_NAME_ok : HandGoal hg_NAME := @PROOF`). So it
-counts only if it proves exactly that goal.
+counts only if it proves exactly that goal. Named goals compile in a separate
+module. For local iterations the checker imports it directly. With
+`NOCOMPILER_AUDIT_HAND=1`, a fresh audit first checks the conjunction against
+a separately compiled statement from the literal lists and checks the
+dependencies and axioms. As with other Lean builds, run
+untrusted code in isolation.
+
+A proof template (`.lean.in`) can refer to the goal by theorem name.
+For example, when the lemma file contains `(proof lean helper.lean.in taut)`,
+the following line supplies just the body. The tool inserts the goal type.
+
+```lean
+hand_goal taut := by goal_unfold; simp_all
+```
+
+`NoCompiler.Tactic.Packed` supplies packed arithmetic tactics.
+`NoCompiler.Rel.Symbolic.Arithmetic.BitCount` relates sums of individual
+bits to population count and provides a one-hot test.
+`NoCompiler.Machine.Bytes.LittleEndian` supplies `readLE_digits` for
+subloads at any address width.
+`NoCompiler.Rel.Gen.consumeSegment` takes a machine, sound symbolic semantics,
+cutpoint configuration and seed facts and discharges progress and residual
+execution for any endpoint invariant. RV64's seeded segment API uses it.
 
 If one stays open:
 
@@ -701,8 +723,10 @@ With `--goal-rounds N` it assumes an open goal and checks again. So one run coll
 A proved goal also acts as a fact. On a path that contains all but one of its literals, the negation of the
 last joins the path. So a hand-proved bound feeds the checker's own arithmetic.
 
-On AArch64 a `--lemmas` file holds goals only (no rewrite lemmas), for untyped pairs in native mode; the
-check with goals is `ISA.AArch64.Rel.checkH` (`Rel/Hand.lean`).
+On AArch64 a `--lemmas` file holds goals only (no rewrite lemmas), for native path
+proofs including typed pairs without calls or reorder blocks. Approximation
+uses the same `decH_sound` through `checkWithA_sound`. Thumb accepts named
+goals with a supplied path certificate, including annotated functions.
 
 Hand proofs may be partial or written for any goal. They never replace the comparison of the two functions
 with a specification of one.

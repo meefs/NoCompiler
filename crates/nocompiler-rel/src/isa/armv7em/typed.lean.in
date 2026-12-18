@@ -1,0 +1,27 @@
+
+open ISA.Armv7EM ISA.Armv7EM.Typed ISA.Armv7EM.Rel
+private theorem typedLeft : fnL.check prof codeL = true := by nocompiler_kernel
+private theorem typedRight : fnR.check prof codeR = true := by nocompiler_kernel
+theorem total_equiv_left (T : TokEnv32) (a : Logic.Val × TokFp32) (s : State)
+    (left : Entry DL eL s) (right : Entry DR eR (s.setPc eR))
+    (hp : (Sig32.spec fnL.sig T).pre a s)
+    (hl : Protected codeL ((Sig32.spec fnL.sig T).perm a s))
+    (hr : Protected codeR ((Sig32.spec fnR.sig T).perm a (s.setPc eR))) :
+    Core.TotalRefine (Step prof codeL ((Sig32.spec fnL.sig T).perm a s))
+      (Step prof codeR ((Sig32.spec fnR.sig T).perm a (s.setPc eR)))
+      (InD DL) (InD DR) ((obsOf cert).Eq s) s (s.setPc eR) ∧
+    (∀ p ∈ fnL.sig.outRegs, regOfTyped p.1 ∈ (obsOf cert).outs) ∧
+    (∀ m, AgreeOnInputs ((Sig32.spec fnL.sig T).perm a s)
+       ((Sig32.spec fnR.sig T).perm a (s.setPc eR)) s.mem m →
+      codeL.Loaded s.mem → codeR.Loaded m →
+      Core.TotalRefine (HwStep prof) (HwStep prof) (InD DL) (InD DR)
+        ((obsOf cert).framedData ((Sig32.spec fnL.sig T).perm a s)
+          ((Sig32.spec fnR.sig T).perm a (s.setPc eR)) s.mem m s) s ((s.setPc eR).setMem m)) ∧
+    (∃ l r, Core.Run (Step prof codeL ((Sig32.spec fnL.sig T).perm a s)) (InD DL) s l ∧
+      Core.Run (Step prof codeR ((Sig32.spec fnR.sig T).perm a (s.setPc eR))) (InD DR) (s.setPc eR) r ∧ (obsOf cert).Eq s l r) := by
+  have pair := typedRefinement (fL := fnL) (fR := fnR) (X := cert) (prof := prof)
+    typedLeft typedRight rfl rfl rfl
+    @COVERAGE@ (by decide +kernel) (by unfold cert; decide +kernel)
+    (by decide +kernel) (by unfold cert; decide +kernel) T a s left right hp hl hr
+  refine ⟨pair.1, pair.2.1, ?_, pair.2.2⟩
+  exact separateImages (u := s.setPc eR) (obs := obsOf cert) hl hr rfl pair.2.2

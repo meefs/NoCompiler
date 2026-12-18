@@ -9,7 +9,7 @@
     NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rop NoCompiler.ROp.and (.lit 0xffff#64) (.rop
     NoCompiler.ROp.add (.var 1) (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.mul (.lit
     0x100000000000000#64) (.var 0)) 56))))) (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_1))
+  (proof lean ElementwiseLanes.lean.in cut_goal_1))
 
 (goal goal_2
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.or (.rop
@@ -33,7 +33,7 @@
     NoCompiler.ROp.and (.var 1) (.lit 0xffffffff#64)) 16) (.sh NoCompiler.ShOp.srai (.rop
     NoCompiler.ROp.mul (.lit 0x100000000000000#64) (.sh NoCompiler.ShOp.srli (.rop
     NoCompiler.ROp.and (.var 0) (.lit 0xffffffff#64)) 16)) 56))))))) (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_2))
+  (proof lean ElementwiseLanes.lean.in cut_goal_2))
 
 (goal goal_3
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.and (.lit 0xff#64)
@@ -51,7 +51,7 @@
     NoCompiler.ROp.or (.rop NoCompiler.ROp.mul (.lit 0x1000000#64) (.var 0)) (.sh
     NoCompiler.ShOp.srli (.rop NoCompiler.ROp.and (.var 0) (.lit 0xffffffff#64)) 8))) 56))))) (.lit
     0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_3))
+  (proof lean ElementwiseLanes.lean.in cut_goal_3))
 
 (goal goal_4
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.and (.lit 0xff#64)
@@ -88,7 +88,7 @@
     (.rop NoCompiler.ROp.or (.rop NoCompiler.ROp.mul (.lit 0x1000000#64) (.var 0)) (.sh
     NoCompiler.ShOp.srli (.rop NoCompiler.ROp.and (.var 0) (.lit 0xffffffff#64)) 8))) 16)) 56)))))
     8)))) (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_4))
+  (proof lean ElementwiseLanes.lean.in cut_goal_4))
 
 (goal goal_5
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.and (.lit 0xff#64)
@@ -125,7 +125,7 @@
     (.rop NoCompiler.ROp.or (.rop NoCompiler.ROp.mul (.lit 0x1000000#64) (.var 0)) (.sh
     NoCompiler.ShOp.srli (.rop NoCompiler.ROp.and (.var 0) (.lit 0xffffffff#64)) 8))) 16)) 56)))))
     16)))) (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_5))
+  (proof lean ElementwiseLanes.lean.in cut_goal_5))
 
 (goal goal_6
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.sh NoCompiler.ShOp.srli (.rop
@@ -161,7 +161,7 @@
     NoCompiler.ROp.mul (.lit 0x1000000#64) (.var 0)) (.sh NoCompiler.ShOp.srli (.rop
     NoCompiler.ROp.and (.var 0) (.lit 0xffffffff#64)) 8))) 16)) 56))))) 24))) (.lit 0x0#64)),
     false)])
-  (proof lean ElementwiseLanes.lean cut_goal_6))
+  (proof lean ElementwiseLanes.lean.in cut_goal_6))
 
 (goal goal_7
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.and (.lit
@@ -176,7 +176,7 @@
     (.rop NoCompiler.ROp.and (.lit 0xffff#64) (.rop NoCompiler.ROp.add (.var 1) (.sh
     NoCompiler.ShOp.srai (.rop NoCompiler.ROp.mul (.lit 0x100000000000000#64) (.var 0)) 56))) (.rop
     NoCompiler.ROp.and (.var 11) (.lit 0xff#64)))))) (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_7))
+  (proof lean ElementwiseLanes.lean.in cut_goal_7))
 
 (goal goal_8
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.or (.rop
@@ -211,7 +211,7 @@
     (.rop NoCompiler.ROp.or (.rop NoCompiler.ROp.mul (.lit 0x1000000#64) (.var 0)) (.sh
     NoCompiler.ShOp.srli (.rop NoCompiler.ROp.and (.var 0) (.lit 0xffffffff#64)) 8))) 16)) 56)))))))
     (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_8))
+  (proof lean ElementwiseLanes.lean.in cut_goal_8))
 
 (goal goal_9
   (lits [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.or (.rop
@@ -240,4 +240,4 @@
     (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.mul (.lit 0x100000000000000#64) (.sh
     NoCompiler.ShOp.srli (.rop NoCompiler.ROp.and (.var 201) (.lit 0xffffffff#64)) 16)) 56)))))))
     (.lit 0x0#64)), false)])
-  (proof lean ElementwiseLanes.lean cut_goal_9))
+  (proof lean ElementwiseLanes.lean.in cut_goal_9))

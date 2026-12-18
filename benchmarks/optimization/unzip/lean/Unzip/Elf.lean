@@ -157,16 +157,12 @@ open NoCompiler NoCompiler.Deployment NoCompiler.Unzip.Code
 
 /-- The region contract: the same state at the region entry, meeting `Pre`; at the exits the
     observations of `obs` agree. -/
-def contract : Core.RegionContract Arm64.State where
-  Rin s t := s = t ∧ Pre s
-  Rout s _ l r := obs.Eq s l r
+abbrev contract : Core.RegionContract Arm64.State := Code.regionContract
 
 /-- **The patched region refines the original's** (`Core.RegionRefines`): the form a region
     proof takes in a replacement (`Rel/Replacement`). -/
-theorem crc32_regionRefines : Core.RegionRefines SL SR (NoCompiler.ISA.AArch64.InD DL) (NoCompiler.ISA.AArch64.InD DR) contract := by
-  rintro s t ⟨rfl, h⟩
-  refine ⟨fun _ sL sR _ runL runR => crc32_region_equiv s sL sR h runL runR, fun totL => ?_⟩
-  exact Core.Exec.mono (fun _ _ => trivial) (crc32_region_refines h totL)
+theorem crc32_regionRefines : Core.RegionRefines SL SR (NoCompiler.ISA.AArch64.InD DL) (NoCompiler.ISA.AArch64.InD DR) contract :=
+  crc32_region_contract
 
 /-- **In the linked files**: both ELF files parse and hold, at `0x21cb0c`, the two crc32s the
     region theorem is about; they differ only in crc32's bytes; and the patched region refines

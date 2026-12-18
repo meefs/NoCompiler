@@ -556,6 +556,21 @@ theorem inv_entry {s : Arm64.State} (h : Pre s) : Inv (fun _ => False) (fun _ =>
     rg s 10#5, ?_, ?_, ⟨hs, ht, hr⟩, MemZ.refl _ _, fun _ _ h => h, fun _ _ h => h, Nat.zero_le _, trivial⟩ <;>
     rw [← hpc, St_self]
 
+/-- Entry and exit contract for using the checked CRC loop in a larger execution. -/
+def regionContract : Core.RegionContract Arm64.State where
+  Rin s t := s = t ∧ Pre s
+  Rout s _ l r := obs.Eq s l r
+
+theorem crc32_region_contract :
+    Core.RegionRefines SL SR (NoCompiler.ISA.AArch64.InD DL)
+      (NoCompiler.ISA.AArch64.InD DR) regionContract := by
+  have checked : Core.RegionRefines SL SR (NoCompiler.ISA.AArch64.InD DL)
+      (NoCompiler.ISA.AArch64.InD DR)
+      { Rin := Inv (fun _ => False) (fun _ => True), Rout := fun s _ => obs.Eq s } :=
+    (Core.RelSim.regionRefines (fun s _ => relSim s) detR)
+  rintro s t ⟨rfl, pre⟩
+  exact checked s s (inv_entry pre)
+
 /-- **The patched crc32 loop region is equivalent to the original's**: from any state at the
     region entry satisfying `Pre`, every finished run of the original and every finished run of
     the patched code (each inside its region, until the `ret`) end observably equal: same pc
@@ -563,8 +578,7 @@ theorem inv_entry {s : Arm64.State} (h : Pre s) : Inv (fun _ => False) (fun _ =>
 theorem crc32_region_equiv :
     Core.PartialEquiv SL (NoCompiler.ISA.AArch64.InD DL) SR (NoCompiler.ISA.AArch64.InD DR) (fun s => s) (fun s => s) Pre obs.Eq := by
   intro s sL sR hpre runL runR
-  obtain ⟨g, rg', ho⟩ := (relSim s).match_finished_run (inv_entry hpre) runL
-  rwa [Core.Run.det detR runR rg']
+  exact (crc32_region_contract s s ⟨rfl, hpre⟩).1 s sL sR trivial runL runR
 
 /-- **Refinement**: from a `Pre` state, if the original's region terminates (every run finishes),
     so does the patched one's, and each of its finished runs matches one of the original's. -/

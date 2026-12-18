@@ -164,8 +164,20 @@ fn compile(
     Ok(())
 }
 
+/// Compile a private dependency for local search. This deliberately returns
+/// no ProofReport. Only check_and_export performs the independent audit.
+pub fn compile_dependency(req: &CheckRequest, out: &Path) -> Result<(), String> {
+    let src = std::fs::read(&req.file).map_err(|e| e.to_string())?;
+    compile(req, out, PROOF_MODULE, &src).map_err(|(_, why)| why)
+}
+
 /// Check FILE's theorem (see the module docs).
 pub fn check(req: &CheckRequest) -> ProofReport {
+    check_and_export(req, None)
+}
+
+/// Export only the exact module inspected by the independent audit.
+pub fn check_and_export(req: &CheckRequest, export: Option<&Path>) -> ProofReport {
     let (property, scope) = req
         .expected
         .as_ref()
@@ -293,6 +305,12 @@ pub fn check(req: &CheckRequest) -> ProofReport {
     };
     if let Err(e) = verify_unchanged(&artifacts) {
         report.fail(Reason::AuditFailed, e);
+        return report;
+    }
+    if let Some(dest) = export
+        && let Err(e) = std::fs::copy(out.join("NcCheck/Proof.olean"), dest)
+    {
+        report.fail(Reason::ToolError, e.to_string());
         return report;
     }
     let guarantees = req

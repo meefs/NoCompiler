@@ -129,6 +129,57 @@ fn header(l: &Side, r: &Side) -> String {
     )
 }
 
+/// Use the existing Thumb type checker to produce indexed proof records.
+pub(crate) fn export(s: &mut Side, tag: &str, tmp: &Path) -> Result<(), String> {
+    let file = tmp.join(format!("{tag}.export.lean"));
+    if file.exists() {
+        std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+    }
+    let result = crate::equivalence::typed_command()?
+        .arg("check")
+        .arg(&s.src)
+        .arg("--image")
+        .arg(&s.elf)
+        .arg("--export-lean")
+        .arg(&file)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        let reason = if result.stderr.is_empty() {
+            &result.stdout
+        } else {
+            &result.stderr
+        };
+        return Err(format!(
+            "{tag} Thumb typed export failed ({}): {}",
+            result.status,
+            String::from_utf8_lossy(reason).trim()
+        ));
+    }
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let ns = text
+        .lines()
+        .find_map(|l| l.strip_prefix("namespace "))
+        .ok_or("invalid Thumb export")?;
+    let body = text
+        .lines()
+        .filter(|l| !l.starts_with("import "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    s.export = Some((body, ns.to_owned(), s.func.clone()));
+    s.signed = true;
+    Ok(())
+}
+
+fn typed_header(name: &str, s: &Side) -> Result<String, String> {
+    let (_, ns, id) = s.export.as_ref().ok_or("missing Thumb typed record")?;
+    let namespace = format!("{ns}_{name}");
+
+    Ok(format!(
+        "\nopen {namespace} in\ndef fn{name} : ISA.Armv7EM.Typed.Fn := {{ fn_{id} with entry := e{name} }}\n"
+    ))
+}
+
 /// Stage 2: prove `RelCheck.partial_equiv` by the library tactics, in the kernel (`--kernel`) or
 /// by `native_decide`.
 fn prove_cert(
@@ -141,37 +192,17 @@ fn prove_cert(
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<u8, String> {
+    let typed = o.typed_images.is_some();
     let mut thms = if o.kernel {
         String::new()
     } else {
         "set_option nocompiler.native true\n".to_string()
     };
-    if !o.kernel && (frame.is_some() || hand.is_some()) {
-        // a private frame (`frame F`): `checkF`, the theorem `PartialEquivF F`; goals proved by
-        // hand: `checkH`/`checkHF` with `hand`, `hand_ok`
-        let (chk, snd, equiv) = match (frame, hand.is_some()) {
-            (Some(f), false) => (
-                format!("checkF prof {f}"),
-                "checkF_sound rel_ok",
-                format!("PartialEquivF prof {f}"),
-            ),
-            (Some(f), true) => (
-                format!("checkHF prof {f}"),
-                "checkHF_sound rel_ok hand_ok",
-                format!("PartialEquivF prof {f}"),
-            ),
-            (None, _) => (
-                "checkH prof".into(),
-                "checkH_sound rel_ok hand_ok",
-                "PartialEquiv prof".into(),
-            ),
-        };
-        let harg = if hand.is_some() { " hand" } else { "" };
-        thms += &format!(
-            "@[irreducible] def cert : Cert := {cert}\n\n\
-             theorem rel_ok : ISA.Armv7EM.Rel.{chk} codeL DL eL codeR DR eR cert{harg} = true := by nocompiler_kernel\n\
-             theorem partial_equiv : ISA.Armv7EM.Rel.{equiv} codeL DL eL codeR DR eR (ISA.Armv7EM.Rel.Pre prof cert)\n    \
-             (ISA.Armv7EM.Rel.obsOf cert) := ISA.Armv7EM.Rel.{snd}\n"
+    if !o.kernel && frame.is_none() {
+        thms += &format!("@[irreducible] def cert : Cert := {cert}\n\n");
+        thms += &crate::equivalence::path::Path::linked(
+            crate::certificate::Target::Thumb,
+            hand.is_some(),
         );
     } else if o.kernel {
         let (main, ents) = crate::equivalence::split_table(cert)?;
@@ -183,28 +214,72 @@ fn prove_cert(
              theorem rel_ok : ISA.Armv7EM.Rel.checkV prof codeL DL eL codeR DR eR cert = true := by nocompiler_kernel\n\
              theorem partial_equiv : ISA.Armv7EM.Rel.PartialEquiv prof codeL DL eL codeR DR eR (ISA.Armv7EM.Rel.Pre prof cert)\n    \
              (ISA.Armv7EM.Rel.obsOf cert) := ISA.Armv7EM.Rel.checkV_sound rel_ok tab_ok\n";
-    } else {
+    } else if let Some(f) = frame {
+        let name = if typed {
+            "framed_equiv"
+        } else {
+            "partial_equiv"
+        };
+        let (chk, snd, harg) = if hand.is_some() {
+            ("checkHF", "checkHF_sound rel_ok hand_ok", " hand")
+        } else {
+            ("checkF", "checkF_sound rel_ok", "")
+        };
         thms += &format!(
             "@[irreducible] def cert : Cert := {cert}\n\n\
-             theorem rel_ok : ISA.Armv7EM.Rel.check prof codeL DL eL codeR DR eR cert = true := by nocompiler_kernel\n\
-             theorem partial_equiv : ISA.Armv7EM.Rel.PartialEquiv prof codeL DL eL codeR DR eR (ISA.Armv7EM.Rel.Pre prof cert)\n    \
-             (ISA.Armv7EM.Rel.obsOf cert) := ISA.Armv7EM.Rel.check_sound rel_ok\n"
+             theorem rel_ok : ISA.Armv7EM.Rel.{chk} prof {f} codeL DL eL codeR DR eR cert{harg} = true := by nocompiler_kernel\n\
+             theorem {name} : ISA.Armv7EM.Rel.PartialEquivF prof {f} codeL DL eL codeR DR eR (ISA.Armv7EM.Rel.Pre prof cert)\n    \
+             (ISA.Armv7EM.Rel.obsOf cert) := ISA.Armv7EM.Rel.{snd}\n"
         );
     }
-    let module = format!(
-        "{}{thms}\nend RelCheck\n",
-        hand.map_or_else(|| header(l, r), str::to_string)
-    );
+    let mut head = hand.map_or_else(|| header(l, r), str::to_string);
+    if typed {
+        let mut prefix = String::new();
+        for (name, side) in [("L", l), ("R", r)] {
+            let (body, ns, _) = side.export.as_ref().ok_or("missing Thumb export")?;
+            prefix += &body.replace(ns, &format!("{ns}_{name}"));
+            prefix.push('\n');
+            head += &typed_header(name, side)?;
+        }
+        head = head.replacen(
+            "namespace RelCheck",
+            &format!("{prefix}\nnamespace RelCheck"),
+            1,
+        );
+        head = format!("import NoCompiler.ISA.Armv7EM.Rel.Memory\n{head}");
+        let coverage = if frame.is_some() {
+            head = format!("import NoCompiler.ISA.Armv7EM.Rel.BorrowFrame\n{head}");
+            "framed_equiv
+    (coversBorrowedFrame typedLeft rfl (by nocompiler_kernel))
+    (coversBorrowedFrame typedRight rfl (by nocompiler_kernel))"
+        } else {
+            "partial_equiv (fun _ _ _ _ _ _ _ run => run) (fun _ _ _ _ _ _ _ run => run)"
+        };
+        thms += &include_str!("typed.lean.in").replace("@COVERAGE@", coverage);
+    }
+    let base = if typed {
+        crate::equivalence::TOTAL_EQUIV_LEFT
+    } else {
+        crate::equivalence::PARTIAL_EQUIV
+    };
+    let (head, theorem) = crate::equivalence::typed_placement(
+        o,
+        nocompiler_format::relocatable::Isa::Thumb,
+        &head,
+        &mut thms,
+        base,
+    )?;
+    let module = format!("{head}{thms}\nend RelCheck\n");
     let f2 = tmp.join("Stage2.lean");
     let evidence = Evidence {
-        theorem: crate::equivalence::PARTIAL_EQUIV,
-        policy: crate::equivalence::relational_policy(o.kernel),
+        theorem,
+        policy: crate::equivalence::path_policy(o.kernel, hand.is_some()),
     };
     std::fs::write(&f2, evidence.module(&module)).map_err(|e| e.to_string())?;
-    let lr = crate::equivalence::run_lean(&f2, !o.kernel, None);
+    let (lr, pending) = crate::equivalence::run_stage2(&f2, !o.kernel, false, None)?;
     res.insert("kernel_seconds".into(), json!(lr.secs));
     let errs = crate::equivalence::errors(&lr.out);
-    let axs = evidence.report(&lr).filter(|a| !a.is_empty());
+    let axs = evidence.report(&lr);
     res.insert(
         "mode".into(),
         json!(if o.kernel { "kernel" } else { "native" }),
@@ -214,10 +289,24 @@ fn prove_cert(
     ax_list.dedup();
     res.insert("axioms".into(), json!(ax_list));
     let good = evidence.accepts(&lr, axs.as_deref()) && errs.is_empty();
+    if good && let Some(proof) = pending {
+        proof.publish(evidence.theorem, axs.as_deref().unwrap_or_default(), res)?;
+    }
     res.insert(
         "proof".into(),
-        json!(if good { "partial" } else { "failed" }),
+        json!(if !good {
+            "failed"
+        } else if typed {
+            "total-left"
+        } else {
+            "partial"
+        }),
     );
+    if good && typed && frame.is_some() {
+        res.remove("assumptions");
+        res.insert("frame_condition_verified".into(), json!(true));
+    }
+    res.insert("theorem".into(), json!(evidence.theorem));
     res.insert("module".into(), json!(f2.to_string_lossy()));
     if let Some(e) = errs.first() {
         res.insert("error".into(), json!(e));
@@ -245,7 +334,13 @@ pub fn general(
         frame_bytes(l).max(frame_bytes(r))
     };
     res.insert("zone".into(), json!(zone));
-    res.insert("typed".into(), json!(false));
+    if o.require_typed && o.typed_images.is_none() {
+        return Err("Thumb typed proof requires binary annotations".into());
+    }
+    if o.approx.is_some() {
+        return Err("Thumb does not support approximate proofs".into());
+    }
+    res.insert("typed".into(), json!(o.typed_images.is_some()));
     res.insert(
         "profile".into(),
         json!(if l.thumb_dsp || r.thumb_dsp {

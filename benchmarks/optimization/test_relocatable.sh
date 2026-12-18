@@ -35,7 +35,10 @@ case_files() {
     printf '%s\n' "$right" > "$out/$prefix-snippet.s"
     "$tool" equiv prove "$out/$prefix-left.o:sample" "$out/$prefix-snippet.s" --in-place \
         --patched "$out/$prefix-proved.o"
-    "$tool" equiv prove "$out/$prefix-left.o:sample" "$out/$prefix-proved.o:sample" --in-place
+    "$tool" equiv prove "$out/$prefix-left.o:sample" "$out/$prefix-proved.o:sample" --in-place |
+        tee "$out/$prefix-region.json"
+    rg -q '"status":"region-proved"' "$out/$prefix-region.json"
+    rg -q '"optimization_verified":false' "$out/$prefix-region.json"
     llvm-ar rcsD "$out/$prefix.a" "$out/$prefix-left.o"
     "$tool" equiv prove "$out/$prefix.a:$prefix-left.o:sample" "$out/$prefix-right.o:sample" \
         --in-place --patched "$out/$prefix-proved.a"
@@ -49,6 +52,7 @@ case_files rv64 riscv64-unknown-elf 'addi zero, zero, 1' 'addi zero, zero, 0' -m
 case_files rvc riscv64-unknown-elf '.half 0x0005' 'c.nop' -march=rv64gc -mno-relax
 case_files a64 aarch64-none-elf 'orr xzr, x3, x4' 'orr xzr, x0, x2'
 case_files thumb thumbv7em-none-eabi $'ldr r0, [r7, #8]!\nldr r1, [r7, #4]' $'ldrd r0, r1, [r7, #8]!\nnop' -mcpu=cortex-m7
+case_files thumb-alt thumbv7em-none-eabi $'ldr r2, [r4, #-12]!\nldr r3, [r4, #4]' $'ldrd r2, r3, [r4, #-12]!\nnop' -mcpu=cortex-m7
 
 reject() {
     local reason=$1
@@ -62,6 +66,39 @@ reject() {
         return 1
     fi
 }
+
+# Cutting the final halfword of addi a0,a0,0 would change its source to sp.
+asm_source riscv64-unknown-elf '.word 0x00050513' > "$out/split.s"
+assemble riscv64-unknown-elf "$out/split" -march=rv64gc -mno-relax
+printf '.half 0x0001\n' > "$out/nop.s"
+llvm-ar rcsD "$out/split.a" "$out/split.o"
+for file in split.o split.a; do
+    for offset in 0 2; do
+        reject 'instruction boundary' "$tool" equiv prove "$out/$file:sample" "$out/nop.s" \
+            --in-place --object-offset "$offset" --object-size 2 --patched "$out/bad-$file"
+        reject 'instruction boundary' "$tool" equiv object patch "$out/$file:sample" "$out/nop.s" \
+            --offset "$offset" --size 2 --patched "$out/bad-$file"
+        test ! -e "$out/bad-$file"
+    done
+done
+asm_source thumbv7em-none-eabi 'ldr.w r10, [r6, #8]' > "$out/thumb-split.s"
+assemble thumbv7em-none-eabi "$out/thumb-split" -mcpu=cortex-m7
+for offset in 0 2; do
+    reject 'instruction boundary' "$tool" equiv prove "$out/thumb-split.o:sample" "$out/thumb-split.o:sample" \
+        --in-place --object-offset "$offset" --object-size 2
+done
+asm_source thumbv7em-none-eabi $'it eq\nmoveq r0, r1' > "$out/it-split.s"
+assemble thumbv7em-none-eabi "$out/it-split" -mcpu=cortex-m7
+reject 'IT block' "$tool" equiv prove "$out/it-split.o:sample" "$out/it-split.o:sample" \
+    --in-place --object-offset 2 --object-size 2
+for body in $'c.j 1f\nc.nop\n1: c.nop' $'c.nop\n1: c.nop\nc.j 1b'; do
+    asm_source riscv64-unknown-elf "$body" > "$out/side.s"
+    assemble riscv64-unknown-elf "$out/side" -march=rv64gc -mno-relax
+    offset=0
+    if [[ $body == c.j* ]]; then offset=2; fi
+    reject 'enters the region interior' "$tool" equiv prove "$out/side.o:sample" "$out/side.o:sample" \
+        --in-place --object-offset "$offset" --object-size 4
+done
 
 for name in rv64 a64 thumb; do
     case "$name" in
@@ -87,7 +124,8 @@ for name in rv64 a64 thumb; do
     asm_source "$arch" "$(printf '%s\n%s\n.word external' "$body" "$command")" \
         > "$out/$name-near-relocations.s"
     assemble "$arch" "$out/$name-near-relocations" "${flags[@]}"
-    "$tool" equiv prove "$out/$name-near-relocations.o:sample" "$out/$name-right.o:sample" \
+    # The unresolved external call could be linked to an alternate entry.
+    reject 'unresolved relocation outside' "$tool" equiv prove "$out/$name-near-relocations.o:sample" "$out/$name-right.o:sample" \
         --in-place --object-size "$patch_size" --patched "$out/$name-near-relocations-patched.o"
 done
 assemble riscv64-unknown-elf "$out/rv64-call" -march=rv64g -mrelax
@@ -287,7 +325,7 @@ sed 's/00060063/00060463/' "$out/rv64-local-right.s" > "$out/rv64-local-bad.s"
 reject 'changes a local branch relocation field' "$tool" equiv prove "$out/rv64-local-left.o:sample" \
     "$out/rv64-local-bad.s" --in-place --patched "$out/rv64-local-bad.o"
 test ! -e "$out/rv64-local-bad.o"
-reject 'overlaps relocation' "$tool" equiv prove "$out/rv64-local-left.o:sample" \
+reject 'instruction boundary' "$tool" equiv prove "$out/rv64-local-left.o:sample" \
     "$out/rv64-local-left.o:sample" --in-place --object-offset 6 --object-size 4
 
 asm_source riscv64-unknown-elf $'addi a0, a0, 1\naddi a1, a1, 2\njump_site:\n.reloc ., R_RISCV_JAL, jump_site + 4\n.word 0x0000006f\nret' > "$out/rv64-local-jal.s"
@@ -349,6 +387,24 @@ llvm-ar rcsD "$out/a64-terminal-call.a" "$out/a64-terminal-call.o"
     --in-place --patched "$out/a64-terminal-call-patched.a" | tee "$out/a64-terminal-call.json"
 rg -q '"terminal_call_relocation":true' "$out/a64-terminal-call.json"
 "$tool" equiv prove "$out/a64-terminal-call.a:sample" "$out/a64-terminal-call-patched.a:sample" --in-place
+rg -q 'l.vregs = r.vregs ∧ l.fpsr = r.fpsr' "$out/a64-terminal-call.json"
+# The supported prefix must preserve SIMD state at entry to the callee.
+asm_source aarch64-none-elf $'fmov d0, #1.0\nbl external' > "$out/simd-call.s"
+printf 'fmov d0, #2.0\n.inst 0x94000000\n' > "$out/simd-call-right.s"
+assemble aarch64-none-elf "$out/simd-call"
+reject 'native_decide' "$tool" equiv prove "$out/simd-call.o:sample" "$out/simd-call-right.s" \
+    --in-place --patched "$out/simd-call-bad.o"
+test ! -e "$out/simd-call-bad.o"
+# A callee may read x1 even when the enclosing function returns only x0.
+asm_source aarch64-none-elf $'mov x1, #1\nbl external' > "$out/a64-call-input.s"
+printf 'mov x1, #2\n.inst 0x94000000\n' > "$out/a64-call-input-right.s"
+printf 'outs x0\n' > "$out/a64-call-input.rel"
+assemble aarch64-none-elf "$out/a64-call-input"
+reject 'external call observations require all general registers' "$tool" equiv prove \
+    "$out/a64-call-input.o:sample" "$out/a64-call-input-right.s" --in-place \
+    --cert "$out/a64-call-input.rel" --patched "$out/a64-call-input-patched.o"
+test ! -e "$out/a64-call-input-patched.o"
+
 sed 's/94000000/94000001/' "$out/a64-terminal-call-right.s" > "$out/a64-terminal-call-bad.s"
 reject 'changes the terminal call relocation field' "$tool" equiv prove "$out/a64-terminal-call.o:sample" \
     "$out/a64-terminal-call-bad.s" --in-place --patched "$out/a64-terminal-call-bad.o"
@@ -598,7 +654,9 @@ cat > "$out/thumb-hand.lem" <<'LEMMAS'
 LEMMAS
 "$tool" equiv prove "$out/thumb-hand.o:sample" "$out/thumb-hand-right.s" \
     --in-place --cert "$out/thumb-hand.rel" --lemmas "$out/thumb-hand.lem" \
-    --patched "$out/thumb-hand-patched.o"
+    --patched "$out/thumb-hand-patched.o" --keep "$out/thumb-hand-proof"
+test -s "$out/thumb-hand-proof/ObjectProof.lean"
+test -s "$out/thumb-hand-proof/NcCheck/Proof.lean"
 sed 's/false, true/true, true/' "$out/thumb-hand.lem" > "$out/thumb-hand-bad.lem"
 reject 'type mismatch|Type mismatch' "$tool" equiv prove "$out/thumb-hand.o:sample" "$out/thumb-hand-right.s" \
     --in-place --cert "$out/thumb-hand.rel" --lemmas "$out/thumb-hand-bad.lem" \
@@ -619,12 +677,13 @@ assemble thumbv7em-none-eabi "$out/thumb-it-slice" -mcpu=cortex-m7
 "$tool" equiv prove "$out/thumb-it-slice.o:sample" "$out/thumb-it-slice-right.s" \
     --in-place --patched "$out/thumb-it-slice-patched.o"
 
-# The packed halfword sum uses the ordinary placement witness.
+# The placement checker refuses packed halfword arithmetic until APSR.GE is modeled.
 asm_source thumbv7em-none-eabi $'sadd16 r0, r1, r2\nmov r3, r4' > "$out/thumb-lanes.s"
 printf '%s\n' $'mov r3, r4\nsadd16 r0, r1, r2' > "$out/thumb-lanes-right.s"
 assemble thumbv7em-none-eabi "$out/thumb-lanes" -mcpu=cortex-m7
-"$tool" equiv prove "$out/thumb-lanes.o:sample" "$out/thumb-lanes-right.s" \
+reject 'native_decide' "$tool" equiv prove "$out/thumb-lanes.o:sample" "$out/thumb-lanes-right.s" \
     --in-place --patched "$out/thumb-lanes-patched.o"
+test ! -e "$out/thumb-lanes-patched.o"
 
 # A Thumb immediate logical instruction can move across an independent register update.
 asm_source thumbv7em-none-eabi $'bic r0, r1, #1\nmov r3, r4' > "$out/thumb-logic-imm.s"
@@ -632,3 +691,81 @@ printf '%s\n' $'mov r3, r4\nbic r0, r1, #1' > "$out/thumb-logic-imm-right.s"
 assemble thumbv7em-none-eabi "$out/thumb-logic-imm" -mcpu=cortex-m7
 "$tool" equiv prove "$out/thumb-logic-imm.o:sample" "$out/thumb-logic-imm-right.s" \
     --in-place --patched "$out/thumb-logic-imm-patched.o"
+
+# The same instruction pair and certificate must survive the
+# relocatable and linked path checks on RV64, AArch64 and Thumb. Only the deployment obligations differ.
+function_pair() {
+    local arch=$1 left=$2 right=$3 side body
+    shift 3
+    local prefix="$out/$arch-pair"
+    for side in l r; do
+        body=$left
+        [[ $side == l ]] || body=$right
+        asm_source "$arch" "$body" > "$prefix-$side.s"
+        assemble "$arch" "$prefix-$side" "$@"
+        ld.lld -e sample "$prefix-$side.o" -o "$prefix-$side.elf"
+        ld.lld -shared "$prefix-$side.o" -o "$prefix-$side.so"
+    done
+    # Pin every GPR and a zero stack exclusion for all four inputs.
+    local regs
+    case "$arch" in
+        thumb*) regs=$(printf ' r%s' {0..14}) ;;
+        aarch64*) regs="$(printf ' x%s' {0..30}) sp" ;;
+        riscv*) regs=$(printf ' x%s' {0..31}) ;;
+    esac
+    printf 'outs%s\nzone 0\n' "$regs" > "$prefix.rel"
+    "$tool" equiv prove "$prefix-l.o:sample" "$prefix-r.o:sample" \
+        --cert "$prefix.rel" --scope function --in-place |
+        jq -e '.status == "function-proved" and .independent_placements and
+            .redistribution_verified == false' >/dev/null
+    llvm-ar rcsD "$prefix.a" "$prefix-l.o"
+    "$tool" equiv prove "$prefix.a:sample" "$prefix-r.o:sample" --patched "$prefix-edited.a" \
+        --cert "$prefix.rel" --scope function --in-place |
+        jq -e '.status == "function-proved" and .independent_placements and
+            .redistribution_verified == false' >/dev/null
+    for ext in elf so; do
+        "$tool" equiv prove "$prefix-l.$ext:sample" "$prefix-r.$ext:sample" --scope function --cert "$prefix.rel" |
+            jq -e '.verdict == "accept"' >/dev/null
+    done
+    # Both bad translations use supported instructions and preserve size.
+    # A parse error, timeout, crash or unsupported route is not a rejection.
+    local saved changed ext rc
+    case "$arch" in
+        thumb*) saved='mov r4,r0' ;;
+        aarch64*) saved='add x19,x19,#1' ;;
+        riscv*) saved='addi s1,s1,1' ;;
+    esac
+    for changed in "${right/$'1\n'/$'3\n'}" "${right/nop/$saved}"; do
+        [[ $changed != "$right" ]]
+        asm_source "$arch" "$changed" > "$prefix-bad.s"
+        assemble "$arch" "$prefix-bad" "$@"
+        ld.lld -e sample "$prefix-bad.o" -o "$prefix-bad.elf"
+        ld.lld -shared "$prefix-bad.o" -o "$prefix-bad.so"
+        for ext in o a elf so; do
+            local orig="$prefix-l.$ext" cand="$prefix-bad.$ext" args=()
+            case "$ext" in
+                o) args=(--in-place) ;;
+                a) orig="$prefix.a"; cand="$prefix-bad.o"; args=(--in-place --patched "$prefix-bad.a") ;;
+            esac
+            rc=0
+            "$tool" equiv prove "$orig:sample" "$cand:sample" --scope function --cert "$prefix.rel" \
+                "${args[@]}" > "$out/reject.log" 2>&1 || rc=$?
+            if [[ $rc != 1 ]] || ! grep -Eq 'evaluated that the proposition|result register [0-9]+;' "$out/reject.log"; then
+                cat "$out/reject.log" >&2
+                return 1
+            fi
+        done
+    done
+}
+function_pair riscv64-unknown-elf $'addi a0,a0,1\naddi a1,a1,2\nnop\nret' \
+    $'addi a1,a1,2\naddi a0,a0,1\nnop\nret' -march=rv64g -mno-relax
+function_pair aarch64-none-elf $'add x0,x0,#1\nadd x1,x1,#2\nnop\nret' \
+    $'add x1,x1,#2\nadd x0,x0,#1\nnop\nret'
+function_pair thumbv7em-none-eabi $'movs r0,#1\nmovs r1,#2\nnop\nbx lr' \
+    $'movs r1,#2\nmovs r0,#1\nnop\nbx lr' -mcpu=cortex-m7
+
+# An ARM-mode function in an ELF32 shared object must not enter Thumb decoding.
+asm_source armv7a-none-eabi $'mov r0,#1\nbx lr' > "$out/arm.s"
+assemble armv7a-none-eabi "$out/arm" -marm
+ld.lld -shared "$out/arm.o" -o "$out/arm.so"
+reject 'expected a sized Thumb function' "$tool" equiv prove "$out/arm.so:sample" "$out/arm.so:sample"

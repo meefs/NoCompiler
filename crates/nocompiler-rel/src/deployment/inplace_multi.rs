@@ -219,8 +219,40 @@ pub fn verify(
     infer: &str,
     keep: Option<&str>,
 ) -> (Map<String, Value>, u8) {
+    verify_images(orig, patched, items, Some(infer), keep)
+}
+
+/// Audit only the layout. This route never runs a semantic checker or
+/// returns a semantic success, even if the union covers a whole function.
+pub fn layout(
+    orig: &str,
+    patched: &str,
+    names: Vec<String>,
+    keep: &str,
+) -> (Map<String, Value>, u8) {
+    let items = names
+        .into_iter()
+        .map(|name| Item {
+            right: name.clone(),
+            name,
+            outs: None,
+            cert: None,
+            lemmas: None,
+            strategy: Strategy::Auto,
+        })
+        .collect::<Vec<_>>();
+    verify_images(orig, patched, &items, None, Some(keep))
+}
+
+fn verify_images(
+    orig: &str,
+    patched: &str,
+    items: &[Item],
+    inference: Option<&str>,
+    keep: Option<&str>,
+) -> (Map<String, Value>, u8) {
     let res = Map::new();
-    if items.len() < 2 {
+    if items.is_empty() || (inference.is_some() && items.len() < 2) {
         return fail(
             res,
             "invalid-input",
@@ -356,54 +388,58 @@ pub fn verify(
     }
     in_place["axioms"] = json!(zone_axs.unwrap_or_default());
     res.insert("in_place".into(), in_place);
-    // per function: its level-2 proof on the two files
-    let mut functions = Vec::new();
-    let mut failed = None;
-    for (k, (it, region)) in items.iter().zip(&zone).enumerate() {
-        let sub = dir.join(dir_name(k, &it.name));
-        let (fr, code) = image::verify(
-            &format!("{orig}:{}", it.name),
-            &format!("{patched}:{}", it.right),
-            Some(&sub.to_string_lossy()),
-            false,
-            &Level1 {
-                outs: it.outs.clone(),
-                infer: infer.into(),
-                cert: it.cert.clone(),
-                lemmas: it.lemmas.clone(),
-                strategy: it.strategy,
-                ..Default::default()
-            },
-            None,
-        );
-        let ok = code == 0 && fr.get("status").and_then(Value::as_str) == Some("verified-l2");
-        let mut f = json!({
-            "function": it.name,
-            "patched": it.right,
-            "region": [format!("{:#x}", region.0), format!("{:#x}", region.1)],
-            "status": fr.get("status").cloned().unwrap_or(Value::Null),
-            "theorem": "RelCheck.deployed_equiv",
-            "module": fr.get("module").cloned().unwrap_or(Value::Null),
-            "certificate": it.cert,
-            "precondition": it.cert.as_deref().map(precondition).unwrap_or_default(),
-            "lemmas": it.lemmas,
-            "axioms": fr.get("axioms").cloned().unwrap_or(Value::Null),
-        });
-        if !ok {
-            f["error"] = fr.get("error").cloned().unwrap_or(Value::Null);
-            f["level1"] = fr.get("level1").cloned().unwrap_or(Value::Null);
-            failed.get_or_insert_with(|| it.name.clone());
+    if let Some(infer) = inference {
+        // per function: its level-2 proof on the two files
+        let mut functions = Vec::new();
+        let mut failed = None;
+        for (k, (it, region)) in items.iter().zip(&zone).enumerate() {
+            let sub = dir.join(dir_name(k, &it.name));
+            let (fr, code) = image::verify(
+                &format!("{orig}:{}", it.name),
+                &format!("{patched}:{}", it.right),
+                Some(&sub.to_string_lossy()),
+                false,
+                &Level1 {
+                    outs: it.outs.clone(),
+                    infer: infer.into(),
+                    cert: it.cert.clone(),
+                    lemmas: it.lemmas.clone(),
+                    strategy: it.strategy,
+                    ..Default::default()
+                },
+                None,
+            );
+            let ok = code == 0 && fr.get("status").and_then(Value::as_str) == Some("verified-l2");
+            let mut f = json!({
+                "function": it.name,
+                "patched": it.right,
+                "region": [format!("{:#x}", region.0), format!("{:#x}", region.1)],
+                "status": fr.get("status").cloned().unwrap_or(Value::Null),
+                "theorem": "RelCheck.deployed_equiv",
+                "module": fr.get("module").cloned().unwrap_or(Value::Null),
+                "certificate": it.cert,
+                "requested_outputs": it.outs,
+                "entry_and_live_out_verified": false,
+                "precondition": it.cert.as_deref().map(precondition).unwrap_or_default(),
+                "lemmas": it.lemmas,
+                "axioms": fr.get("axioms").cloned().unwrap_or(Value::Null),
+            });
+            if !ok {
+                f["error"] = fr.get("error").cloned().unwrap_or(Value::Null);
+                f["level1"] = fr.get("level1").cloned().unwrap_or(Value::Null);
+                failed.get_or_insert_with(|| it.name.clone());
+            }
+            functions.push(f);
         }
-        functions.push(f);
-    }
-    res.insert("functions".into(), Value::Array(functions));
-    if let Some(name) = failed {
-        return fail(
-            res,
-            "not-established",
-            format!("{name}: no level-2 equivalence theorem"),
-            1,
-        );
+        res.insert("functions".into(), Value::Array(functions));
+        if let Some(name) = failed {
+            return fail(
+                res,
+                "not-established",
+                format!("{name}: no level-2 equivalence theorem"),
+                1,
+            );
+        }
     }
     // the files must still be the ones whose bytes the theorems embed
     for img in [&l, &r] {
@@ -421,6 +457,7 @@ pub fn verify(
     }
     let kind = |i: &image::Image| if i.exec { "ET_EXEC" } else { "ET_DYN" };
     res.insert("status".into(), json!("verified-l2"));
+    res.insert("redistribution_verified".into(), json!(false));
     res.insert("theorem".into(), json!("RelCheck.deployed_equiv"));
     res.insert(
         "target".into(),
@@ -437,6 +474,13 @@ pub fn verify(
             "right": {"path": r.path, "sha256": r.sha256, "type": kind(&r)},
         }),
     );
+    if inference.is_none() {
+        res.insert("status".into(), json!("layout-checked"));
+        res.insert("theorem".into(), json!("RelCheck.in_place"));
+        res.insert("optimization_verified".into(), json!(false));
+        res.insert("semantic_composition_verified".into(), json!(false));
+        return (res, 0);
+    }
     let mut hyps = vec![
         json!({"name": "hL", "category": "l2-relocation",
             "what": "the left file's executable bytes are in memory at their link-time addresses"}),

@@ -532,11 +532,18 @@ accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
 [[case]]
+id = "a64-contextual-region"
+label = "positive"
+what = "whole-function replay and mandatory rejection of wrong entry facts, changed live outputs and edits outside the window"
+run = ["bash", "crates/nocompiler-rel/tests/region-context.sh", "{bin}/nocompiler"]
+timeout = 300
+
+[[case]]
 id = "l2-a64-pie-stripped-region"
 label = "positive"
 what = "the same, the right file stripped and given by region"
 run = ["{bin}/nocompiler", "equiv", "prove", "examples/deployment/a64-pie-sum.elf:sum", "examples/deployment/a64-pie-sum_idx-stripped.elf:0x1258:0x1288", "--scope", "region"]
-accept_json = { status = "proved", scope = "function" }
+accept_json = { status = "region-proved", scope = "region" }
 timeout = 900
 
 [[case]]
@@ -745,3 +752,10 @@ id = "equiv-scope-function-flag-on-named-input"
 label = "semantic-negative"
 what = "--function when ORIG already names its code: usage error"
 run = ["{bin}/nocompiler", "equiv", "prove", "examples/deployment/rv64-add3_l.elf:add3", "tests/regression/negative/identity/shorter.s", "--function", "add3"]
+
+[[case]]
+id = "a64-fixed-fp-contract"
+label = "positive"
+what = "ELF-bound FP proof rejects extra predicates, tolerance changes, overlapping words, changed observations and wrong bindings"
+run = ["bash", "crates/nocompiler-rel/tests/fp-contract.sh", "{bin}/nocompiler"]
+timeout = 180

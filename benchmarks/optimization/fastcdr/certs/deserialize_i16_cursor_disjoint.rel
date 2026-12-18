@@ -1,0 +1,24 @@
+zone 0
+exit 0xe274
+outs x0 x1 x2 x3 x19
+pre x0 <=u 0xfffffffffffffffd
+pre x0 + 2 <=u x2
+pre x2 <u 0xffffffffffffffff
+sep x19 + 152, 8, x0, 2
+sep x19 + 152, 8, x0, x2 + 1 - x0
+
+cut L 0xe244 R 0xe244
+  vars dst
+  L x3 = dst
+  R x3 = dst
+  L x2 = x2
+  R x2 = x2
+  L x19 = x19
+  R x19 = x19
+  L free x0 x1 x4
+  R free x0 x1 x4
+  fact x0 <=u dst
+  fact dst <u x2
+  fact dst + 2 <=u x2 + 1
+  fact dst <=u 0xfffffffffffffffd
+  fact x19 + 160 <=u dst || dst + 2 <=u x19 + 152

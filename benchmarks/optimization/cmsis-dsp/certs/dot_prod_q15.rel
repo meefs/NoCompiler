@@ -2,7 +2,7 @@ outs
 zone 16
 frame 16
 
-cut L 0x8000888 R 0x8000886
+cut L arm_dot_prod_q15+0x10 R arm_dot_prod_q15+0xe
   vars a b n result count lo hi
   fact sp <=u 0xffffffff
   fact 16 <=u sp

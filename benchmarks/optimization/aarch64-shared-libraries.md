@@ -66,11 +66,16 @@ All four regions are in `libfastcdr.so.2.2.8`.
 | same | `0xa7b2c:0xa7b54` | `unpack_GRAY16_LE` | Part, scalar tail setup and pixel loop through the return instruction entry |
 | same | `0xa4e28:0xa4e54` | `pack_BGR` | Part, scalar remainder and overlap-fallback pixel loop through the return instruction entry |
 | same | `0xa4d48:0xa4d78` | `unpack_BGR` | Part, scalar remainder and overlap-fallback pixel loop through the return instruction entry |
-| same | `0xa4d00:0xa4d1c` | `unpack_BGR` | Part, eight-pixel SIMD loop from LD3 through branch to the remainder dispatch |
-| same | `0xa4d8c:0xa4da8` | `unpack_BGR` | Part, sixteen-pixel SIMD main loop from LD3 through the back edge and exit padding |
-| same | `0xa4bf4:0xa4c34` | `pack_RGB` | Part, entry setup and sixteen-pixel SIMD main loop through the branch to the remainder dispatch |
-| same | `0xa4e98:0xa4ed8` | `pack_BGR` | Part, entry setup and sixteen-pixel SIMD main loop through the branch to the remainder dispatch |
-| same | `0xa4f0c:0xa4f2c` | `pack_BGR` | Part, eight-pixel SIMD remainder loop through the branch to the scalar remainder |
+
+### GStreamer experimental-only SIMD slices
+
+| Patched library | Region | Owning function | Slice audit |
+| --- | --- | --- | --- |
+| `libgstvideo-1.0.so.0` | `0xa4d00:0xa4d1c` | `unpack_BGR` | Experimental-only, eight-pixel SIMD loop from LD3 through branch to the remainder dispatch |
+| same | `0xa4d8c:0xa4da8` | `unpack_BGR` | Experimental-only, sixteen-pixel SIMD main loop from LD3 through the back edge and exit padding |
+| same | `0xa4bf4:0xa4c34` | `pack_RGB` | Experimental-only, entry setup and sixteen-pixel SIMD main loop through the branch to the remainder dispatch |
+| same | `0xa4e98:0xa4ed8` | `pack_BGR` | Experimental-only, entry setup and sixteen-pixel SIMD main loop through the branch to the remainder dispatch |
+| same | `0xa4f0c:0xa4f2c` | `pack_BGR` | Experimental-only, eight-pixel SIMD remainder loop through the branch to the scalar remainder |
 
 The Nav2 NEON merge candidate and the pending candidates listed in the library
 READMEs are outside this proof coverage.

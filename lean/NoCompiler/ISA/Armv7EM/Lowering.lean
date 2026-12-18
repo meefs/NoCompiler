@@ -57,6 +57,7 @@ def lower : Instr → Option (List Op)
   | .bfc rd lsb msb => some (clearBits rd lsb msb)
   | .bfi rd rn lsb msb => some (insertBits rd rn lsb msb)
   | .bfx signed rd rn lsb wm1 => some (extractBits signed rd rn lsb wm1)
+  | .adcImm rd rn imm sf => some (immediateCarry rd rn imm sf)
   | .adcReg rd rn rm st amt sf sup width => some (shiftedCarry false rd rn rm st amt sf sup width)
   | .sbcReg rd rn rm st amt sf sup width => some (shiftedCarry true rd rn rm st amt sf sup width)
   | .addReg rd rn rm st amt sf sup width => some (shiftedAdd rd rn rm st amt sf sup width)
@@ -159,6 +160,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case bfc rd lsb msb => subst ops; rw [clearBits_run prof]
   case bfi rd rn lsb msb => subst ops; rw [insertBits_run prof]
   case bfx signed rd rn lsb wm1 => subst ops; rw [extractBits_run prof]
+  case adcImm => subst ops; rw [immediateAdc_run prof]
   case adcReg rd rn rm st amt sf sup width => subst ops; rw [shiftedAdc_run prof]
   case sbcReg rd rn rm st amt sf sup width => subst ops; rw [shiftedSbc_run prof]
   case addReg rd rn rm st amt sf sup width => subst ops; rw [shiftedAdd_run prof]
@@ -409,6 +411,10 @@ def isa (prof : Profile) : IsaLowering 32 where
     case bfx signed rd rn lsb wm1 =>
       subst ops
       rw [extractBits_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature]
+    case adcImm =>
+      subst ops
+      rw [immediateAdc_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature]
     case adcReg rd rn rm st amt sf sup width =>
       subst ops

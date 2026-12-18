@@ -243,3 +243,53 @@ theorem loop42_not_total : ¬ TotalRefine (step progLoop) (step prog42) run run 
   exact loop_no_run hl rfl
 
 end Tests.Rel.ReplaceCore
+
+namespace Tests.Rel.RegionFunction
+
+open NoCompiler.Core
+
+private def L (s t : Nat) : Prop := t = s + 1
+private def R (s t : Nat) : Prop := t = if s = 1 then 3 else s + 1
+private abbrev whole (s : Nat) : Prop := s < 4
+private abbrev regL (s : Nat) : Prop := s = 1 ∨ s = 2
+private abbrev regR (s : Nat) : Prop := s = 1
+private def c : RegionContract Nat where
+  Rin a b := a = 1 ∧ b = 1
+  Rout _ _ l r := l = 3 ∧ r = 3
+
+private theorem dl : Det L whole := fun _ _ _ _ a b => a.trans b.symm
+private theorem dr : Det R whole := fun _ _ _ _ a b => a.trans b.symm
+
+private theorem region : RegionRefines L R regL regR c := by
+  rintro a b ⟨ha, hb⟩
+  subst a
+  subst b
+  have left : Run L regL 1 3 := .step (Or.inl rfl) (show L 1 2 from rfl)
+    (.step (Or.inr rfl) (show L 2 3 from rfl) (.done (by decide)))
+  have right : Run R regR 1 3 := .step rfl (show R 1 3 from rfl) (.done (by decide))
+  have dL : Det L regL := fun _ _ _ _ a b => a.trans b.symm
+  have dR : Det R regR := fun _ _ _ _ a b => a.trans b.symm
+  exact ⟨fun _ _ _ _ hL hR => ⟨hL.det dL left, hR.det dR right⟩,
+    fun _ => right.exec dR trivial⟩
+
+example : TotalRefine L R whole whole Eq 0 0 := by
+  have left : Run L whole 0 4 := .step (by decide) (show L 0 1 from rfl)
+    (.step (by decide) (show L 1 2 from rfl)
+      (.step (by decide) (show L 2 3 from rfl)
+        (.step (by decide) (show L 3 4 from rfl) (.done (by decide)))))
+  apply region.totalRefineFunction (prefixL := (· = 0)) (prefixR := (· = 0))
+    (fun _ h => h ▸ (by decide : whole 0))
+    (fun _ h => h ▸ (by decide : whole 0))
+    (fun _ h => h.elim (fun h => h ▸ (by decide : whole 1))
+      (fun h => h ▸ (by decide : whole 2)))
+    (fun _ h => h ▸ (by decide : whole 1)) dl dr (left.exec dl trivial)
+  · intro a run
+    have first : a = 1 := run.single.1
+    exact ⟨1, .step rfl (show R 0 1 from rfl) (.done (by decide)), first, rfl⟩
+  · rintro a b l r f _ _ ⟨ha, hb⟩ tail
+    subst l
+    subst r
+    have last : Run L whole 3 4 := .step (by decide) (show L 3 4 from rfl) (.done (by decide))
+    exact ⟨4, .step (by decide) (show R 3 4 from rfl) (.done (by decide)), tail.det dl last⟩
+
+end Tests.Rel.RegionFunction
