@@ -694,6 +694,43 @@ theorem rep_addFlags32 {prof : Profile} {ρ : Env} {σ : Side} {s : State}
     · have hne : (x + y).zeroExtend 64 ≠ 0#64 := fun e => h0 (by
         have := congrArg (BitVec.truncate 32) e; simpa [truncate_zeroExtend_eq] using this)
       simp [beq_false_of_ne h0, beq_false_of_ne hne]
+  have hsum : (x.signExtend 64 + y.signExtend 64).toInt = x.toInt + y.toInt := by
+    rw [BitVec.toInt_add, BitVec.toInt_signExtend_of_le (by decide),
+      BitVec.toInt_signExtend_of_le (by decide)]
+    have hx := x.toInt_lt
+    have hx' := x.le_toInt
+    have hy := y.toInt_lt
+    have hy' := y.le_toInt
+    apply Int.bmod_eq_of_le <;> omega
+  have hV : (nfNot (nfBr .beq (sx32T (nf (.rop .add a b)))
+      (nf (.rop .add (sx32T a) (sx32T b))))).B ρ = (addWithCarry x y false).2.2 := by
+    rw [nfNot_B, nfBr_B, sx32T_W, hr, nf_W, Tm.W_rop]
+    simp only [evalR, sx32T_W, ha, hb, evalBr]
+    have he : ((x + y).signExtend 64 == x.signExtend 64 + y.signExtend 64) =
+        decide ((x + y).toInt = x.toInt + y.toInt) := by
+      rw [← hsum, ← BitVec.toInt_signExtend_of_le (v := 64) (by decide : 32 ≤ 64)]
+      generalize (x + y).signExtend 64 = u
+      generalize x.signExtend 64 + y.signExtend 64 = v
+      by_cases h : u = v
+      · simp [h]
+      · have hn : u.toInt ≠ v.toInt := fun e => h (BitVec.eq_of_toInt_eq e)
+        simp [beq_false_of_ne h, hn]
+    rw [he]
+    simp only [addWithCarry, Bool.false_eq_true, ↓reduceIte, Nat.add_zero, Int.ofNat_zero,
+      Int.add_zero]
+    have hres' : BitVec.ofNat 32 (x.toNat + y.toNat) = x + y := by
+      apply BitVec.eq_of_toNat_eq
+      simp [BitVec.toNat_add]
+    rw [hres']
+    by_cases h : (x + y).toInt = x.toInt + y.toInt <;> simp [h]
+  have hn : (nfBr .blt (sx32T (nf (.rop .add a b))) (.lit 0)).B ρ =
+      (addWithCarry x y false).1.msb := by
+    rw [nfBr_B, sx32T_W, hr, Tm.W_lit, hres]
+    exact msb_eq_blt_zero (x + y)
+  have hz' : (nfBr .beq (zx32T (nf (.rop .add a b))) (.lit 0)).B ρ =
+      ((addWithCarry x y false).1 == 0#32) := by
+    rw [nfBr_B, zx32T_W, hr, Tm.W_lit, hres]
+    exact hz.symm
   dsimp only [addFlags32]
   apply rep_setFl (s' := s.setNZCV (addWithCarry x y false).1.msb
     ((addWithCarry x y false).1 == 0#32) (addWithCarry x y false).2.1
@@ -709,13 +746,16 @@ theorem rep_addFlags32 {prof : Profile} {ρ : Env} {σ : Side} {s : State}
   · intro _
     simp only [NoCompiler.ISA.Armv7EM.State.setNZCV, flagOf]
     rw [nfBr_B, zx32T_W, zx32T_W, hr, ha]; exact hcout.symm
-  · intro h'; simp [unk, Tm.isB] at h'
-  · intro h'; simp [unk, Tm.isB] at h'
+  · intro _; exact hV
+  · intro _; rw [xorB_B, hn, hV]; rfl
   · intro _
     simp only [NoCompiler.ISA.Armv7EM.State.setNZCV]
     rw [andB_B, nfNot_B, nfBr_B, nfBr_B, zx32T_W, zx32T_W, hr, ha, Tm.W_lit, hres, hcout, hz]
     rfl
-  · intro h'; simp [unk, Tm.isB] at h'
+  · intro _
+    rw [andB_B, nfNot_B, nfNot_B, xorB_B, hn, hV, hz']
+    simp only [NoCompiler.ISA.Armv7EM.State.setNZCV]
+    cases (addWithCarry x y false).1.msb <;> cases (addWithCarry x y false).2.2 <;> rfl
 
 theorem rep_nzcFlags32 {prof : Profile} {ρ : Env} {σ : Side} {s : State}
     (h : Rep prof ρ σ s) {r : Tm} {v : Word32} (hr : (r.W ρ).truncate 32 = v)

@@ -233,6 +233,39 @@ nocompiler equiv prove "OUT/maxabs.elf:$r" "OUT/maxabs-last.elf:$r" \
   --in-place --cert certs/max_abs16_last_sample.rel
 ```
 
+### MaxAbs16 whole-function equivalence
+
+The same 14-byte scheduling patch has a whole-function partial-equivalence
+certificate, including the original entry, loop, scalar tail and return.
+The certificate uses function-relative cutpoints, observes the integer
+result and callee-saved registers, and has no added entry preconditions or
+ignored stack zone. The relational checker handles the signed CMN
+conditions with its ordinary arithmetic flag semantics.
+
+After building the original and patched Thumb archives with
+`../../build_thumb_archives.sh`, use their `max_abs.o` members:
+
+```sh
+llvm-ar p OUT_ARCHIVES/libtflm-signal.a max_abs.o > original.o
+llvm-ar p OUT_ARCHIVES/libtflm-signal-patched.a max_abs.o > optimized.o
+f=_ZN6tflite11tflm_signal8MaxAbs16EPKsi
+ld.lld -Ttext=0x40000 -e "$f" original.o -o original.elf
+ld.lld -Ttext=0x50000 -e "$f" optimized.o -o optimized.elf
+nocompiler equiv cert relocate certs/max_abs16_whole.rel \
+  --side L --by 0x40000 --out left.rel
+nocompiler equiv cert relocate left.rel --side R --by 0x50000 --out linked.rel
+nocompiler equiv prove "original.elf:$f" "optimized.elf:$f" \
+  --cert linked.rel --keep proof
+```
+
+Verified locally on the original and patched object SHA-256 values
+`345ec4e3705f95c9ff42fab136828e719b91f900f200f16d65d6cab3582ea8c3`
+and `6196b4151d1688a9d5fbadbd993a9190d9ea5882ed112f921ebc5a566725ff2c`.
+Both equal-address and independent-address linked comparisons proved
+`RelCheck.partial_equiv` at function scope. These runs independently check
+the relocated certificate. A reusable total-refinement object proof
+requires the typed safety and termination evidence and placement transport.
+
 ## Filterbank and PCAN
 
 Build `filterbank.elf` with `build.sh TFLM_DIR OUT filterbank`.
