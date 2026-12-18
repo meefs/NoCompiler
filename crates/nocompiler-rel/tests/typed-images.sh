@@ -136,7 +136,9 @@ plus:
 .size plus, .-plus
 EOF
 awk '/addi/ { if (!count++) print "  addi a0,a0,2"; next } { print }' "$tmp/add.s" > "$tmp/fused.s"
-typed_pair riscv64 plus "$tmp/add.s" "$tmp/fused.s" total --strategy path
+# An explicit certificate must use the original-signature proof path too.
+: > "$tmp/rv64-plus.rel"
+typed_pair riscv64 plus "$tmp/add.s" "$tmp/fused.s" total --strategy path --cert "$tmp/rv64-plus.rel"
 for src in add fused; do
     { echo '#! target aarch64'; sed 's/a0/x0/g;s/addi/add/g;s/,1/,#1/;s/,2/,#2/' "$tmp/$src.s"; } > "$tmp/$src-a64.s"
 done

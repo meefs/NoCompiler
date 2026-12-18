@@ -1,0 +1,117 @@
+{
+  "arm_dot_prod_q15": {
+    "library": "CMSIS-DSP",
+    "version": "9f64ba31591e527c505951943b4b95b0eb2f834b",
+    "archive": "libcmsis-dsp",
+    "original_sha256": "793b9921407b330a01255c3235768b83bbf210e9cb50c03aa1930edb5931e73a",
+    "optimized_sha256": "19565ee3ad2e3ff6f9f5247ff1fba7687b2edd7cf7f3fb86a3eb65407f7aa38c",
+    "original_contract_sha256": "519fe648b0b9b5ab278ba1215c18450415975a114beb834bb745eb80dbcab58f",
+    "original_annotations": "cmsis-dsp/test/dot_original.s",
+    "candidate_annotations": "cmsis-dsp/candidates/dot_prod_q15.s",
+    "candidate_padding": 7,
+    "certificate": "cmsis-dsp/certs/dot_prod_q15.rel",
+    "performance": {
+      "method": "llvm-mca Cortex-M7 estimate, per four samples, branch excluded",
+      "original_cycles": 7.0,
+      "optimized_cycles": 6.0,
+      "source": "cmsis-dsp/README.md"
+    },
+    "candidate_symbol": "dot_prod_q15_candidate",
+    "candidate_annotation_sha256": "8d079592f9160cca08881f0b1ffd789b403b16c550d9177f125e1d96ad38f03c",
+    "certificate_sha256": "7b9cf09583232e579a8d897dd521efc12978849b0a43756daf081c2beef01d15"
+  },
+  "arm_power_q15": {
+    "library": "CMSIS-DSP",
+    "version": "9f64ba31591e527c505951943b4b95b0eb2f834b",
+    "archive": "libcmsis-dsp",
+    "original_sha256": "eeb41997cdd7be5fbf2322e81e65549a0d9a2bad42e985c93f5efe41551a3c47",
+    "optimized_sha256": "c5d314ff5038c88799051343f2ed6d5cb2c8537ea4f6fae75f3fd48c3ac5f749",
+    "original_contract_sha256": "81942fdeb3210032696c97529188b7a098bce2c4ce69844ebe522bd9d288ee1b",
+    "original_annotations": "cmsis-dsp/test/power_original.s",
+    "candidate_annotations": "cmsis-dsp/test/power_candidate.s",
+    "certificate": "cmsis-dsp/certs/power_typed.rel",
+    "performance": {
+      "method": "llvm-mca 15.0.7 Cortex-M7 estimate, 1000 iterations of four samples, branch excluded",
+      "original_cycles": 6.0,
+      "optimized_cycles": 5.001,
+      "source": "cmsis-dsp/test/power_original.s and power_candidate.s, .L10 through bne (excluded)"
+    },
+    "candidate_annotation_sha256": "38c7e91d26844489741463651ddb4289c0cb5424ab2884933ab158add6e79ead",
+    "certificate_sha256": "56ec37b8e31e94918842f778f5668476ff013c86695c6da3d6c8dbb93d36dd56"
+  },
+  "arm_mult_q15": {
+    "library": "CMSIS-DSP",
+    "version": "9f64ba31591e527c505951943b4b95b0eb2f834b",
+    "archive": "libcmsis-dsp",
+    "original_sha256": "f539be4f533052fe7b4f74a88c725b2efcdcce6dd4833fb9c710bc9f72b7e419",
+    "optimized_sha256": "7eb9861ce39215d55d8f3c8f0708343bcde7ee7c780864430a5b2c759f1557fe",
+    "original_contract_sha256": "69f1808c33b36f431569bb755d7e67af72eda51d597db59c74509fd59bb44f15",
+    "original_annotations": "cmsis-dsp/test/mult_original.s",
+    "candidate_annotations": "cmsis-dsp/test/mult_candidate.s",
+    "certificate": "cmsis-dsp/certs/mult_typed.rel",
+    "performance": {
+      "method": "llvm-mca Cortex-M7 estimate for saturation block, including branch",
+      "original_cycles": 10.0,
+      "optimized_cycles": 4.0,
+      "source": "cmsis-dsp/README.md"
+    },
+    "candidate_annotation_sha256": "41d37ebed5dfcf4c012822d32637da92e25bce40d2449735a33efde1df7b0162",
+    "certificate_sha256": "7a37674701ab1a52490442b1e48cd9896fe634556f89d9e33e526dd4ee00abc4"
+  },
+  "arm_s8_to_s16_unordered_with_offset": {
+    "library": "CMSIS-NN",
+    "version": "v8.0.0",
+    "archive": "libcmsis-nn",
+    "original_sha256": "dda0b702be4b92484da3c37f5ac6dad56c1d9d6d03713184e136d8b168c04561",
+    "optimized_sha256": "92f3e3ca306a06ad6c22cfcc1e0309e6776e9a2fdeaa607de1ed0da921bcb7cf",
+    "original_contract_sha256": "fb731c632cf9f1a19fe7eea71b346936da54a29ce3ec16e115bc3a20160cc253",
+    "original_annotations": "cmsis-nn/cortex-m/test/s8_original.s",
+    "candidate_annotations": "cmsis-nn/cortex-m/test/s8_candidate.s",
+    "certificate": "cmsis-nn/cortex-m/certs/s8_to_s16_unordered_with_offset.rel",
+    "performance": {
+      "method": "llvm-mca Cortex-M7 estimate, per four samples, branch excluded",
+      "original_cycles": 8.0,
+      "optimized_cycles": 6.0,
+      "source": "cmsis-nn/cortex-m/README.md"
+    },
+    "candidate_annotation_sha256": "ea112ffd00608cb5594948d7a7c069180fcbb1402f296e281e9bed71aca1a138",
+    "certificate_sha256": "9a182ca72b8bbf45f3ec10959cb11c450bbb3b3e284f4b46ffc95d8d8740bed4"
+  },
+  "rq": {
+    "library": "TensorFlow Lite Micro (person detection)",
+    "version": "person-orig.elf baseline; upstream revision not recorded",
+    "isa": "RV64",
+    "abi": "LP64D",
+    "target": "riscv64-none-elf",
+    "cpu": null,
+    "cpu_features": [
+      "RV64G",
+      "Zba",
+      "Zbb"
+    ],
+    "require_frame": false,
+    "original_sha256": "d6620f46c5b39de653b46b6598ec91e3132a77649779d09f2a2964a7be8243f1",
+    "optimized_sha256": "837b40b3c0dc9ecb450107230bfe43bb1afdc8113d18995382aa1538bfab28e7",
+    "original_contract_sha256": "1c3ec87b7f3c137a345efcd6f2453fa54a84c14f3c66d1642e04f54f46e7b97b",
+    "candidate_annotation_sha256": "beabadce8d457f0dfcf5a3e5292129672b0dc52e260b50d5fc5c2368c9ac7baa",
+    "original_annotations": "person/requant/requant_orig_ranges.s",
+    "candidate_annotations": "person/requant/requant_fast.s",
+    "baseline_elf": "person/elf/person-orig.elf",
+    "baseline_elf_sha256": "915a88ebfbb67092d09c7a67fc109e72b82571a1a4347e846a5f1bebccd5fd80",
+    "baseline_file_offset": 510964,
+    "certificate_definitions": "person/lean/Person/Requant/Defs.lean",
+    "certificate_sha256": "29bbbcef434e3fd5d681ec14ccc7437e10ba5e00408f468462c8f53d79987946",
+    "lemmas": "person/requant/requant_fast.lem",
+    "lemmas_sha256": "90de573e64d23bd43ccf0f99dd1e146ae1506da1c74681a11046e3f72a0facff",
+    "helper": "person/requant/requant_bundle.lean.in",
+    "helper_sha256": "835881ff74c9452f3416abe93445c023598e470d4c3d8e138f593c66c2b8c3c4",
+    "performance": {
+      "method": "historical QEMU rv64,zba=true,zbb=true whole person-inference wall timing, patched requant",
+      "original_ms": 33.4,
+      "optimized_ms": 31.2,
+      "original_function_bytes": 140,
+      "optimized_function_bytes": 76,
+      "source": "person/README.md"
+    }
+  }
+}

@@ -939,7 +939,9 @@ pub(crate) fn general(
         let fast = format!(
             "(let X0 : Cert := {gv}\n  let A := {auto_pre}\n  {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts }} }})"
         );
-        if g.prove(&fast, false, res)? {
+        // Annotated binaries require the original-signature theorem. The
+        // fast path can prove sigWeaker in Stage2 without running inference.
+        if g.prove(&fast, o.typed_images.is_some(), res)? {
             res.insert("verdict".into(), json!("accept"));
             return Ok(0);
         }

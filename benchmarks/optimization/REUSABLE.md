@@ -26,6 +26,18 @@ The AArch64 shared libraries have linked ET_DYN in-place L2 proofs.
 | `libcmsis-nn-patched.so` | 3 | `4782162f497cc25d3f4fbc353ba4b8fcba5f60b6ed522f1ac3a7ef94e3a9a7a3` |
 | `libtflm-reference-patched.so` | 3 | `b73ac1d5b6f22c8b56cc3e5e25f51d5c3544d58a65261424e56c6b31f6f68ed8` |
 
+## Function bundles for distribution
+
+[The distribution catalog](distribution/README.md) packages the four typed
+CMSIS functions documented below and the RV64 TFLM person-detection
+requantization function. Each entry contains fixed object and original
+contract identities, replay inputs and performance information. The build
+generates a typed placement theorem and reuses that proof for an archive,
+shared object and executable. An independent verifier can rebuild the
+proof from the pinned inputs without importing the producer's compiled
+modules. These are conditional placement proofs with the recorded
+contracts and loading assumptions.
+
 ## Checking a patch in its function
 
 For supported leaf functions, add `--scope function` to a direct

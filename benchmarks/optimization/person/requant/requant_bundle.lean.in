@@ -1,0 +1,14 @@
+import NoCompiler.Tactic.SignedProduct
+
+hand_goal slow_1 := by signed_product_bv 12
+hand_goal goal_2 := by signed_product_bv 12
+hand_goal goal_3 := by signed_product_bv 12
+hand_goal goal_4 := by signed_product_bv 12
+hand_goal goal_5 := by signed_product_bv 12
+hand_goal goal_6 := by signed_product_bv 12
+hand_goal goal_7 := by signed_product_bv 12
+hand_goal goal_8 := by signed_product_bv 12
+hand_goal goal_9 := by signed_product_bv 12
+hand_goal goal_10 := by signed_product_bv 12
+hand_goal goal_11 := by signed_product_bv 12
+hand_goal goal_12 := by signed_product_bv 12
