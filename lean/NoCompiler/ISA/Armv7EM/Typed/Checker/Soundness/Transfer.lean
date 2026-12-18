@@ -95,7 +95,7 @@ private def Fn.UnsignedOp.result (op : Fn.UnsignedOp) (n : Int) : Int :=
   match op with
   | .quotient k | .signedQuotient k => n / (↑(2 ^ k : Nat) : Int)
   | .remainder k => n % (↑(2 ^ k : Nat) : Int)
-  | .clearLow k => n - n % (↑(2 ^ k : Nat) : Int)
+  | .clearLow k | .signedClearLow k => n - n % (↑(2 ^ k : Nat) : Int)
 
 private theorem lowMaskBits_eq {m : Word32} {k : Nat} (h : Fn.lowMaskBits m = some k) :
     m.toNat = 2 ^ k - 1 := by
@@ -121,19 +121,57 @@ private theorem clearLow_toNat (v m : Word32) {k : Nat} (hm : m.toNat = 2 ^ k - 
         rw [BitVec.testBit_toNat]; exact BitVec.getLsbD_of_ge v i (by omega)
       simp [hi, hw, show k ≤ i by omega, he, hz]
 
+private theorem clearLow_eval (v m : Word32) {k : Nat} (hm : m.toNat = 2 ^ k - 1) :
+    (Int.ofNat (v &&& ~~~m).toNat) = Int.ofNat v.toNat - (Int.ofNat v.toNat) % Int.ofNat (2 ^ k) := by
+  rw [clearLow_toNat _ _ hm, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+  let n := v.toNat
+  let d := 2 ^ k
+  change (↑(n / d * d) : Int) = (↑n : Int) - (↑n : Int) % ↑d
+  rw [Int.natCast_mul, Int.natCast_ediv]
+  have he := Int.ediv_mul_add_emod (↑n : Int) (↑d : Int)
+  omega
+
+private theorem and_set_sign (v m : Word32) (h : v.msb = false) :
+    v &&& m = v &&& (m ||| 0x80000000#32) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  have bit : ∀ j : Fin 32, (0x80000000#32).getLsbD j.val = decide (j.val = 31) := by
+    decide +kernel
+  rw [bit ⟨i, hi⟩]
+  by_cases e : i = 31
+  · subst i
+    rw [BitVec.msb_eq_getLsbD_last] at h
+    change v.getLsbD 31 = false at h
+    simp only [h, Bool.false_and]
+  · simp [e]
+
 private theorem unsignedShape_eval {m : MState 32 Reg Aux} {e input : VExp 32 Reg}
     {op : Fn.UnsignedOp} (h : Fn.unsignedShape e = some (op, input))
-    (hsign : ∀ k, op = .signedQuotient k → (input.eval m).msb = false) :
+    (hsign : ∀ k, op = .signedQuotient k ∨ op = .signedClearLow k → (input.eval m).msb = false) :
     (Int.ofNat (e.eval m).toNat) = Fn.UnsignedOp.result op (Int.ofNat (input.eval m).toNat) := by
   cases e <;> simp [Fn.unsignedShape] at h
   rename_i bin l r
   cases bin <;> cases r <;> try simp [Fn.unsignedShape] at h
   case and.lit mask =>
-    cases hm : Fn.lowMaskBits mask <;> simp [hm] at h
-    obtain ⟨rfl, rfl⟩ := h
-    have hmask := congrArg (fun x : Nat => Int.ofNat ((l.eval m).toNat &&& x)) (lowMaskBits_eq hm)
-    simpa [VExp.eval, BinOp.eval, BitVec.toNat_and, Fn.UnsignedOp.result,
-      Nat.and_two_pow_sub_one_eq_mod] using hmask
+    cases hm : Fn.lowMaskBits mask with
+    | some k =>
+      simp [hm] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have hmask := congrArg (fun x : Nat => Int.ofNat ((l.eval m).toNat &&& x)) (lowMaskBits_eq hm)
+      simpa [VExp.eval, BinOp.eval, BitVec.toNat_and, Fn.UnsignedOp.result,
+        Nat.and_two_pow_sub_one_eq_mod] using hmask
+    | none =>
+      cases hs : mask.msb <;> simp [hm, hs] at h
+      · cases hk : Fn.lowMaskBits (~~~(mask ||| 0x80000000#32)) <;> simp [hk] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [VExp.eval, BinOp.eval, Fn.UnsignedOp.result]
+        rw [and_set_sign _ _ (hsign _ (Or.inr rfl))]
+        simpa using clearLow_eval (l.eval m) (~~~(mask ||| 0x80000000#32)) (lowMaskBits_eq hk)
+      · cases hk : Fn.lowMaskBits (~~~mask) <;> simp [hk] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [VExp.eval, BinOp.eval, Fn.UnsignedOp.result]
+        simpa using clearLow_eval (l.eval m) (~~~mask) (lowMaskBits_eq hk)
   case and.not a =>
     cases a <;> try simp [Fn.unsignedShape] at h
     rename_i mask
@@ -142,21 +180,15 @@ private theorem unsignedShape_eval {m : MState 32 Reg Aux} {e input : VExp 32 Re
     | some k =>
       simp [hm] at h
       obtain ⟨rfl, rfl⟩ := h
-      simp only [VExp.eval, BinOp.eval, Fn.UnsignedOp.result]
-      rw [clearLow_toNat _ _ (lowMaskBits_eq hm), Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
-      let n := (l.eval m).toNat
-      let d := 2 ^ k
-      change (↑(n / d * d) : Int) = (↑n : Int) - (↑n : Int) % ↑d
-      rw [Int.natCast_mul, Int.natCast_ediv]
-      have he := Int.ediv_mul_add_emod (↑n : Int) (↑d : Int)
-      omega
+      simpa [VExp.eval, BinOp.eval, Fn.UnsignedOp.result] using
+        clearLow_eval (l.eval m) mask (lowMaskBits_eq hm)
   case lshr.lit k =>
     obtain ⟨_, rfl, rfl⟩ := h
     simp [VExp.eval, BinOp.eval, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow,
       Fn.UnsignedOp.result]
   case ashr.lit k =>
     obtain ⟨_, rfl, rfl⟩ := h
-    simp [VExp.eval, BinOp.eval, BitVec.toNat_sshiftRight_of_msb_false (hsign _ rfl),
+    simp [VExp.eval, BinOp.eval, BitVec.toNat_sshiftRight_of_msb_false (hsign _ (Or.inl rfl)),
       Nat.shiftRight_eq_div_pow, Fn.UnsignedOp.result]
 
 private theorem unsignedInput_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
@@ -169,19 +201,38 @@ private theorem unsignedInput_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
       (Int.ofNat (value.eval m).toNat) = Fn.UnsignedOp.result op (n.eval ι) ∧
       (op.isZero = true → value.eval m = 0#32) := by
   unfold Fn.unsignedInput at hi
-  cases shape : Fn.unsignedShape value with
+  let folded := if (Fn.unsignedShape value).isSome then value else
+    foldOperands (knownTypedReg S scratch) pc value
+  have hk : ∀ r v, knownTypedReg S scratch r = some v → m.reg r = v := by
+    intro r v hv
+    cases hx : typedOperand S scratch r with
+    | none => simp [knownTypedReg, hx] at hv
+    | some x =>
+      simp [knownTypedReg, hx] at hv
+      exact constantWord_sound (typedOperand_sound h hs r x hx) hv
+  have hfold : folded.eval m = value.eval m := by
+    dsimp [folded]
+    split
+    · rfl
+    · exact foldOperands_sound hk hpc value
+  change (do
+    let (o, input) ← Fn.unsignedShape folded
+    let n ← affine S pc input scratch
+    if n.maxVar < f.transferFresh S reserve && o.inputOk (f.hypsOf S) n
+      then some (o, n) else none) = some (op, n) at hi
+  cases shape : Fn.unsignedShape folded with
   | none => simp [shape] at hi
   | some p =>
     rcases p with ⟨o, input⟩
     cases ha : affine S pc input scratch <;> simp [shape, ha] at hi
     rename_i val
     obtain ⟨hu, rfl, rfl⟩ := hi
-    have signed (k : Nat) (hk : o = .signedQuotient k) : 0 ≤ val.eval ι ∧ val.eval ι < 2 ^ 31 := by
-      subst o
-      exact isNonnegS32_sound hh hu.2
+    have signed (k : Nat) (hk : o = .signedQuotient k ∨ o = .signedClearLow k) :
+        0 ≤ val.eval ι ∧ val.eval ι < 2 ^ 31 := by
+      rcases hk with rfl | rfl <;> exact isNonnegS32_sound hh hu.2
     have hn : 0 ≤ val.eval ι ∧ val.eval ι < (2 ^ 32 : Int) := by
       cases o with
-      | signedQuotient k =>
+      | signedQuotient k | signedClearLow k =>
         have hb := isNonnegS32_sound hh hu.2
         exact ⟨hb.1, by omega⟩
       | quotient _ | remainder _ | clearLow _ => exact isU32_sound hh hu.2
@@ -191,7 +242,8 @@ private theorem unsignedInput_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
       rw [BitVec.msb_eq_decide, decide_eq_false_iff_not]
       omega)
     have he' : Int.ofNat (value.eval m).toNat = Fn.UnsignedOp.result o (val.eval ι) :=
-      he.trans (congrArg _ hv)
+      (congrArg (fun w : Word32 => Int.ofNat w.toNat) hfold.symm).trans
+        (he.trans (congrArg _ hv))
     refine ⟨hu.1, he', ?_⟩
     intro hz
     cases o <;> simp [Fn.UnsignedOp.isZero] at hz
@@ -245,7 +297,7 @@ private theorem unsignedFacts_value {op : Fn.UnsignedOp} {n q : IExpr} {ι : Val
       exact Int.emod_eq_emod_iff_emod_sub_eq_zero.mp
         (Int.emod_eq_of_lt (Int.emod_nonneg _ (Int.ne_of_gt hd)) (Int.emod_lt_of_pos _ hd)).symm
 
-  | clearLow k =>
+  | clearLow k | signedClearLow k =>
     let d : Int := ↑(2 ^ k : Nat)
     have hd : 0 < d := Int.ofNat_lt.mpr (Nat.two_pow_pos k)
     change q.eval ι = n.eval ι - n.eval ι % d at hq
@@ -286,7 +338,7 @@ private theorem unsignedFacts_unique {op : Fn.UnsignedOp} {n q : IExpr} {ι : Va
     exact (Int.emod_eq_of_lt hlo (Int.lt_of_add_one_le h₁)).symm.trans
       (Int.emod_eq_emod_iff_emod_sub_eq_zero.mpr h₂).symm
 
-  | clearLow k =>
+  | clearLow k | signedClearLow k =>
     let d : Int := ↑(2 ^ k : Nat)
     have hd : 0 < d := Int.ofNat_lt.mpr (Nat.two_pow_pos k)
     have h₁ := hf (.dvd (2 ^ k) q) (by simp [Fn.UnsignedOp.facts])

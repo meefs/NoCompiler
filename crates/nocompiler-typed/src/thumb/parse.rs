@@ -186,6 +186,8 @@ pub enum Instr {
         divide: bool,
         /// `Some((rn, mask_bits))` for `and rd, rn, #(2^k - 1)` / `uxtb` / `uxth`.
         clear_mask: bool,
+        mask_nonnegative: bool,
+        mask_reg: Option<(u8, u8)>,
         zero_mask: Option<(u8, u8)>,
     },
     /// Flag-setting test without writing a register (`tst`).
@@ -580,6 +582,22 @@ fn dsp_operands(mn: &str, ops: &[&str]) -> Result<Option<DspEffect>, String> {
     Ok(Some(effect))
 }
 
+/// A low remainder mask, or a mask clearing low bits, optionally also the sign bit.
+pub(super) fn and_mask(mask: u32) -> Option<(u8, bool, bool)> {
+    let low_bits = |word: u32| {
+        word.checked_add(1)
+            .filter(|d| d.is_power_of_two())
+            .map(|d| d.trailing_zeros() as u8)
+    };
+    if let Some(bits) = low_bits(mask) {
+        Some((bits, false, false))
+    } else if mask & 0x8000_0000 != 0 {
+        low_bits(!mask).map(|bits| (bits, true, false))
+    } else {
+        low_bits(!(mask | 0x8000_0000)).map(|bits| (bits, true, true))
+    }
+}
+
 fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     // Strip `.w` / `.n` Thumb width qualifier from mnemonic (e.g. `ldr.w`, `bne.w`, `adds.n`).
     let mn = mn_raw
@@ -671,6 +689,7 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     if let Some(cond) = mn
         .strip_prefix("mov")
         .or_else(|| mn.strip_prefix("pop"))
+        .or_else(|| mn.strip_prefix("rsb"))
         .filter(|suffix| suffix.len() == 2)
         .and_then(Cond::parse)
         .filter(|&cond| cond != Cond::Al)
@@ -678,6 +697,9 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         return match parse_instr(&mn[..3], rest)? {
             instr @ (Instr::MovImm { .. }
             | Instr::MovReg { .. }
+            | Instr::RsbImm {
+                set_flags: false, ..
+            }
             | Instr::Pop { pop_pc: true, .. }) => Ok(Instr::Predicated {
                 cond,
                 instr: Box::new(instr),
@@ -923,15 +945,32 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             };
             ok.then_some((kind, rn, amount))
         });
+        let mut clear_mask = matches!(mn, "bic" | "bics");
+        let mut mask_nonnegative = false;
+        let mut mask_reg = None;
         let zero_mask = match mn {
-            "and" | "ands" | "bic" | "bics" if ops.len() == 3 => parse_reg(ops[1]).zip(
-                parse_imm(ops[2])
+            "and" | "ands" | "bic" | "bics" if ops.len() == 3 => {
+                let rn = parse_reg(ops[1]);
+                if clear_mask {
+                    rn.zip(
+                        parse_imm(ops[2])
+                            .and_then(|n| u32::try_from(n).ok())
+                            .and_then(|n| n.checked_add(1))
+                            .filter(|d| d.is_power_of_two())
+                            .map(|d| d.trailing_zeros() as u8),
+                    )
+                } else if let Some((bits, clear, signed)) = parse_imm(ops[2])
                     .and_then(|n| u32::try_from(n).ok())
-                    .and_then(|n| n.checked_add(1))
-                    .filter(|d| d.is_power_of_two())
-                    .map(|d| d.trailing_zeros() as u8),
-            ),
-
+                    .and_then(and_mask)
+                {
+                    clear_mask = clear;
+                    mask_nonnegative = signed;
+                    rn.map(|r| (r, bits))
+                } else {
+                    mask_reg = rn.zip(parse_reg(ops[2]));
+                    None
+                }
+            }
             "uxtb" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 8)),
             "uxth" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 16)),
             _ => None,
@@ -942,7 +981,9 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             dsp,
             shift_imm,
             divide: matches!(mn, "udiv" | "sdiv"),
-            clear_mask: matches!(mn, "bic" | "bics"),
+            clear_mask,
+            mask_nonnegative,
+            mask_reg,
             zero_mask,
         });
     }

@@ -1,0 +1,502 @@
+outs r0 r4 r5 r6 r7 r8 r9 r10 r11
+zone 0
+
+cut L 0x38 R 0x38
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x42 R 0x42
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x48 R 0x48
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x56 R 0x56
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x5c R 0x5c
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x6a R 0x6a
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x70 R 0x70
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x7e R 0x7e
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x84 R 0x84
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x8a R 0x8a
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x94 R 0x94
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0x9e R 0x9e
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xa6 R 0xa6
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xac R 0xac
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xbe R 0xbe
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xc4 R 0xc4
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xca R 0xca
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xd8 R 0xd8
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xde R 0xde
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14
+
+cut L 0xe6 R 0xe6
+  slot L 0xffffffff & (sp - 4) 4 = r14
+  slot R 0xffffffff & (sp - 4) 4 = r14
+  vars v0 v1 v2 v3 v4 v5 v6 v12 v14
+  L r0 = v0
+  L r1 = v1
+  L r2 = v2
+  L r3 = v3
+  L r4 = v4
+  L r5 = v5
+  L r6 = v6
+  L r12 = v12
+  L sp = 0xffffffff & (sp - 16)
+  L r14 = v14
+  R r0 = v0
+  R r1 = v1
+  R r2 = v2
+  R r3 = v3
+  R r4 = v4
+  R r5 = v5
+  R r6 = v6
+  R r12 = v12
+  R sp = 0xffffffff & (sp - 16)
+  R r14 = v14

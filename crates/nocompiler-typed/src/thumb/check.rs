@@ -117,7 +117,7 @@ fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formu
     }
 }
 
-/// IT blocks: each instruction an `it` covers is a predicated `mov` with the block's condition
+/// IT blocks: each instruction an `it` covers has the block's condition
 /// for its slot, no predicated instruction stands outside a block, and no edge enters a block
 /// except from its `it`. Then the checker's split of a predicated instruction into a taken and a
 /// skipped edge is the Lean checker's IT tracking (`Ty.it`).
@@ -148,6 +148,9 @@ fn check_it_blocks(func: &Func, successors: &[Vec<usize>]) -> Result<(), CheckEr
                         set_flags: false,
                         ..
                     } | Instr::MovReg {
+                        set_flags: false,
+                        ..
+                    } | Instr::RsbImm {
                         set_flags: false,
                         ..
                     }
@@ -1493,6 +1496,26 @@ pub(super) fn function(
                     }
                     other => (other, None),
                 };
+                let mut resolved = operation.clone();
+                if let Instr::PureOp {
+                    mask_reg: Some((rn, rm)),
+                    zero_mask,
+                    clear_mask,
+                    mask_nonnegative,
+                    ..
+                } = &mut resolved
+                    && let Some((bits, clear, signed)) = state
+                        .regs
+                        .get(rm)
+                        .and_then(Lin::as_const)
+                        .map(|n| n.rem_euclid(WORD) as u32)
+                        .and_then(super::parse::and_mask)
+                {
+                    *zero_mask = Some((*rn, bits));
+                    *clear_mask = clear;
+                    *mask_nonnegative = signed;
+                }
+                let operation = &resolved;
                 match operation {
                     Instr::Bx { rm: LR, cond: None } => {
                         if !state
@@ -1588,7 +1611,7 @@ pub(super) fn function(
                     }
                     Instr::It { .. } | Instr::Nop => {}
                     Instr::Predicated { cond, instr } => {
-                        // Taken: the move with the condition's fact; skipped: the state with the
+                        // Taken: the update with the condition's fact; skipped: the state with the
                         // negated fact. Both continue at the next instruction (flags unchanged).
                         let (rd, value) = match **instr {
                             Instr::MovImm { rd, imm, .. } => {
@@ -1597,6 +1620,12 @@ pub(super) fn function(
                             Instr::MovReg { rd, rm, .. } if rm < SP => {
                                 (rd, state.regs.get(&rm).cloned())
                             }
+                            Instr::RsbImm {
+                                rd,
+                                rn,
+                                set_flags: false,
+                                ..
+                            } if rn < SP => (rd, Some(Lin::var(names.fresh("x")))),
                             _ => (PC, None),
                         };
                         let value = value.filter(|_| rd < SP).ok_or_else(|| {
@@ -1673,6 +1702,10 @@ pub(super) fn function(
                                     left: left.clone(),
                                     right: right.clone(),
                                 });
+                    }
+                    Instr::CmnImm { .. } | Instr::CmnReg { .. } => {
+                        // CMN sets flags from addition, not subtraction.
+                        state.extra = None;
                     }
                     Instr::Load {
                         rt,
@@ -1817,9 +1850,12 @@ pub(super) fn function(
                         && state.regs.get(rn).is_some_and(|v| {
                             in_word(&state, &base, v)
                                 && (!matches!(
-                                    p.instr,
+                                    operation,
                                     Instr::PureOp {
                                         shift_imm: Some((super::parse::ShiftKind::Asr, ..)),
+                                        ..
+                                    } | Instr::PureOp {
+                                        mask_nonnegative: true,
                                         ..
                                     }
                                 ) || Formula::lt(v, &Lin::konst(WORD / 2))
@@ -1828,7 +1864,7 @@ pub(super) fn function(
                     {
                         let n = state.regs[rn].clone();
                         let q = if matches!(
-                            p.instr,
+                            operation,
                             Instr::PureOp {
                                 shift_imm: Some((super::parse::ShiftKind::Asr, _, 31..)),
                                 ..
@@ -1842,7 +1878,7 @@ pub(super) fn function(
                         let mut facts = Formula::unsigned_bounds(&q, WORD).unwrap().to_vec();
                         let overflow = || error(Rule::Syntax, p.line, "overflow in bit slice");
                         if matches!(
-                            p.instr,
+                            operation,
                             Instr::PureOp {
                                 shift_imm: Some(_),
                                 ..
@@ -1855,7 +1891,7 @@ pub(super) fn function(
                                     .ok_or_else(overflow)?,
                             );
                             if matches!(
-                                p.instr,
+                                operation,
                                 Instr::PureOp {
                                     shift_imm: Some((super::parse::ShiftKind::Asr, ..)),
                                     ..
@@ -1867,7 +1903,7 @@ pub(super) fn function(
                                 );
                             }
                         } else if matches!(
-                            p.instr,
+                            operation,
                             Instr::PureOp {
                                 clear_mask: true,
                                 ..

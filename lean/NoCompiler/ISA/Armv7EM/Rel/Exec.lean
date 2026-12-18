@@ -109,7 +109,10 @@ def addFlags32 (σ : Side) (a b : Tm) : Side :=
   let n := nfBr .blt (sx32T r) (.lit 0)
   let z := nfBr .beq (zx32T r) (.lit 0)
   let c := nfBr .bltu (zx32T r) ua
-  setFl σ n z c unk unk (andB c (nfNot z)) unk
+  let sum := nf (.rop .add (sx32T a) (sx32T b))
+  let v := nfNot (nfBr .beq (sx32T r) sum)
+  let lt := xorB n v
+  setFl σ n z c v lt (andB c (nfNot z)) (andB (nfNot z) (nfNot lt))
 
 /-- Flags of `setNZC`: updates N, Z, and optionally C; preserves V; recomputes LT/HI/GT when known. -/
 def nzcFlags32 (σ : Side) (r : Tm) (cNew : Option Tm) : Side :=

@@ -705,6 +705,7 @@ inductive UnsignedOp where
   | signedQuotient (k : Nat)
   | remainder (k : Nat)
   | clearLow (k : Nat)
+  | signedClearLow (k : Nat)
   deriving DecidableEq
 
 def UnsignedOp.facts (op : UnsignedOp) (n q : IExpr) : List Constr :=
@@ -715,7 +716,7 @@ def UnsignedOp.facts (op : UnsignedOp) (n q : IExpr) : List Constr :=
     [.le base n, .lt n (base.add (.lit d))]
   | .remainder k =>
     [.lt q (.lit (Int.ofNat (2 ^ k))), .dvd (2 ^ k) (n.sub q)]
-  | .clearLow k =>
+  | .clearLow k | .signedClearLow k =>
     [.dvd (2 ^ k) q, .le q n, .lt n (q.add (.lit (Int.ofNat (2 ^ k))))]
 
 def lowMaskBits (m : Word32) : Option Nat :=
@@ -725,7 +726,10 @@ def lowMaskBits (m : Word32) : Option Nat :=
 def unsignedShape : Machine.VExp 32 Lowering.Reg → Option (UnsignedOp × Machine.VExp 32 Lowering.Reg)
   | .bin .lshr n (.lit k) => if k.toNat ≤ 32 then some (.quotient k.toNat, n) else none
   | .bin .ashr n (.lit k) => if k.toNat ≤ 32 then some (.signedQuotient k.toNat, n) else none
-  | .bin .and n (.lit m) => (lowMaskBits m).map fun k => (.remainder k, n)
+  | .bin .and n (.lit m) =>
+    if let some k := lowMaskBits m then some (.remainder k, n)
+    else if m.msb then (lowMaskBits (~~~m)).map fun k => (.clearLow k, n)
+    else (lowMaskBits (~~~(m ||| 0x80000000#32))).map fun k => (.signedClearLow k, n)
   | .bin .and n (.not (.lit m)) => (lowMaskBits m).map fun k => (.clearLow k, n)
   | _ => none
 
@@ -734,7 +738,7 @@ def isU32 (H : List Constr) (n : IExpr) : Bool :=
 
 def UnsignedOp.inputOk (op : UnsignedOp) (H : List Constr) (n : IExpr) : Bool :=
   match op with
-  | .signedQuotient _ => isNonnegS32 H n
+  | .signedQuotient _ | .signedClearLow _ => isNonnegS32 H n
   | _ => isU32 H n
 
 def UnsignedOp.isZero (op : UnsignedOp) : Bool :=
@@ -744,7 +748,10 @@ def UnsignedOp.isZero (op : UnsignedOp) : Bool :=
 
 def unsignedInput (f : Fn) (S : Ty) (pc : Addr32) (value : Machine.VExp 32 Lowering.Reg)
     (scratch : Option IExpr) (reserve : Nat) : Option (UnsignedOp × IExpr) := do
-  let (op, input) ← unsignedShape value
+  let folded := if (unsignedShape value).isSome then value else
+    NoCompiler.ISA.Armv7EM.Lowering.foldOperands
+      (NoCompiler.ISA.Armv7EM.Lowering.knownTypedReg S scratch) pc value
+  let (op, input) ← unsignedShape folded
   let n ← NoCompiler.ISA.Armv7EM.Lowering.affine S pc input scratch
   if n.maxVar < f.transferFresh S reserve && op.inputOk (f.hypsOf S) n then some (op, n) else none
 

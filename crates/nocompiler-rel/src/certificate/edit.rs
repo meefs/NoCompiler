@@ -78,11 +78,18 @@ fn moved(a: &str, by: i128) -> Result<Option<String>, String> {
     Ok(Some(format!("{v:#x}")))
 }
 
-/// One line with the side's addresses moved: `sum S A exit B …`, `map S A exit B …`, and the
-/// side's part `S A exit B` of a `reorder` header.
+/// Move the selected side's addresses in cutpoints and segment headers.
 fn relocate_line(line: &str, side: &str, by: i128) -> Result<String, String> {
     let w: Vec<&str> = line.split(' ').collect();
     let mut out: Vec<String> = w.iter().map(|s| s.to_string()).collect();
+    if w.first() == Some(&"cut") {
+        if let Some(i) = w.iter().position(|t| *t == side)
+            && let Some(m) = w.get(i + 1).map(|a| moved(a, by)).transpose()?.flatten()
+        {
+            out[i + 1] = m;
+        }
+        return Ok(out.join(" "));
+    }
     let at = match w.first() {
         Some(&"sum") | Some(&"map") if w.get(1) == Some(&side) => Some(1),
         Some(&"reorder") => w.iter().position(|t| *t == side),
@@ -142,6 +149,14 @@ mod tests {
 
     #[test]
     fn one_side_moves() {
+        assert_eq!(
+            relocate_line("cut L 0x38 R 0x42", "L", 0x40000).unwrap(),
+            "cut L 0x40038 R 0x42"
+        );
+        assert_eq!(
+            relocate_line("cut L 0x40038 R 0x42", "R", 0x50000).unwrap(),
+            "cut L 0x40038 R 0x50042"
+        );
         assert_eq!(
             relocate_line("sum R 0x10 exit 0x20 # c", "R", 0x100).unwrap(),
             "sum R 0x110 exit 0x120 # c"
