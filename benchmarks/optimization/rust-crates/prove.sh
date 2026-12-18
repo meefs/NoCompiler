@@ -11,7 +11,6 @@ variant=${2:?}
 symbol=${3:?}
 inputs=()
 outputs=()
-pre=()
 default_eps=1e-5
 input_array() {
     local reg=$1 count=$2 i
@@ -25,16 +24,7 @@ case "$symbol" in
     poly16)
         default_eps=1e-6
         input_array 0 16; inputs+=(--fp-in d0:0.125); outputs+=(--fp-out d0) ;;
-    mat4)
-        input_array 0 16; input_array 1 16; output_array 16
-        # The 128-byte objects must miss [sp-16, sp). With both ranges
-        # non-wrapping, the unsigned modular distance reg-sp is at most
-        # 2^64-144 exactly when the object is outside the spill.
-        pre+=(--pre '16 <=u sp')
-        for reg in x0 x1 x2; do
-            pre+=(--pre "$reg <=u 18446744073709551488"
-                  --pre "$reg - sp <=u 18446744073709551472")
-        done ;;
+    mat4) ;;
 
     matvec) input_array 0 16; input_array 1 4; output_array 4 ;;
     quat|lerp)
@@ -54,7 +44,34 @@ case "$symbol" in
     *) exit 2 ;;
 esac
 proof_dir=$(mktemp -d "$WORK/$crate/$variant-$symbol.XXXXXX")
+if [[ $symbol == mat4 ]]; then
+    contract="$proof_dir/contract.json"
+    python3 - "$WORK/$crate/original.so" "$contract" "${EPS:-$default_eps}" <<'CONTRACT'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+original, contract, eps = sys.argv[1:]
+Path(contract).write_text(json.dumps({
+    "original_sha256": hashlib.sha256(Path(original).read_bytes()).hexdigest(),
+    "function": "mat4",
+    "spec": {
+        "precision": "f64", "absolute": eps, "exact_outputs": [],
+        "inputs": [f"[x{r}+{8*i}]:1" for r in (0, 1) for i in range(16)],
+        "outputs": [f"x2+{8*i}" for i in range(16)],
+        "stack_disjoint": {"stack_bytes": 16, "buffers": [
+            {"register": f"x{r}", "bytes": 128} for r in range(3)]},
+    },
+    "witness": {"sp": 16384, "gpr": [[0, 4096], [1, 8192], [2, 12288]]},
+}, indent=2))
+CONTRACT
+    cd ../../..
+    exec "$NOCOMPILER" equiv prove "$WORK/$crate/original.so:$symbol" \
+        "$WORK/$crate/$variant.so:$symbol" --target aarch64 --keep "$proof_dir" \
+        --contract "$contract" --approx-bound "${@:4}"
+fi
 cd ../../..
 exec "$NOCOMPILER" equiv prove "$WORK/$crate/original.so:$symbol" \
     "$WORK/$crate/$variant.so:$symbol" --target aarch64 --outs "" --keep "$proof_dir" \
-    --approx "${EPS:-$default_eps}" --approx-bound "${inputs[@]}" "${outputs[@]}" "${pre[@]}" "${@:4}"
+    --approx "${EPS:-$default_eps}" --approx-bound "${inputs[@]}" "${outputs[@]}" "${@:4}"

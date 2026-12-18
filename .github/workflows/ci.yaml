@@ -291,7 +291,7 @@ jobs:
       - name: Machine-model and AArch64 oracle tests (llvm-mc, qemu, Sail, Lean)
         run: |
           cargo test --locked --release -p nocompiler-rv --test decode --test semantics --test sail --no-fail-fast -- --nocapture
-          cargo test --locked --release -p nocompiler-typed --test a64_decode --test a64_lean --test a64_exec --test a64_crc32 --test a64_dotprod --no-fail-fast -- --nocapture
+          cargo test --locked --release -p nocompiler-typed --test a64_decode --test a64_lean --test a64_exec --test a64_crc32 --test a64_dotprod --test a64_vfp --no-fail-fast -- --nocapture
         env:
           NOCOMPILER_REQUIRE_ORACLES: "1"
 

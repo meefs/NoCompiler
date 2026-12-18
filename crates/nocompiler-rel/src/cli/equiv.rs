@@ -790,6 +790,7 @@ impl EquivArgs {
                 .map(|eps| crate::isa::aarch64::approx::ApproxArgs {
                     contract_file: f.contract,
                     witness: None,
+                    stack_disjoint: Vec::new(),
                     exact_outputs: None,
                     eps,
                     outs: f.fp_out,

@@ -360,6 +360,7 @@ Replace the example digest with the lowercase SHA-256 of the entire original ELF
 
 Use `exact_outputs: ["x0"]` for an integer return. Optional fields include
 `relative`, `near`, `arrays`, `array_output`, `trip` and `trip_multiple`.
+For stack spills, `stack_disjoint: {"stack_bytes":16,"buffers":[{"register":"x0","bytes":128}]}` requires non-wrapping buffers disjoint from the specified region immediately below entry SP. This is an original contract condition. A concrete `witness.sp` may supply the entry stack pointer for the satisfiability proof.
 Search parameters such as lane counts and unrolling stay outside the spec.
 Legacy contracts may supply an `options` string in place of `spec`.
 
