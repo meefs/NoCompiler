@@ -1,3 +1,4 @@
+import NoCompiler.ISA.AArch64.Model.Adequacy
 import NoCompiler.ISA.AArch64.Rel.Replacement.Context
 open NoCompiler.ISA.AArch64
 
@@ -25,6 +26,12 @@ theorem access_none_iff (i : Arm64.Instr) (s s' : Arm64.State) :
     accNone (access i s) = accNone (access i s') := by
   cases i
   case simdLdSt1Multi isLoad _ _ _ _ _ _ _ => cases isLoad <;> rfl
+  case simdLdSt1Single isLoad q post rm opcode sBit size rn vt =>
+    rw [NoCompiler.ISA.AArch64.Adequacy.access_lane, NoCompiler.ISA.AArch64.Adequacy.access_lane]
+    cases isLoad <;> rfl
+  case simdLdStMulti isLoad q size n rn post rm vt =>
+    rw [NoCompiler.ISA.AArch64.Adequacy.access_interleaved, NoCompiler.ISA.AArch64.Adequacy.access_interleaved]
+    split <;> cases isLoad <;> rfl
   all_goals rfl
 
 theorem access_ne_of_prof {i : Arm64.Instr} (h : profOk i = true) (s : Arm64.State) :

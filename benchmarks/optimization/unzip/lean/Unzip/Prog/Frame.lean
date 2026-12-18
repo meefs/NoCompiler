@@ -52,6 +52,30 @@ theorem exec_keepX_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat}
     (h : access i s = .wr a n) : KeepX s.mem (NoCompiler.ISA.AArch64.exec i s).mem := by
   cases i
   all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
+  case simdLdSt1Single isLoad q post rm opcode sBit size rn vt =>
+    rw [access_lane] at h; split at h <;> cases h
+  case simdLdStMulti isLoad q size n rn post rm vt =>
+    rw [access_interleaved] at h
+    split at h
+    · cases h
+    · rename_i valid
+      cases isLoad
+      · simp only [Bool.false_eq_true, ↓reduceIte, Access.wr.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        simp only [NoCompiler.ISA.AArch64.exec, execInstWithSvc, if_neg valid]
+        by_cases ha : checkRegSPAligned s rn = true
+        · by_cases hw : s.mem.canWrite (s.readReg64 rn) (n * (SimdMemSize.ofQ q).bytes) = true
+          · refine ⟨fun x hx => ?_, fun x => ?_⟩
+            · cases post <;> simpa [ha, hw] using
+                (simdStoreRegs_out (SimdMemSize.ofQ q)
+                  (simdInterleaveChunk q size n vt s.readVReg128) n vt (s.readReg64 rn) s.mem x
+                  (ne_of_canWrite hw hx))
+            · cases post <;> simpa [ha, hw] using
+                (simdStoreRegs_mono (SimdMemSize.ofQ q)
+                  (simdInterleaveChunk q size n vt s.readVReg128) n vt (s.readReg64 rn) s.mem).1 x
+          · simp [ha, hw]; exact KeepX.refl _
+        · simp [ha]; exact KeepX.refl _
+      · simp at h
   case simdLdSt1Multi isLoad q size n rn post rm vt =>
     rw [access_ld1] at h
     cases isLoad

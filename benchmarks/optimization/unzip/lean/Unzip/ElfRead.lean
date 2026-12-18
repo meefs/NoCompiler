@@ -8,7 +8,7 @@ open NoCompiler.ISA.RV64
 (`treeBytes`, the flattening of a `file_tree`). The kernel cannot evaluate those on unzip's 178 KB
 file within 8 GB: every byte access checks the array bound, which computes the length of the
 whole flattened list. Here `decode`/`valid`/`bindCheck` are restated over a byte reader (equal to
-upstream's by `rfl` for any bytes), so the file's reader can be replaced by a tree lookup
+upstream's for any bytes), so the file's reader can be replaced by a tree lookup
 (`getP`, `d` steps a byte) before the kernel evaluates.
 -/
 namespace NoCompiler.Unzip.ElfRead
@@ -67,7 +67,7 @@ def validR (rd : Nat → Nat → Nat) (sz : Nat) (img : NoCompiler.Deployment.EL
     else NoCompiler.Deployment.ELF.Image.metadataTypes.contains p.type && p.inBytes sz) &&
   (img.phdrs.filter (·.type == NoCompiler.Deployment.ELF.Image.PT_INTERP)).length ≤ 1 &&
   NoCompiler.Deployment.ELF.Image.pairwiseDisjoint img.loads &&
-  img.loads.any (fun p => p.executable && p.inFile img.entry)
+  (img.kind == .dyn && img.entry == 0 || img.loads.any (fun p => p.executable && p.inFile img.entry))
 
 theorem shape_eq (b : ByteArray) : NoCompiler.Deployment.ELF.Image.shapeOk b = shapeOkR (NoCompiler.Deployment.ELF.Image.le b) b.size := rfl
 
@@ -90,7 +90,8 @@ def bindCheckR (rd8 : Nat → Option UInt8) (img : NoCompiler.Deployment.ELF.Ima
     img.executable (cb.base + i) && byteR rd8 img (cb.base + i) == cb.bytes[i]?
 
 theorem bindCheck_eq (img : NoCompiler.Deployment.ELF.Image.Image) (cb : NoCompiler.Deployment.Binding.CodeBytes) :
-    NoCompiler.Deployment.Binding.bindCheck img cb = bindCheckR (fun i => img.bytes.data[i]?) img cb := rfl
+    NoCompiler.Deployment.Binding.bindCheck img cb = bindCheckR (fun i => img.bytes.data[i]?) img cb := by
+  simp only [bindCheck, bindCheckR, byteR, Image.byte, NoCompiler.Deployment.ELF.byteAt_eq]
 
 /-- `NoCompiler.Deployment.ELF.Image.le` on a file's bytes, reading through the tree. -/
 def leT (d sz : Nat) (t : PTree d) (o : Nat) : Nat → Nat
@@ -100,7 +101,8 @@ def leT (d sz : Nat) (t : PTree d) (o : Nat) : Nat → Nat
 theorem le_tree (d sz : Nat) (t : PTree d) : ∀ n o, NoCompiler.Deployment.ELF.Image.le (treeBytes d sz t) o n = leT d sz t o n
   | 0, _ => rfl
   | n + 1, o => by
-    simp only [NoCompiler.Deployment.ELF.Image.le, leT, treeBytes_get, le_tree d sz t n (o + 1)]
+    simp only [NoCompiler.Deployment.ELF.Image.le, leT, NoCompiler.Deployment.ELF.byteAt_eq,
+      treeBytes_get, le_tree d sz t n (o + 1)]
 
 /-- Leaves `k ..` of `a` and `b` agree, except leaves in `[lo, hi)`. -/
 def sameExcept : (d : Nat) → PTree d → PTree d → Nat → Nat → Nat → Bool

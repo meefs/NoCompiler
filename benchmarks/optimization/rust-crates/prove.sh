@@ -27,10 +27,13 @@ case "$symbol" in
         input_array 0 16; inputs+=(--fp-in d0:0.125); outputs+=(--fp-out d0) ;;
     mat4)
         input_array 0 16; input_array 1 16; output_array 16
-        # Separate the compiler's 16-byte stack spill from all three objects.
+        # The 128-byte objects must miss [sp-16, sp). With both ranges
+        # non-wrapping, the unsigned modular distance reg-sp is at most
+        # 2^64-144 exactly when the object is outside the spill.
         pre+=(--pre '16 <=u sp')
         for reg in x0 x1 x2; do
-            pre+=(--pre "sp <=u $reg" --pre "$reg <=u 18446744073709551488")
+            pre+=(--pre "$reg <=u 18446744073709551488"
+                  --pre "$reg - sp <=u 18446744073709551472")
         done ;;
 
     matvec) input_array 0 16; input_array 1 4; output_array 4 ;;

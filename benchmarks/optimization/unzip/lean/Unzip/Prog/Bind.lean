@@ -36,7 +36,7 @@ theorem text_byte {img : NoCompiler.Deployment.ELF.Image.Image} {t : PTree 15} {
     simp [List.find?, c0, c1]
   refine ⟨by simp [NoCompiler.Deployment.ELF.Image.Image.executable, hs, textPh, NoCompiler.Deployment.ELF.Image.Phdr.executable], ?_⟩
   have e := congrFun hd (0xb300 + (a - 0x21b300))
-  simp only [NoCompiler.Deployment.ELF.Image.Image.byte, hs, textPh, show a < 0x21b300 + 0x191a0 from hi, ↓reduceIte, e,
+  simp only [NoCompiler.Deployment.ELF.Image.Image.byte, hs, textPh, show a < 0x21b300 + 0x191a0 from hi, ↓reduceIte, NoCompiler.Deployment.ELF.byteAt_eq, e,
     show 0xb300 + (a - 0x21b300) < sz by omega, Option.map_some]
   rw [show 0xb300 + (a - 0x21b300) = a - 0x210000 by omega]
 

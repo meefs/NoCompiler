@@ -41,9 +41,9 @@ the denominator's real and imaginary components in `[1/2, 1]` and
 checker establish a strictly positive lower bound on the squared norm.
 
 For the matrix products the compiled originals spill 16 bytes. The
-preconditions exclude address wraparound and place the three buffers at or
-above the entry stack pointer, disjoint from that spill. The patches retain the corresponding
-stack writes and the original prologue and epilogue offsets used by the
+preconditions exclude address wraparound and require each of the three buffers
+to be disjoint from the spill, allowing buffers below or above the entry
+stack pointer. The patches retain the corresponding stack writes and the original prologue and epilogue offsets used by the
 unwind metadata. Rust callers also need valid references in the API's
 stated layout and must uphold Rust's aliasing rules. The ndarray dot loads
 two signed zeros from a constant pool in the original. The script checks

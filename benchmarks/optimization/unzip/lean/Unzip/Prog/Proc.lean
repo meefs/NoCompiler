@@ -125,7 +125,7 @@ theorem hw_of_ctx {c : Word → Option Arm64.Instr} {P : Machine.Perm 64} {s t :
   split at he
   · rename_i ok
     cases he
-    have := NoCompiler.ISA.AArch64.HwStep.up (svc := svc) (.exec ok.1 (fetchMem_of hc hi)) (fetchExt_of hc hi)
+    have := NoCompiler.ISA.AArch64.HwStep.decoded (svc := svc) ok.1 (fetchMem_of hc hi)
     rwa [exec_svc (access_of_ok hok)] at this
   · cases he
 
@@ -141,10 +141,8 @@ theorem ctx_of_hw {c : Word → Option Arm64.Instr} {P : Machine.Perm 64} {s t�
     split at he
     · cases he
       cases h with
-      | up h _ =>
-        cases h with
-        | exec _ hf => rw [fetchMem_of hc hi] at hf; cases hf; exact exec_svc (access_of_ok hok) svc
-        | halt _ hf => rw [fetchMem_of hc hi] at hf; cases hf
+      | decoded _ hf => rw [fetchMem_of hc hi] at hf; cases hf; exact exec_svc (access_of_ok hok) svc
+      | halt _ hf _ => rw [fetchMem_of hc hi] at hf; cases hf
       | ext _ hf => rw [fetchExt_of hc hi] at hf; cases hf
     · cases he
   subst this; exact h₁
@@ -246,10 +244,8 @@ theorem sw_of_hw {l l' : Arm64.State} (hc : CodeIn cWL l.mem) (hin : inL l)
     have hne := access_ne_of_prof hp l
     have he : l' = NoCompiler.ISA.AArch64.exec i l := by
       cases hs with
-      | up h _ =>
-        cases h with
-        | exec _ hf => rw [fetchMem_of hc hi] at hf; cases hf; exact exec_svc hne svc
-        | halt _ hf => rw [fetchMem_of hc hi] at hf; cases hf
+      | decoded _ hf => rw [fetchMem_of hc hi] at hf; cases hf; exact exec_svc hne svc
+      | halt _ hf _ => rw [fetchMem_of hc hi] at hf; cases hf
       | ext _ hf => rw [fetchExt_of hc hi] at hf; cases hf
     subst he
     refine ⟨i, hi, instrOk_top hne, ?_⟩
@@ -258,10 +254,8 @@ theorem sw_of_hw {l l' : Arm64.State} (hc : CodeIn cWL l.mem) (hin : inL l)
     rw [if_pos ⟨hrun, hr⟩]
   · exfalso
     cases hs with
-    | up h _ =>
-      cases h with
-      | exec _ hf => simp [NoCompiler.ISA.AArch64.fetchMem, ha] at hf
-      | halt _ _ => simp at hr
+    | decoded _ hf => simp [NoCompiler.ISA.AArch64.fetchMem, ha] at hf
+    | halt _ _ _ => simp at hr
     | ext _ hf => simp [NoCompiler.ISA.AArch64.fetchExt, ha] at hf
 
 /-- A machine run inside a context segment is a lowered run (H-nofault). -/

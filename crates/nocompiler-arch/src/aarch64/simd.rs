@@ -576,6 +576,23 @@ fn two_reg_misc(w: u32, addr: Addr) -> Option<Insn> {
     let rd = bits(w, 4, 0);
     let rn = bits(w, 9, 5);
 
+    // Binary64/binary32 precision conversions. Q selects the upper half.
+    if u == 0 && size == 1 && matches!(opcode, 0b10110 | 0b10111) {
+        let narrow = opcode == 0b10110;
+        let mnem = match (narrow, q) {
+            (true, 0) => "fcvtn",
+            (true, _) => "fcvtn2",
+            (false, 0) => "fcvtl",
+            (false, _) => "fcvtl2",
+        };
+        let narrow_lanes = lanes(2, q)?;
+        let wide_lanes = wide_lanes(2)?;
+        let mut i = ins(addr, mnem);
+        i.push(v(rd, if narrow { narrow_lanes } else { wide_lanes }));
+        i.push(v(rn, if narrow { wide_lanes } else { narrow_lanes }));
+        return Some(i);
+    }
+
     let (mnem, zero) = match (opcode, u) {
         (0b00000, 0) => ("rev64", false),
         (0b00000, 1) => ("rev32", false),
