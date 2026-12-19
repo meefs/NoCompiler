@@ -64,7 +64,9 @@ jobs:
   #                  audit, which reads its modules
   #   negatives      tests/regression/negative/cases.toml, beside rel-tests (needs only the lean artifact)
   #   rv-oracles     machine-model and typed-checker oracle tests, safety proof oracles
-  #   rel-regressions  proof runtime, RV64 replacement and AArch64 inference regressions
+  #   rel-build      the CLI and the typed checker, once, for the rel-regressions shards
+  #   rel-regressions  proof runtime, RV64 replacement and AArch64 inference regressions, one
+  #                  runner per shard; rel-cmsis-combined links the CMSIS proofs together (main)
   #   core           passes when all of the above passed (the old required check's name)
   # lake runs under scripts/ci/lake.sh: bounded threads and a memory cgroup, so a build that
   # outgrows the runner fails as a step with an error instead of killing the runner.
@@ -295,19 +297,71 @@ jobs:
         env:
           NOCOMPILER_REQUIRE_ORACLES: "1"
 
-  # The relational checker: proof runtime, RV64 replacement proofs from the public CLI, and
-  # AArch64 Rust certificate inference.
-  rel-regressions:
-    needs: lean
+  # The relational checker's regressions: AArch64 Rust certificate inference, RV64 replacement
+  # proofs from the public CLI, the L4 proof audit's negatives, typed image comparisons (one shard
+  # per ISA), the CMSIS refinements relinked (one shard per function), FP contracts and region
+  # context. `rel-build` builds the CLI and the typed checker once, beside the Lean build; each
+  # shard downloads them and the Lean build. Only the shards that run a cargo test (`audit`,
+  # `cmsis-*`) set up Rust.
+  rel-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: rel-regressions
           # only main saves (see `on:`); pull requests restore main's cache
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the CLI and the typed checker
+        run: |
+          cargo build --locked --release -p nocompiler-cli
+          cargo build --locked --release -p nocompiler-typed --bin nocompiler-typed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rel-bin
+          path: |
+            target/release/nocompiler
+            target/release/nocompiler-typed
+          retention-days: 1
+
+  rel-regressions:
+    name: rel-regressions (${{ matrix.shard }})
+    needs: [lean, rel-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # For PRs, one container-binding matrix per ISA (smoke) and one CMSIS refinement
+        # (arm_dot_prod_q15). The full Cartesian product, the other CMSIS kernels and their
+        # combined link (`rel-cmsis-combined`) run on main and workflow_dispatch.
+        shard: ${{ fromJSON(github.event_name == 'pull_request'
+          && '["infer","rv64","audit","images-riscv64","images-aarch64","images-thumbv7em","cmsis-dot","fp-region"]'
+          || '["infer","rv64","audit","images-riscv64","images-aarch64","images-thumbv7em","cmsis-dot","cmsis-mult","cmsis-power","cmsis-s8","fp-region"]') }}
+    env:
+      NOCOMPILER: ${{ github.workspace }}/target/release/nocompiler
+      NOCOMPILER_TYPED: ${{ github.workspace }}/target/release/nocompiler-typed
+      NOCOMPILER_REL_SMOKE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+      REL_MEM: 4G
+      CARGO_SHARD: ${{ (matrix.shard == 'audit' || startsWith(matrix.shard, 'cmsis-')) && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.CARGO_SHARD == '1'
+      - uses: Swatinem/rust-cache@v2
+        if: env.CARGO_SHARD == '1'
+        with:
+          shared-key: rel-regressions
+          save-if: false
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
         run: |
           bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm qemu-user ripgrep time
@@ -320,66 +374,104 @@ jobs:
           name: lean-build
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
-      # One build of the CLI for both scripts (verify.sh would build it again otherwise). The
-      # crate's unit tests are pure Rust and run in `test`.
-      - name: Build the CLI
-        run: cargo build --locked --release -p nocompiler-cli
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rel-bin
+          path: target/release
+      - run: chmod +x target/release/nocompiler target/release/nocompiler-typed
       - name: AArch64 Rust certificate inference regressions
-        run: crates/nocompiler-rel/tests/a64-rust-infer.sh
+        if: matrix.shard == 'infer'
+        run: crates/nocompiler-rel/tests/a64-rust-infer.sh "$NOCOMPILER"
         env:
-          REL_MEM: 4G
           REL_TIMEOUT: 60
       - name: RV64 replacement regressions
+        if: matrix.shard == 'rv64'
         run: crates/nocompiler-rel/tests/verify.sh
         env:
           NOCOMPILER_VERIFY_BIN: target/release/nocompiler
-          REL_MEM: 4G
       # The L4 proof audit's fail-closed negatives: a hand region proof with `sorry`, a custom
       # axiom, a native axiom in kernel-only mode, an elaboration-changing module or a proof about
-      # another instance must be rejected (about 1.5 min). The nocompiler-rel binary the tests run
-      # calls the typed checker next to it (target/release/nocompiler-typed), which `cargo test`
-      # does not build.
+      # another instance must be rejected. The nocompiler-rel binary the tests run calls the typed
+      # checker next to it (target/release/nocompiler-typed, from `rel-build`).
       - name: L4 proof audit negatives
-        run: |
-          cargo build --locked --release -p nocompiler-typed --bin nocompiler-typed
-          cargo test --locked --release -p nocompiler-rel --test proof_audit -- --nocapture
+        if: matrix.shard == 'audit'
+        run: cargo test --locked --release -p nocompiler-rel --test proof_audit -- --nocapture
         env:
           NOCOMPILER_LEAN_TESTS: "1"
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
-          REL_MEM: 4G
-      # For PRs, run one full container-binding matrix per ISA and one real
-      # CMSIS refinement. The full Cartesian product and the other CMSIS
-      # kernels run on main and workflow_dispatch.
-      - name: Typed image comparisons, FP contracts and linked refinement
-        run: |
-          bash crates/nocompiler-rel/tests/typed-images.sh target/release/nocompiler
-          fixtures=--fixtures
-          if [[ "$NOCOMPILER_REL_SMOKE" == 1 ]]; then fixtures=--dot-only; fi
-          CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
-            NOCOMPILER=target/release/nocompiler bash benchmarks/optimization/test_thumb_relinked.sh "$fixtures"
-          bash crates/nocompiler-rel/tests/fp-contract.sh target/release/nocompiler
-          bash crates/nocompiler-rel/tests/region-context.sh target/release/nocompiler
+      - name: Typed image comparisons
+        if: startsWith(matrix.shard, 'images-')
+        run: bash crates/nocompiler-rel/tests/typed-images.sh "$NOCOMPILER"
         env:
-          NOCOMPILER_TYPED: ${{ github.workspace }}/target/release/nocompiler-typed
-          NOCOMPILER_REL_SMOKE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
-          REL_MEM: 4G
+          NOCOMPILER_TYPED_IMAGES_ISA: ${{ matrix.shard == 'images-riscv64' && 'riscv64' || matrix.shard == 'images-aarch64' && 'aarch64' || 'thumbv7em' }}
+      # one CMSIS function relinked; a CMSIS-DSP proof goes on to `rel-cmsis-combined`
+      - name: CMSIS refinement relinked
+        if: startsWith(matrix.shard, 'cmsis-')
+        run: |
+          name=${SHARD#cmsis-}
+          bash benchmarks/optimization/test_thumb_relinked.sh --fixture "$name" "$RUNNER_TEMP/cmsis-proofs"
+        env:
+          SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && contains(fromJSON('["cmsis-dot","cmsis-mult","cmsis-power"]'), matrix.shard)
+        with:
+          name: cmsis-proof-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cmsis-proofs
+          retention-days: 1
+      - name: FP contracts and region context
+        if: matrix.shard == 'fp-region'
+        run: |
+          bash crates/nocompiler-rel/tests/fp-contract.sh "$NOCOMPILER"
+          bash crates/nocompiler-rel/tests/region-context.sh "$NOCOMPILER"
+
+  # The three CMSIS-DSP proofs of `rel-regressions` must apply to the very same pair of
+  # executable images (benchmarks/optimization/test_thumb_relinked.sh --combined).
+  rel-cmsis-combined:
+    needs: [lean, rel-regressions]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rel-regressions
+          save-if: false
+      - name: Oracles (clang, ld.lld, llvm)
+        run: |
+          bash scripts/ci/install-ubuntu.sh --no-install-recommends clang jq lld llvm
+      - name: Lean (elan; the build comes from the lean job)
+        uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cmsis-proof-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cmsis-proofs
+      - name: Combined link of the CMSIS-DSP proofs
+        run: bash benchmarks/optimization/test_thumb_relinked.sh --combined "$RUNNER_TEMP/cmsis-proofs"
 
   # The required check of the old single job: passes when every part of it passed or was
   # skipped by `changes` (a failed job fails it; a job skipped because the one it needs failed
   # leaves that failure here too).
   core:
     if: always()
-    needs: [changes, lean, lean-tests, rel-tests, negatives, rv-oracles, rel-regressions]
+    needs: [changes, lean, lean-tests, rel-tests, negatives, rv-oracles, rel-build, rel-regressions, rel-cmsis-combined]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
-          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.negatives.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }}
+          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.negatives.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-build.result }} ${{ needs.rel-regressions.result }} ${{ needs.rel-cmsis-combined.result }}
         run: |
           [ "$CHANGES" = success ] || { echo "::error::job changes ended with $CHANGES"; exit 1; }
           for result in $RESULTS; do
