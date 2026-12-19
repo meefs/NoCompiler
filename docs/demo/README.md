@@ -19,8 +19,8 @@ passes the bench, and the word `NoCompiler` opens into `Not Only Compilers`.
 
 | Time | Picture | Caption |
 | --- | --- | --- |
-| 0:00–0:09 | the Compiler builds alone; the bench is dark; tags point out the source code and the machine code | Since the 1950s, we've relied on compilers to turn source code into machine code. |
-| 0:09–0:17 | the `rdpot.c` sheet; the Compiler builds its `-O3` block | But why should optimization stop at the compiler? |
+| 0:00–0:09 | the Compiler builds alone; the bench is dark; tags point out the source code and the machine code | Since the 1950s, we've relied on compilers to turn source code into machine code. / To work for every program, compilers optimize by general, conservative rules. |
+| 0:09–0:17 | the `rdpot.c` sheet; the Compiler builds its `-O3` block; a dissolve to the agent's entrance | But why should optimization stop at the compiler? |
 | 0:17–0:28 | the agent scans the `-O3` block and builds one less than half its size | AI agents can edit machine code directly and find optimizations compilers miss. / Their code runs up to 2.6× faster than with standard compiler optimizations. |
 | 0:28–0:32 | the Compiler squints | But how do we know the optimized code is correct? |
 | 0:32–0:35 | the Checker rises into the bench | Our NoCompiler formally verifies that the optimized binary |

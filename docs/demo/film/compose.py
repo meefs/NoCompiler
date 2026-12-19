@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import json  # noqa: E402
 
-from timeline import CAPTIONS, FPS, H, NFRAMES, POSTER, SHOTS, TAGS, TOTAL, W  # noqa: E402
+from timeline import CAPTIONS, DISSOLVES, FPS, H, NFRAMES, POSTER, SHOTS, TAGS, TOTAL, W  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else os.path.join(HERE, "..", "out"))
@@ -229,11 +229,21 @@ def endcard(img, t):
     return Image.alpha_composite(base, layer).convert("RGB")
 
 
-def frame(f):
-    t = (f - 1) / FPS
+def raw(f):
     img = Image.open(os.path.join(OUT, "frames", f"{f:04d}.png")).convert("RGB")
     if img.size != (W, H):
         img = img.resize((W, H), Image.LANCZOS)
+    return img
+
+
+def frame(f):
+    t = (f - 1) / FPS
+    img = raw(f)
+    for cut, d in DISSOLVES:
+        if cut <= t < cut + d:
+            k = (t - cut) / d
+            k = k * k * (3 - 2 * k)
+            img = Image.blend(raw(int(cut * FPS - 1e-9) + 1), img, k)  # the last frame before the cut
     img = grade(img, f)
     fade = ramp(t, 0.0, 0.9) * (1 - ramp(t, TOTAL - 0.8, TOTAL))
     img = tags(img, f)

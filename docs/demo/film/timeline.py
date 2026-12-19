@@ -82,16 +82,21 @@ TOTAL = SEGMENTS[-1][-1][1]
 NFRAMES = round(TOTAL * FPS)
 POSTER = 40.8  # film seconds: the bench says EQUIVALENT
 
+# Cuts that dissolve instead (film time of the cut, seconds): the last frame
+# before the cut fades out over the new shot. The rest are hard cuts.
+DISSOLVES = [(16.8, 0.6)]   # the -O3 block -> the AI agent arrives
+
 # Lower-third captions in film time: (start, end, text). compose.py fades them,
 # voice.py reads them.
 CAPTIONS = [
     (0.6, 5.7, "Since the 1950s, we've relied on compilers to turn source code into machine code."),
+    (6.3, 11.7, "To work for every program, compilers optimize by general, conservative rules."),
     (12.2, 16.6, "But why should optimization stop at the compiler?"),
     (17.25, 22.6, "AI agents can edit machine code directly and find optimizations compilers miss."),
     (22.65, 28.3, "Their code runs up to 2.6× faster than with standard compiler optimizations."),
     (28.75, 31.55, "But how do we know the optimized code is correct?"),
-    (33.4, 37.15, "Our NoCompiler formally verifies that the optimized binary"),
-    (37.15, 42.8, "preserves the original behavior and is memory safe."),
+    (32.2, 36.0, "Our NoCompiler formally verifies that the optimized binary"),
+    (36.0, 42.8, "preserves the original behavior and is memory safe."),
     (44.2, 48.6, "These guarantees are backed by Lean 4 theorems."),
     (49.6, 54.8, "Go beyond compiler optimizations with AI and formal verification."),
 ]
@@ -108,7 +113,7 @@ TAGS = [
     ("compiler", 0.9, 7.2, "Compiler", "1951 –"),
     ("source", 1.6, 4.3, "Source code", ""),
     ("machine", 2.3, 4.3, "Machine code", ""),
-    ("checker", 15.9, 17.25, "NoCompiler", "2026 –"),
+    ("checker", 15.85, 17.25, "NoCompiler", "2026 –"),
     ("agent", 24.0, 27.6, "AI agent", "2020s –"),
 ]
 
