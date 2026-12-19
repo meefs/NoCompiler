@@ -102,7 +102,7 @@ spin="$tmp/cases.s:spin"
 crc_loop="$tmp/cases.s:crc_loop"
 unseeded_loop="$tmp/cases.s:unseeded_loop"
 # (the DAG checker takes no certificate: --infer does not reach it)
-run dag 0 "$proved and .checker == \"dag\" and .inference == null" \
+run dag-rust 0 "$proved and .checker == \"dag\" and .inference == null" \
     "$leaf" "$leaf" --target aarch64 --infer rust
 cut_free="$proved and .inference == \"rust\" and .candidates == 1 and .nodes == 0"
 run leaf-path 0 "$cut_free and .dag_seconds == null" \
