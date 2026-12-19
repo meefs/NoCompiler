@@ -2,9 +2,12 @@
 # The same annotation pair, checker and contract across four containers.
 set -euo pipefail
 tool=${1:-target/release/nocompiler}
-# PR smoke checks the same checker on each architecture and binds the plus
-# proof to all four containers. Full mode additionally re-proves each pair
-# independently in all four containers.
+# Smoke (pull requests and pushes) proves each pair once from the object, binds each
+# architecture's plus proof to all four containers, and proves from every container format at
+# least once: the archive (left.o against right.a, and left.a against right.so), the ELF
+# executable (RV64 plus) and the shared object (plus, and the FP pair). Full mode (nightly, or a
+# pull request that changes what this exercises: scripts/ci/changes.sh) re-proves every pair in
+# all four containers.
 smoke=${NOCOMPILER_REL_SMOKE:-0}
 # One ISA (riscv64, aarch64 or thumbv7em; CI runs them in parallel), or all of them.
 isa=${NOCOMPILER_TYPED_IMAGES_ISA:-all}
@@ -40,6 +43,9 @@ typed_pair() {
         formats=(o)
         if [[ $fn == plus || $kind == approx-total ]]; then
             formats+=(so)
+        fi
+        if [[ $fn == plus && $arch == riscv64 ]]; then
+            formats+=(elf)
         fi
     fi
     local -a reports=()

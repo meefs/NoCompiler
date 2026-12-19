@@ -27,7 +27,6 @@ identity:
     ret
     .size identity, .-identity
 ASM
-sed '/^    nop$/d' "$tmp/original.s" > "$tmp/shorter.s"
 sed '/#:.*where /d' "$tmp/original.s" > "$tmp/weaker.s"
 sed 's/0 ≤ n/1 ≤ n/' "$tmp/original.s" > "$tmp/stronger.s"
 
@@ -60,11 +59,11 @@ run() {
 o="$tmp/original.s"
 run same 0 proved "$o" "$o"
 jq -e '.observations == {"registers":[10,11],"stack_bytes":0}' <<< "$verdict" >/dev/null
-run shorter 0 proved "$o" "$tmp/shorter.s"
 run weaker 0 proved "$o" "$tmp/weaker.s"
 run sum-endptr 0 proved examples/equivalence/sum.s examples/equivalence/sum_endptr.s
-# The rejections (changed registers or contract, size, partial, non-terminating, wrong sum,
-# AArch64) are negatives cases (tests/regression/negative/cases.toml); this one also checks pre_weaker.
+# The dropped nop and the rejections (changed registers or contract, size, partial,
+# non-terminating, wrong sum, AArch64) are negatives cases (tests/regression/negative/cases.toml);
+# this one also checks pre_weaker.
 run stronger 1 not-established "$o" "$tmp/stronger.s"
 jq -e '.pre_weaker == false' <<< "$verdict" >/dev/null
 

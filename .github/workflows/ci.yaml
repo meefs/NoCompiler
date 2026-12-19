@@ -7,12 +7,16 @@ name: ci
 # caches: GitHub lets a pull request restore caches saved on its base branch but
 # not those of other pull requests, so caches saved on main are the ones every
 # pull request can start from (incremental Lean and Rust builds).
+# Nightly (and by hand) the heavy regressions run as well: every typed-image container for
+# every pair, every CMSIS refinement relinked and their combined link (job `changes`, `heavy`).
 on:
   # Any base branch, so a feature branch proposed against anything is checked.
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 18 * * *'
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,7 +26,8 @@ env:
 # On main a running check is not cancelled (it saves the caches); later merges
 # queue behind it and only the newest queued one runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # (the nightly run in a group of its own: a merge to main does not replace it)
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Keep package mirror/network stalls bounded, separately from analysis time.
@@ -38,6 +43,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       lean: ${{ steps.diff.outputs.lean }}
+      heavy: ${{ steps.diff.outputs.heavy }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,11 +52,17 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-verification') }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            scripts/ci/changes.sh "$BASE" | tee -a "$GITHUB_OUTPUT"
+            # the label `full-verification` asks for the heavy regressions too
+            scripts/ci/changes.sh "$BASE" | if [ "$FULL_LABEL" = true ]; then sed 's/^heavy=.*/heavy=true/'; else cat; fi |
+              tee -a "$GITHUB_OUTPUT"
           else
-            printf 'code=true\nlean=true\n' | tee -a "$GITHUB_OUTPUT"
+            # a push to main checks what a pull request does; nightly and by hand, everything
+            heavy=false
+            if [ "$EVENT" != push ]; then heavy=true; fi
+            printf 'code=true\nlean=true\nheavy=%s\n' "$heavy" | tee -a "$GITHUB_OUTPUT"
           fi
 
   # The Lean library, then everything that needs it, each on its own runner. One `core`
@@ -299,8 +311,8 @@ jobs:
 
   # The relational checker's regressions: AArch64 Rust certificate inference, RV64 replacement
   # proofs from the public CLI, the L4 proof audit's negatives, typed image comparisons (one shard
-  # per ISA), the CMSIS refinements relinked (one shard per function), FP contracts and region
-  # context. `rel-build` builds the CLI and the typed checker once, beside the Lean build; each
+  # per ISA) and the CMSIS refinements relinked (one shard per function). (FP contracts and region
+  # context are negatives cases, tests/regression/negative/cases.toml.) `rel-build` builds the CLI and the typed checker once, beside the Lean build; each
   # shard downloads them and the Lean build. Only the shards that run a cargo test (`audit`,
   # `cmsis-*`) set up Rust.
   rel-build:
@@ -333,22 +345,23 @@ jobs:
 
   rel-regressions:
     name: rel-regressions (${{ matrix.shard }})
-    needs: [lean, rel-build]
+    needs: [changes, lean, rel-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # For PRs, one container-binding matrix per ISA (smoke) and one CMSIS refinement
-        # (arm_dot_prod_q15). The full Cartesian product, the other CMSIS kernels and their
-        # combined link (`rel-cmsis-combined`) run on main and workflow_dispatch.
-        shard: ${{ fromJSON(github.event_name == 'pull_request'
-          && '["infer","rv64","audit","images-riscv64","images-aarch64","images-thumbv7em","cmsis-dot","fp-region"]'
-          || '["infer","rv64","audit","images-riscv64","images-aarch64","images-thumbv7em","cmsis-dot","cmsis-mult","cmsis-power","cmsis-s8","fp-region"]') }}
+        # Each pull request and push: the typed images' smoke matrix per ISA and one CMSIS
+        # refinement (arm_dot_prod_q15). Heavy runs (`changes`: nightly, by hand, or a pull
+        # request that changes what they exercise): the full container matrix, the other CMSIS
+        # kernels and their combined link (`rel-cmsis-combined`).
+        shard: ${{ fromJSON(needs.changes.outputs.heavy != 'true'
+          && '["infer","rv64","audit","images-riscv64","images-aarch64","images-thumbv7em","cmsis-dot"]'
+          || '["infer","rv64","audit","images-riscv64","images-aarch64","images-thumbv7em","cmsis-dot","cmsis-mult","cmsis-power","cmsis-s8"]') }}
     env:
       NOCOMPILER: ${{ github.workspace }}/target/release/nocompiler
       NOCOMPILER_TYPED: ${{ github.workspace }}/target/release/nocompiler-typed
-      NOCOMPILER_REL_SMOKE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+      NOCOMPILER_REL_SMOKE: ${{ needs.changes.outputs.heavy != 'true' && '1' || '0' }}
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
       REL_MEM: 4G
@@ -412,22 +425,17 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' && contains(fromJSON('["cmsis-dot","cmsis-mult","cmsis-power"]'), matrix.shard)
+        if: needs.changes.outputs.heavy == 'true' && contains(fromJSON('["cmsis-dot","cmsis-mult","cmsis-power"]'), matrix.shard)
         with:
           name: cmsis-proof-${{ matrix.shard }}
           path: ${{ runner.temp }}/cmsis-proofs
           retention-days: 1
-      - name: FP contracts and region context
-        if: matrix.shard == 'fp-region'
-        run: |
-          bash crates/nocompiler-rel/tests/fp-contract.sh "$NOCOMPILER"
-          bash crates/nocompiler-rel/tests/region-context.sh "$NOCOMPILER"
 
   # The three CMSIS-DSP proofs of `rel-regressions` must apply to the very same pair of
   # executable images (benchmarks/optimization/test_thumb_relinked.sh --combined).
   rel-cmsis-combined:
-    needs: [lean, rel-regressions]
-    if: github.event_name != 'pull_request'
+    needs: [changes, lean, rel-regressions]
+    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
