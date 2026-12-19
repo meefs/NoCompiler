@@ -90,6 +90,20 @@ rewrite illustrate cases where this QEMU run showed higher call time.
 | ndarray | `dot8` | 30 → 11 | 343,776 | 7.11e-15 | 4.7 | 8.88e-16 | 216.8 → 119.8 |
 | ndarray | `sum16` | 29 → 14 | 343,776 | 1.60e-14 | 4.2 | 1.78e-15 | 146.7 → 126.0 |
 
+## Animations
+
+Five of the proved rewrites, the original and the patched function side by
+side ([gifs.sh](gifs.sh), after `build.sh` and `patch.sh`; the patch's
+unreachable NOP padding is left out):
+
+| statrs `poly16` | ndarray `dot8` |
+| --- | --- |
+| ![statrs poly16](gif/statrs-poly16.gif) | ![ndarray dot8](gif/ndarray-dot8.gif) |
+| nalgebra `dot20` | glam `mat4` (f64) |
+| ![nalgebra dot20](gif/nalgebra-dot20.gif) | ![glam mat4 f64](gif/glam-mat4-f64.gif) |
+| num-complex `complex_mul` | |
+| ![num-complex complex_mul](gif/num-complex-mul.gif) | |
+
 ## Reproduce
 
 From the repository root, build NoCompiler and the Lean modules. The

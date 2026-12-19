@@ -64,10 +64,16 @@ def font_dir(arg):
 
 class Fonts:
     def __init__(self, d):
+        self.d = d
         f = lambda n, s: ImageFont.truetype(os.path.join(d, n), s)
         self.mono, self.monob = f("DejaVuSansMono.ttf", 15), f("DejaVuSansMono-Bold.ttf", 15)
         self.head, self.title = f("DejaVuSans-Bold.ttf", 19), f("DejaVuSans-Bold.ttf", 26)
         self.small = f("DejaVuSans.ttf", 14)
+
+    def code(self, size):
+        """The listing fonts at a size (smaller for long listings)."""
+        f = lambda n: ImageFont.truetype(os.path.join(self.d, n), size)
+        return f("DejaVuSansMono.ttf"), f("DejaVuSansMono-Bold.ttf")
 
 
 def parse_lines(lines):
@@ -82,7 +88,13 @@ def parse_lines(lines):
 def draw_frame(spec, fn, step):
     left, right = parse_lines(spec["left"]["lines"]), parse_lines(spec["right"]["lines"])
     n = max(len(left), len(right))
-    lh = 21 if n <= MAX_ROWS else max(14, int(21 * MAX_ROWS / n))
+    # a listing longer than the panel holds at full size: smaller lines, then two columns
+    room = H - TOP - 20 - 44 - 40
+    cols = 1 if n * 14 <= room else 2
+    per = -(-n // cols)
+    lh = min(21, room // per)
+    mono, monob = (fn.mono, fn.monob) if lh >= 21 else fn.code(max(8, lh - 3))
+    colw = PW // cols
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
     d.text((40, 28), spec["title"], font=fn.title, fill=FG)
@@ -90,7 +102,7 @@ def draw_frame(spec, fn, step):
         d.text((40, 66), spec["subtitle"], font=fn.small, fill=DIM)
     if step.get("caption"):
         d.text((40, 96), step["caption"], font=fn.head, fill=ORANGE)
-    h = min(44 + lh * n + 44, H - TOP - 20)
+    h = min(44 + lh * per + 40, H - TOP - 20)
     for x, side, rows, color in ((LX, "left", left, ORANGE), (RX, "right", right, GREEN)):
         meta, hl = spec[side], set(step.get(side, []))
         regs, marks = step.get(side + "_regs"), step.get(side + "_marks") or {}
@@ -99,23 +111,24 @@ def draw_frame(spec, fn, step):
         sub = meta.get("sub", "")
         d.text((x + PW - 16 - d.textlength(sub, font=fn.small), TOP + 14), sub, font=fn.small, fill=DIM)
         anchors = {g.rstrip("*") for _, _, g in rows if g.endswith("*")}
-        y, shown = TOP + 44, set()
-        for a, t, g in rows:
+        shown = set()
+        code_x = 16 + int(d.textlength("0x000 ", font=mono))
+        for k, (a, t, g) in enumerate(rows):
+            cx, y = x + colw * (k // per), TOP + 44 + lh * (k % per)
             star, g = g.endswith("*"), g.rstrip("*")
             on = g in hl
             if on:
-                d.rectangle((x + 6, y - 2, x + PW - 6, y + lh - 4), fill=HL[color])
+                d.rectangle((cx + 6, y - 1, cx + colw - 6, y + lh - 2), fill=HL[color])
             if g == "dots":
-                d.text((x + 70, y), t, font=fn.mono, fill=DIM)
+                d.text((cx + code_x, y), t, font=mono, fill=DIM)
             else:
-                d.text((x + 16, y), a, font=fn.mono, fill=ADDR)
-                d.text((x + 70, y), t, font=fn.monob if on else fn.mono,
+                d.text((cx + 16, y), a, font=mono, fill=ADDR)
+                d.text((cx + code_x, y), t, font=monob if on else mono,
                        fill=color if on else DIM if g == "same" else FG)
             if g in marks and g not in shown and (star or g not in anchors):
                 shown.add(g)
-                d.text((x + PW - 16 - d.textlength(marks[g], font=fn.small), y + 2), marks[g], font=fn.small,
+                d.text((cx + colw - 16 - d.textlength(marks[g], font=fn.small), y + 2), marks[g], font=fn.small,
                        fill=color)
-            y += lh
         if regs:
             d.text((x + 16, TOP + h - 30), regs, font=fn.monob, fill=BLUE)
     return im
