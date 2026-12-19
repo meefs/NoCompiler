@@ -211,15 +211,14 @@ combined() (
 
 # Rebuild the disassembled functions in CI. Pin the compiler output
 # so a different baseline cannot accidentally exercise a different proof.
-if [[ $archive == --dot-only || $archive == --fixtures ]]; then
-    archive=$tmp
+#   --dot-only            arm_dot_prod_q15 only
+#   --fixtures            the four functions, then the combined link
+#   --fixture NAME [OUT]  one function (dot, mult, power or s8); a CMSIS-DSP proof is
+#                         copied to OUT/<function> for --combined (CI runs them in parallel)
+#   --combined DIR        the combined link of the three CMSIS-DSP proofs in DIR
+dot_lib() {
     fn=arm_dot_prod_q15
     dot_candidate > "$tmp/patched.s"
-    reject_dot 's/subs r4, #1/subs r4, #0/' '[loop-inv]'
-    reject_dot 's/pop {r4, r5, r6, pc}/bx lr/' 'lr does not hold the return address'
-    reject_dot '/pop/i\    str r3, [sp, #12]' 'popped pc does not hold the return address'
-    reject_dot '/pop/i\    str r3, [sp]' 'r4 does not hold its entry value'
-    reject_dot 's/    pop .*/    b .Lpad/;0,/    udf #0/s//.Lpad:\n    udf #0/' '[profile]'
     for suffix in '' -patched; do
         src="$here/cmsis-dsp/test/dot_original.s"
         if [[ -n $suffix ]]; then src="$tmp/patched.s"; fi
@@ -230,26 +229,78 @@ if [[ $archive == --dot-only || $archive == --fixtures ]]; then
         fi
         llvm-ar rcsD "$tmp/libcmsis-dsp$suffix.a" "$tmp/$fn.o"
     done
+}
+dot() {
+    dot_lib
+    reject_dot 's/subs r4, #1/subs r4, #0/' '[loop-inv]'
+    reject_dot 's/pop {r4, r5, r6, pc}/bx lr/' 'lr does not hold the return address'
+    reject_dot '/pop/i\    str r3, [sp, #12]' 'popped pc does not hold the return address'
+    reject_dot '/pop/i\    str r3, [sp]' 'r4 does not hold its entry value'
+    reject_dot 's/    pop .*/    b .Lpad/;0,/    udf #0/s//.Lpad:\n    udf #0/' '[profile]'
     replay cmsis-dsp "$fn" cmsis-dsp/certs/dot_prod_q15 "$fn.o" 0x8000878
-    if [[ $1 == --fixtures ]]; then
-        fixture() {
-            local lib=$1 fn=$2 base=$3 cert=$4 suffix src
-            for suffix in '' -patched; do
-                src=${base}_original.s
-                if [[ -n $suffix ]]; then src=${base}_candidate.s; fi
-                clang --target=thumbv7em-none-eabi -mcpu=cortex-m7 -c "$here/$src" -o "$tmp/$fn.o"
-                llvm-ar rcsD "$tmp/lib$lib$suffix.a" "$tmp/$fn.o"
-            done
-            replay "$lib" "$fn" "$cert" "$fn.o" 0x8001000
-        }
-        fixture cmsis-dsp arm_mult_q15 cmsis-dsp/test/mult cmsis-dsp/certs/mult_typed
-        fixture cmsis-dsp arm_power_q15 cmsis-dsp/test/power cmsis-dsp/certs/power_typed
-        fixture cmsis-nn arm_s8_to_s16_unordered_with_offset cmsis-nn/cortex-m/test/s8 \
-            cmsis-nn/cortex-m/certs/s8_to_s16_unordered_with_offset
+}
+# name: library, function, sources, certificate
+fixture_of() {
+    case "$1" in
+        mult) echo cmsis-dsp arm_mult_q15 cmsis-dsp/test/mult cmsis-dsp/certs/mult_typed ;;
+        power) echo cmsis-dsp arm_power_q15 cmsis-dsp/test/power cmsis-dsp/certs/power_typed ;;
+        s8) echo cmsis-nn arm_s8_to_s16_unordered_with_offset cmsis-nn/cortex-m/test/s8 \
+            cmsis-nn/cortex-m/certs/s8_to_s16_unordered_with_offset ;;
+        *) echo "unknown fixture $1" >&2; return 1 ;;
+    esac
+}
+fixture_lib() {
+    local lib=$1 fn=$2 base=$3 suffix src
+    for suffix in '' -patched; do
+        src=${base}_original.s
+        if [[ -n $suffix ]]; then src=${base}_candidate.s; fi
+        clang --target=thumbv7em-none-eabi -mcpu=cortex-m7 -c "$here/$src" -o "$tmp/$fn.o"
+        llvm-ar rcsD "$tmp/lib$lib$suffix.a" "$tmp/$fn.o"
+    done
+}
+fixture() {
+    local spec
+    spec=$(fixture_of "$1")
+    set -- $spec
+    fixture_lib "$1" "$2" "$3"
+    replay "$1" "$2" "$4" "$2.o" 0x8001000
+}
+case $archive in
+    --dot-only | --fixtures)
+        mode=$archive
+        archive=$tmp
+        dot
+        if [[ $mode == --fixtures ]]; then
+            for name in mult power s8; do fixture "$name"; done
+            combined
+        fi
+        exit 0 ;;
+    --fixture)
+        name=${2:?a fixture name}
+        out=${3:-}
+        archive=$tmp
+        if [[ $name == dot ]]; then dot; else fixture "$name"; fi
+        if [[ -n $out && ${#proofs[@]} == 1 ]]; then
+            mkdir -p "$out"
+            cp -r "${proofs[0]}" "$out/${functions[0]}"
+        fi
+        exit 0 ;;
+    --combined)
+        dir=$(realpath "${2:?the directory of the --fixture proofs}")
+        archive=$tmp
+        dot_lib
+        for name in mult power; do
+            spec=$(fixture_of "$name")
+            # shellcheck disable=SC2086
+            fixture_lib $spec
+        done
+        for fn in arm_dot_prod_q15 arm_mult_q15 arm_power_q15; do
+            [[ -s $dir/$fn/Stage2.olean ]]
+            functions+=("$fn") members+=("$fn.o") proofs+=("$dir/$fn")
+        done
         combined
-    fi
-    exit 0
-fi
+        exit 0 ;;
+esac
 replay cmsis-nn arm_s8_to_s16_unordered_with_offset cmsis-nn/cortex-m/certs/s8_to_s16_unordered_with_offset
 replay cmsis-dsp arm_dot_prod_q15 cmsis-dsp/certs/dot_prod_q15
 replay cmsis-dsp arm_power_q15 cmsis-dsp/certs/power_typed

@@ -1218,13 +1218,22 @@ pub fn general(
             _ => lean_pre_t = None,
         }
     }
+    // the sample runs, drawn at most once for the buffer facts and the Rust proposer
+    let samples = crate::isa::aarch64::inference::Samples::default();
     if o.cert.is_none() {
         // the jump tables' entries (`tables`), then the buffers sampled runs touch
         let mut facts = crate::isa::aarch64::tables::table_pre(l);
         facts.extend(crate::isa::aarch64::tables::table_pre(r));
         facts.dedup();
         let tables = facts.len();
-        facts.extend(crate::isa::aarch64::inference::buffer_pre(l, r, outs, zone));
+        let start = std::time::Instant::now();
+        facts.extend(crate::isa::aarch64::inference::buffer_pre(
+            l, r, outs, zone, &samples,
+        ));
+        res.insert(
+            "buffer_pre_seconds".into(),
+            json!(start.elapsed().as_secs_f64()),
+        );
         for (i, f) in facts.into_iter().enumerate() {
             let t = crate::certificate::parse_expr(
                 &f,
@@ -1499,7 +1508,7 @@ pub fn general(
         )
     } else if rust {
         let start = std::time::Instant::now();
-        let proposed = crate::isa::aarch64::inference::propose(l, r, outs, zone);
+        let proposed = crate::isa::aarch64::inference::propose(l, r, outs, zone, &samples);
         res.insert(
             "propose_seconds".into(),
             json!(start.elapsed().as_secs_f64()),

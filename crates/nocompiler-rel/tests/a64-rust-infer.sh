@@ -8,10 +8,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export REL_MEM=${REL_MEM:-4G} REL_TIMEOUT=${REL_TIMEOUT:-60}
 cd "$root"
+# NOCOMPILER_REL_PART=smoke (CI job rel-smoke): a loop pair proved by the default (Rust)
+# proposers, a stack-zone certificate, a cut-free FP pair and a rejected FP pair; full (the
+# default, rel-extended) runs every case.
+part=${NOCOMPILER_REL_PART:-full}
+smoke=" pair-default spill-rust fp-path wrong-fp "
 
 run() {
     local name=$1 expected=$2 assertion=$3
     shift 3
+    if [[ $part == smoke && $smoke != *" $name "* ]]; then return 0; fi
     local rc=0
     local route=(--strategy path)
     if [[ $name == dag-* ]]; then
@@ -25,7 +31,7 @@ run() {
     fi
     jq --arg case "$name" --arg wall "$(tail -1 "$tmp/$name.time")" \
         '{case: $case, wall_seconds: ($wall | tonumber), status, proof, inference,
-          candidates, inference_failure, propose_seconds, lean_search_seconds, infer_seconds, kernel_seconds}' \
+          candidates, inference_failure, buffer_pre_seconds, search_seconds: .search.seconds, propose_seconds, lean_search_seconds, infer_seconds, kernel_seconds}' \
         "$tmp/$name.json"
 }
 
@@ -33,9 +39,8 @@ a64=examples/equivalence/a64
 neon=benchmarks/equivalence/a64/neon
 proved='.status == "proved" and .mode == "kernel"'
 rust_loop="$proved and .inference == \"rust\" and .nodes > 0 and .candidates > 0"
-run pair-rust 0 "$rust_loop" \
-    "$a64/pair_sum.s:sumL" "$a64/pair_sum.s:sumR" --target aarch64 --infer rust
-run pair-default 0 "$proved and .inference == \"rust\"" \
+# the default (no --infer) is the Rust proposers
+run pair-default 0 "$rust_loop" \
     "$a64/pair_sum.s:sumL" "$a64/pair_sum.s:sumR" --target aarch64
 run pair-lean 0 "$proved and .inference == \"lean\"" \
     "$a64/pair_sum.s:sumL" "$a64/pair_sum.s:sumR" --target aarch64 --infer lean
@@ -102,10 +107,9 @@ spin="$tmp/cases.s:spin"
 # (an instruction without an integer lift: the sampler runs complete vector lifts)
 crc_loop="$tmp/cases.s:crc_loop"
 unseeded_loop="$tmp/cases.s:unseeded_loop"
-for infer in rust lean; do
-    run "dag-$infer" 0 "$proved and .checker == \"dag\" and .inference == null" \
-        "$leaf" "$leaf" --target aarch64 --infer "$infer"
-done
+# (the DAG checker takes no certificate: --infer does not reach it)
+run dag-rust 0 "$proved and .checker == \"dag\" and .inference == null" \
+    "$leaf" "$leaf" --target aarch64 --infer rust
 cut_free="$proved and .inference == \"rust\" and .candidates == 1 and .nodes == 0"
 run leaf-path 0 "$cut_free and .dag_seconds == null" \
     "$leaf" "$leaf" --target aarch64 --infer rust
@@ -129,8 +133,6 @@ run unsupported-sampling 1 "$failure and .inference_failure.code == \"unsupporte
 # sampling proposer runs out of fuel
 run sampling-fuel 0 "$proved and .search.found" \
     "$spin" "$spin" --target aarch64 --infer rust
-run insufficient-samples 1 "$failure and .inference_failure.code == \"insufficient_usable_samples\"" \
-    "$unseeded_loop" "$unseeded_loop" --target aarch64 --infer rust
 
 run sampled-disagreement 1 "$failure and .inference_failure.code == \"insufficient_usable_samples\" and (has(\"counterexample\") | not)" \
     "$tmp/cases.s:count_up" "$tmp/cases.s:count_down" --target aarch64 --infer rust
@@ -140,13 +142,11 @@ reject='.status == "unknown" and .verdict == "reject" and .candidates == 1 and .
 # The typed observation includes x0 even with an empty explicit observation.
 run wrong-typed 1 "$reject" \
     "$a64/const1.s:cst" "$a64/const2.s:cst" --target aarch64 --infer rust --outs ''
-run wrong-fp 1 "$reject" \
-    "$neon/fp_swap.s:axpy3" "$neon/fp_O2.s:axpy3" --target aarch64 --infer rust --outs ''
-# The default (no --infer): the Rust proposers only (the ported search, then the sampling
-# candidates); no Lean search under check.
-run default-none 1 '.inference == "rust" and .infer_seconds == null and .inference_failure.code == "insufficient_usable_samples"' \
+# The default (no --infer) is the Rust proposers only (the ported search, then the sampling
+# candidates), no Lean search under check: the next two cases are the default's.
+run insufficient-samples 1 "$failure and .inference_failure.code == \"insufficient_usable_samples\"" \
     "$unseeded_loop" "$unseeded_loop" --target aarch64
-run default-check 1 '.verdict == "reject" and .candidates == 1 and .inference == "rust"' \
+run wrong-fp 1 "$reject" \
     "$neon/fp_swap.s:axpy3" "$neon/fp_O2.s:axpy3" --target aarch64 --outs ''
 run wrong-permute 1 "$reject" \
     "$neon/permute.s:perm_zip" "$neon/permute.s:perm_wrong" --target aarch64 --infer rust

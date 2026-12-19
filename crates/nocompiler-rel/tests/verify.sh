@@ -11,6 +11,13 @@ export REL_MEM=${REL_MEM:-4G}
 export REL_TIMEOUT=${REL_TIMEOUT:-120}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# NOCOMPILER_REL_PART (CI: jobs rel-smoke, proof-integrity, rel-extended): smoke proves the RV64
+# loop pair, integrity rejects an ELF changed after loading, full (the default) runs every case.
+# The rejections of sorry, custom and native axioms are the shared audit's
+# (crates/nocompiler-rel/tests/proof_audit.rs).
+part=${NOCOMPILER_REL_PART:-full}
+case $part in smoke | integrity | full) ;; *) echo "unknown part $part" >&2; exit 2 ;; esac
+declare -A parts=([sum-endptr]=smoke [changed-elf]=integrity)
 
 cat > "$tmp/original.s" <<'ASM'
 #: fn identity [n]
@@ -27,13 +34,16 @@ identity:
     ret
     .size identity, .-identity
 ASM
-sed '/^    nop$/d' "$tmp/original.s" > "$tmp/shorter.s"
 sed '/#:.*where /d' "$tmp/original.s" > "$tmp/weaker.s"
 sed 's/0 ≤ n/1 ≤ n/' "$tmp/original.s" > "$tmp/stronger.s"
 
 run() {
     local name=$1 expect_code=$2 expect_status=$3
     shift 3
+    if [[ $part != full && ${parts[$name]:-} != "$part" ]]; then
+        verdict=skipped
+        return 0
+    fi
     local rc=0 json
     json=$("$bin" equiv prove "$@" --scope region --keep "$tmp/$name") || rc=$?
     if [[ $rc != "$expect_code" ]] ||
@@ -57,16 +67,18 @@ run() {
     echo "ok $name"
 }
 
+# a check of the last case's verdict (none when the part skipped it)
+after() { [[ $verdict == skipped ]] || jq -e "$1" <<< "$verdict" >/dev/null; }
 o="$tmp/original.s"
 run same 0 proved "$o" "$o"
-jq -e '.observations == {"registers":[10,11],"stack_bytes":0}' <<< "$verdict" >/dev/null
-run shorter 0 proved "$o" "$tmp/shorter.s"
+after '.observations == {"registers":[10,11],"stack_bytes":0}'
 run weaker 0 proved "$o" "$tmp/weaker.s"
 run sum-endptr 0 proved examples/equivalence/sum.s examples/equivalence/sum_endptr.s
-# The rejections (changed registers or contract, size, partial, non-terminating, wrong sum,
-# AArch64) are negatives cases (tests/regression/negative/cases.toml); this one also checks pre_weaker.
+# The dropped nop and the rejections (changed registers or contract, size, partial,
+# non-terminating, wrong sum, AArch64) are negatives cases (tests/regression/negative/cases.toml);
+# this one also checks pre_weaker.
 run stronger 1 not-established "$o" "$tmp/stronger.s"
-jq -e '.pre_weaker == false' <<< "$verdict" >/dev/null
+after '.pre_weaker == false'
 
 # Run Lean with a missing or misdirected audit, a sorry dependency,
 # or an ELF mutation after its words have already been captured.
@@ -99,13 +111,13 @@ chmod +x "$tmp/bin/lake"
 export PATH="$tmp/bin:$PATH"
 export VERIFY_TEST_MUTATION=missing
 run missing-audit 1 not-established "$o" "$o"
-jq -e '.error == "no axiom audit for the replacement theorem" and (has("axioms") | not)' <<< "$verdict" >/dev/null
+after '.error == "no axiom audit for the replacement theorem" and (has("axioms") | not)'
 export VERIFY_TEST_MUTATION=wrong
 run wrong-audit-target 1 not-established "$o" "$o"
-jq -e '.error == "no axiom audit for the replacement theorem" and (has("axioms") | not)' <<< "$verdict" >/dev/null
+after '.error == "no axiom audit for the replacement theorem" and (has("axioms") | not)'
 export VERIFY_TEST_MUTATION=sorry
 run sorry 1 not-established "$o" "$o"
-jq -e '.axioms | index("sorryAx") != null' <<< "$verdict" >/dev/null
+after '.axioms | index("sorryAx") != null'
 export VERIFY_TEST_MUTATION=elf
 run changed-elf 6 tool-error "$o" "$o"
-jq -e '.error | contains("linked image changed during verification")' <<< "$verdict" >/dev/null
+after '.error | contains("linked image changed during verification")'
