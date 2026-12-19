@@ -193,6 +193,15 @@ impl Program {
         })
     }
 
+    /// Whether some instruction loads or stores: when neither side does, the sampled memory
+    /// cannot change a run, and the runs access no buffers.
+    fn touches_memory(&self) -> bool {
+        self.segs
+            .iter()
+            .flat_map(|(_, insns)| insns.iter().flatten())
+            .any(|op| matches!(op.op, Op::Load | Op::Store))
+    }
+
     fn at(&self, pc: u64) -> Option<&[IrOp]> {
         self.segs.iter().find_map(|(entry, insns)| {
             let d = pc.checked_sub(*entry)?;
@@ -417,6 +426,7 @@ fn same_observation(
             .all(|&a| (sp - zone..sp).contains(&a) || byte(l, a) == byte(r, a))
 }
 
+#[derive(Clone)]
 pub(crate) struct InferenceFailure {
     pub code: &'static str,
     pub message: String,
@@ -436,6 +446,7 @@ pub(crate) fn propose(
     r: &Side,
     outs: &[u8],
     zone: u64,
+    samples: &Samples,
 ) -> Result<Vec<String>, InferenceFailure> {
     let inspect =
         |side| Cfg::new(side).map_err(|err| InferenceFailure::new("unsupported_cfg", err));
@@ -469,14 +480,14 @@ pub(crate) fn propose(
         ));
     }
     let sigs = (l_types.map(|t| &t.1.sig), r_types.map(|t| &t.1.sig));
-    let runs = sample_runs(&l, &r, &ll, &lr, outs, zone, sigs)?;
+    let runs = samples.runs(&l, &r, &ll, &lr, outs, zone, sigs)?;
     // the buffers the samples access: entry facts (no wrap, no overlap with each other or the
     // stack), as on RV64 (`infer::buffer_facts`)
     let mut head = head;
-    for f in buffer_facts_for(&a64_buffers(&runs, zone), zone, ABI.names) {
+    for f in buffer_facts_for(&a64_buffers(runs, zone), zone, ABI.names) {
         head += &format!("pre {f}\n");
     }
-    let candidates = loop_candidates(&runs, &ll, &lr, &head, ABI, &[]);
+    let candidates = loop_candidates(runs, &ll, &lr, &head, ABI, &[]);
     if candidates.is_empty() {
         return Err(InferenceFailure::new(
             "no_loop_cut_alignment",
@@ -484,6 +495,32 @@ pub(crate) fn propose(
         ));
     }
     Ok(candidates)
+}
+
+/// The sample runs of a pair, drawn once: the buffer facts (`buffer_pre`) and the Rust proposer
+/// (`propose`) read the same runs. The draws are deterministic (fixed seeds), so sharing them
+/// changes no result.
+#[derive(Default)]
+pub(crate) struct Samples(std::cell::OnceCell<Result<Vec<Run>, InferenceFailure>>);
+
+impl Samples {
+    #[allow(clippy::too_many_arguments)]
+    fn runs(
+        &self,
+        l: &Cfg,
+        r: &Cfg,
+        ll: &[Vec<u64>],
+        lr: &[Vec<u64>],
+        outs: &[u8],
+        zone: u64,
+        sigs: (Option<&Sig>, Option<&Sig>),
+    ) -> Result<&[Run], InferenceFailure> {
+        self.0
+            .get_or_init(|| sample_runs(l, r, ll, lr, outs, zone, sigs))
+            .as_ref()
+            .map(Vec::as_slice)
+            .map_err(Clone::clone)
+    }
 }
 
 /// Paired sample runs of both sides (the loop points marked), at least 3.
@@ -503,6 +540,7 @@ fn sample_runs(
     let lift =
         |cfg| Program::new(cfg).map_err(|err| InferenceFailure::new("unsupported_sampling", err));
     let (l, r) = (lift(l)?, lift(r)?);
+    let memory_free = !l.touches_memory() && !r.touches_memory();
     let mut rng = Rng(1);
     let mut runs = Vec::new();
     // Sampling only filters the data used to suggest invariants. In particular
@@ -559,8 +597,10 @@ fn sample_runs(
     // Too few clean runs that reach a loop: try entries whose buffers hold pointers (structs of
     // pointers), seeding the pages the runs read on demand and repeating both sides on the grown
     // memory.
+    // Code that neither loads nor stores runs the same on any memory: its structured entries
+    // would only be more draws of the registers above, which gave too few runs already.
     let looping = |runs: &[Run]| runs.iter().filter(|r| !r.left.is_empty()).count();
-    if looping(&runs) < 3 {
+    if looping(&runs) < 3 && !memory_free {
         let mut rng = Rng(2);
         // each pointer field is a coin flip, so few entries are usable: many cheap attempts
         for _ in 0..32768 {
@@ -633,7 +673,13 @@ fn a64_buffers(runs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
 
 /// The buffer entry facts of a pair (certificate notation), from sample runs; none when the
 /// pair has no loops or cannot be sampled. For the Lean proposer, which takes them as `pre`.
-pub(crate) fn buffer_pre(l: &Side, r: &Side, outs: &[u8], zone: u64) -> Vec<String> {
+pub(crate) fn buffer_pre(
+    l: &Side,
+    r: &Side,
+    outs: &[u8],
+    zone: u64,
+    samples: &Samples,
+) -> Vec<String> {
     let sigs = (
         l.types.as_ref().map(|t| &t.1.sig),
         r.types.as_ref().map(|t| &t.1.sig),
@@ -645,8 +691,15 @@ pub(crate) fn buffer_pre(l: &Side, r: &Side, outs: &[u8], zone: u64) -> Vec<Stri
     if ll.is_empty() && lr.is_empty() || zone > STACK {
         return vec![];
     }
-    match sample_runs(&l, &r, &ll, &lr, outs, zone, sigs) {
-        Ok(runs) => buffer_facts_for(&a64_buffers(&runs, zone), zone, ABI.names),
+    // runs of code that neither loads nor stores access no buffers
+    if let (Ok(pl), Ok(pr)) = (Program::new(&l), Program::new(&r))
+        && !pl.touches_memory()
+        && !pr.touches_memory()
+    {
+        return vec![];
+    }
+    match samples.runs(&l, &r, &ll, &lr, outs, zone, sigs) {
+        Ok(runs) => buffer_facts_for(&a64_buffers(runs, zone), zone, ABI.names),
         Err(_) => vec![],
     }
 }
@@ -719,6 +772,7 @@ mod tests {
         let loops = cfg.loops();
         let p = Program::new(&cfg).unwrap();
         assert_eq!(loops, vec![vec![0x1008, 0x100c]]);
+        assert!(p.touches_memory());
         let (end, marks) = p.trace(&entry, &memory, &loops, 16).unwrap();
         assert_eq!(
             marks
@@ -732,6 +786,24 @@ mod tests {
         assert_eq!(marks[0].stack[..2], [(16, 0x34), (15, 0x12)]);
         assert_eq!(end.reg(offset(0), 8), entry[0]);
         assert_eq!(end.reg(offset(SP), 8), entry[SP]);
+    }
+
+    /// A loop that never touches memory skips the structured (pointer-seeded) entries, whose
+    /// memory it cannot read: `b .` exhausts the fuel on the plain entries alone.
+    #[test]
+    fn memory_free_loop_skips_structured_entries() {
+        let spin = Cfg::from_words(0x1000, &[0x14000000]).unwrap(); // b .
+        assert!(!Program::new(&spin).unwrap().touches_memory());
+        let loops = spin.loops();
+        let Err(e) = sample_runs(&spin, &spin, &loops, &loops, &[0], 0, (None, None)) else {
+            panic!("a never-returning loop has no usable samples");
+        };
+        assert_eq!(e.code, "sampling_fuel_exhausted");
+        assert!(
+            e.message.contains(&format!("of {ATTEMPTS};")),
+            "{}",
+            e.message
+        );
     }
 
     #[test]

@@ -25,7 +25,7 @@ run() {
     fi
     jq --arg case "$name" --arg wall "$(tail -1 "$tmp/$name.time")" \
         '{case: $case, wall_seconds: ($wall | tonumber), status, proof, inference,
-          candidates, inference_failure, propose_seconds, lean_search_seconds, infer_seconds, kernel_seconds}' \
+          candidates, inference_failure, buffer_pre_seconds, search_seconds: .search.seconds, propose_seconds, lean_search_seconds, infer_seconds, kernel_seconds}' \
         "$tmp/$name.json"
 }
 
