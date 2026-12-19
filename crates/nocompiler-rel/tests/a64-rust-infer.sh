@@ -8,10 +8,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export REL_MEM=${REL_MEM:-4G} REL_TIMEOUT=${REL_TIMEOUT:-60}
 cd "$root"
+# NOCOMPILER_REL_PART=smoke (CI job rel-smoke): a loop pair proved by the default (Rust)
+# proposers, a stack-zone certificate, a cut-free FP pair and a rejected FP pair; full (the
+# default, rel-extended) runs every case.
+part=${NOCOMPILER_REL_PART:-full}
+smoke=" pair-default spill-rust fp-path wrong-fp "
 
 run() {
     local name=$1 expected=$2 assertion=$3
     shift 3
+    if [[ $part == smoke && $smoke != *" $name "* ]]; then return 0; fi
     local rc=0
     local route=(--strategy path)
     if [[ $name == dag-* ]]; then

@@ -2,17 +2,18 @@
 # The same annotation pair, checker and contract across four containers.
 set -euo pipefail
 tool=${1:-target/release/nocompiler}
-# Smoke (pull requests and pushes) proves each pair once from the object, binds each
-# architecture's plus proof to all four containers, and proves from every container format at
-# least once: the archive (left.o against right.a, and left.a against right.so), the ELF
-# executable (RV64 plus) and the shared object (plus, and the FP pair). Full mode (nightly, or a
-# pull request that changes what this exercises: scripts/ci/changes.sh) re-proves every pair in
-# all four containers.
-smoke=${NOCOMPILER_REL_SMOKE:-0}
+# NOCOMPILER_REL_PART selects what runs (CI: jobs rel-smoke, proof-integrity, rel-extended):
+#   smoke      the Thumb plus pair and the AArch64 FP approximation, each proved from the object
+#   integrity  the AArch64 plus proof bound to all four containers, a binding of the wrong image
+#              pair, a tampered hand proof, and an archive proved against a shared object
+#   full       every pair, re-proved in all four containers (the default)
+part=${NOCOMPILER_REL_PART:-full}
+case $part in smoke | integrity | full) ;; *) echo "unknown part $part" >&2; exit 2 ;; esac
 # One ISA (riscv64, aarch64 or thumbv7em; CI runs them in parallel), or all of them.
 isa=${NOCOMPILER_TYPED_IMAGES_ISA:-all}
 case $isa in all | riscv64 | aarch64 | thumbv7em) ;; *) echo "unknown ISA $isa" >&2; exit 2 ;; esac
-want() { [[ $isa == all || $isa == "$1" ]]; }
+# want ISA PART: the pairs of this ISA that run in this part (and in full)
+want() { [[ ($isa == all || $isa == "$1") && ($part == full || $part == "$2") ]]; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -39,15 +40,7 @@ typed_pair() {
         jq -e '.status == "function-proved" and .outside_window_verified == false' "$tmp/independent"
     fi
     local -a formats=(o a elf so)
-    if [[ $smoke == 1 ]]; then
-        formats=(o)
-        if [[ $fn == plus || $kind == approx-total ]]; then
-            formats+=(so)
-        fi
-        if [[ $fn == plus && $arch == riscv64 ]]; then
-            formats+=(elf)
-        fi
-    fi
+    if [[ $part != full ]]; then formats=(o); fi
     local -a reports=()
     for ext in "${formats[@]}"; do
         reports+=("$tmp/$ext.json")
@@ -66,7 +59,7 @@ typed_pair() {
         else
             "${prove[@]}" > "$tmp/$ext.json"
         fi
-        if [[ $placed == true && $ext == o && ($smoke != 1 || $fn == plus) ]]; then
+        if [[ $placed == true && $ext == o && $part != smoke ]]; then
             # One audited object proof, no relational replay for the new images.
             local digest format rc=0
             digest=$(jq -er '.audited_module.olean_sha256' "$tmp/o.json")
@@ -96,7 +89,9 @@ typed_pair() {
                 .artifact_bytes_verified and .symbol_selection_verified == false and .loaded_memory_verified == false) else true end) and
             .redistribution_verified == false and .optimization_verified == false' "$tmp/$ext.json"
     done
-    if [[ $fn == plus && $arch != riscv64 ]]; then
+    # the checks below prove from the shared objects (full mode's last container)
+    export NOCOMPILER_ORIGINAL_SHA256=$(sha256sum "$tmp/left.so" | cut -d' ' -f1)
+    if [[ $fn == plus && $arch != riscv64 && $part != smoke ]]; then
         # A local proof cannot replace the approved typed contract.
         echo 'hand_goal taut := by goal_unfold; simp_all' > "$tmp/helper.lean.in"
         echo '(goal taut (lits [((.br NoCompiler.BrOp.beq (.lit 0x0#64) (.lit 0x0#64)), false)]) (proof lean helper.lean.in taut))' > "$tmp/helper.lem"
@@ -120,7 +115,7 @@ typed_pair() {
         [[ $rc != 0 && ! -e $tmp/keep/Stage2.olean ]]
         jq -e '(.error | contains("NOCOMPILER_ANNOTATIONS_SHA256")) and (.audited_module == null)' "$tmp/failed"
     fi
-    if [[ $placed == true && ($smoke != 1 || $fn == plus) ]]; then
+    if [[ $placed == true && $part != smoke ]]; then
         export NOCOMPILER_ORIGINAL_SHA256=$(sha256sum "$tmp/left.a" | cut -d' ' -f1)
         "$tool" equiv prove "$tmp/left.a:$fn" "$tmp/right.so:$fn" --annotations "$l,$r" "$@" |
             jq -e '.theorem == "RelCheck.placed_refinement" and .typed_image_binding.placement_verified
@@ -147,19 +142,21 @@ plus:
 EOF
 awk '/addi/ { if (!count++) print "  addi a0,a0,2"; next } { print }' "$tmp/add.s" > "$tmp/fused.s"
 ex=examples/equivalence
-if want riscv64; then
+if want riscv64 full; then
     # An explicit certificate must use the original-signature proof path too.
     : > "$tmp/rv64-plus.rel"
     typed_pair riscv64 plus "$tmp/add.s" "$tmp/fused.s" total --strategy path --cert "$tmp/rv64-plus.rel"
     sed 's/a2, a3, a2/a2, a2, a3/' "$ex/sum.s" > "$tmp/commute.s"
     typed_pair riscv64 sum "$ex/sum.s" "$tmp/commute.s" total --strategy path
 fi
-if want aarch64; then
+if want aarch64 integrity; then
     for src in add fused; do
         { echo '#! target aarch64'; sed 's/a0/x0/g;s/addi/add/g;s/,1/,#1/;s/,2/,#2/' "$tmp/$src.s"; } > "$tmp/$src-a64.s"
     done
     sed -i "s/stack 0/stack 16/" "$tmp/add-a64.s"
     typed_pair aarch64 plus "$tmp/add-a64.s" "$tmp/fused-a64.s" total-left --strategy path
+fi
+if want aarch64 full; then
 
     typed_pair aarch64 sum "$ex/a64/sum.s" "$ex/a64/sum_idx.s" total-left --strategy path
     # Swap the source but retain the candidate archive.
@@ -169,8 +166,12 @@ if want aarch64; then
         --annotations "$ex/a64/sum.s,$ex/a64/sum.s" > "$tmp/mismatch" || rc=$?
     [[ $rc != 0 ]]
     jq -e '(.error | contains("typed function bytes")) and .verdict != "accept"' "$tmp/mismatch"
+fi
+if want aarch64 smoke; then
     typed_pair aarch64 dotf "$ex/a64/fp_typed_c.s" "$ex/a64/fp_typed_r.s" approx-total --approx 1e-2 --outs ""
 
+    # (the shared objects' pin: the loop above may have ended on another container)
+    export NOCOMPILER_ORIGINAL_SHA256=$(sha256sum "$tmp/left.so" | cut -d' ' -f1)
     # A change confined to original annotations leaves machine bytes untouched.
     sed 's/n ≤ 256/n ≤ 0/' "$ex/a64/fp_typed_c.s" > "$tmp/narrow.s"
     rc=0
@@ -184,12 +185,14 @@ if want aarch64; then
     [[ $rc != 0 ]]
     jq -e '.error | contains("FP/SIMD")' "$tmp/simd"
 fi
-if want thumbv7em; then
+if want thumbv7em smoke; then
     # Two encodings of adds followed by bx lr. The right symbol is six bytes.
     thumb=tests/corpus/typed/thumb/plus.s
     sed 's/adds r0/adds.w r0/' "$thumb" > "$tmp/wide.s"
     typed_pair thumbv7em plus "$thumb" "$tmp/wide.s" total-left --strategy path
     jq -e '.typed_image_binding.left.size == 4 and .typed_image_binding.right.size == 6' "$tmp/o.json"
+fi
+if want thumbv7em full; then
     # Check the DSP operations and LR save/restore used in CMSIS Q15 kernels.
     mac=tests/corpus/typed/thumb/wide_mac.s
     clang --target=thumbv7em-none-eabi -c "$mac" -o "$tmp/mac.o"
