@@ -2,7 +2,8 @@
 
     python voice.py OUT_DIR        # needs: pip install kokoro==0.9.4 soundfile
 
-Writes OUT_DIR/voice/NN.wav (24 kHz mono, one per caption) and
+Writes OUT_DIR/voice/NN.wav (24 kHz mono, one per caption and per
+timeline.VOICE_ONLY line) and
 OUT_DIR/voice/voice.json ({"lines": [{"wav", "at", "dur", "text"}]}, film
 seconds), which audio.py mixes under the captions. The model and the voice are
 fetched from Hugging Face at a pinned revision and checked by SHA-256.
@@ -20,7 +21,7 @@ from huggingface_hub import hf_hub_download
 from kokoro import KModel, KPipeline
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from timeline import CAPTIONS  # noqa: E402
+from timeline import CAPTIONS, VOICE_ONLY  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "out"))
 REPO = "hexgrad/Kokoro-82M"
@@ -35,7 +36,7 @@ FILES = {
 }
 # How a caption is said, where its spelling would be misread.
 SAY = {
-    "Since 1951": "Since nineteen fifty-one",
+    "the 1950s": "the nineteen-fifties",
     "NoCompiler": "No Compiler",
     "2.6×": "two point six times",
 }
@@ -62,14 +63,38 @@ def main():
     d = os.path.join(OUT, "voice")
     os.makedirs(d, exist_ok=True)
     lines = []
-    for i, (a, b, text) in enumerate(CAPTIONS):
-        x = np.concatenate([r.audio.numpy() for r in pipe(spoken(text), voice=voice, speed=SPEED)])
+    # A caption that does not end a sentence is read together with the next
+    # one, as one utterance: read apart, each half gets its own falling close.
+    groups = []
+    for a, b, text in CAPTIONS:
+        if groups and not groups[-1][-1][2].rstrip().endswith((".", "?", "!", ":")):
+            groups[-1].append((a, b, text))
+        else:
+            groups.append([(a, b, text)])
+    groups += [[(a - LEAD, a - LEAD, text)] for a, text in VOICE_ONLY]
+    for i, group in enumerate(groups):
+        a, b = group[0][0], group[-1][1]
+        text = " ".join(spoken(t) for _, _, t in group)
+        x, words, off = [], [], 0.0
+        for r in pipe(text, voice=voice, speed=SPEED):
+            x.append(r.audio.numpy())
+            words += [(w.text, off + w.start_ts) for w in r.tokens if w.start_ts is not None]
+            off += len(r.audio) / 24000
+        x = np.concatenate(x)
         nz = np.nonzero(np.abs(x) > 0.01)[0]
-        x = x[max(nz[0] - 240, 0): nz[-1] + 2400]  # trim to 10 ms before, 100 ms after
+        lead = max(nz[0] - 240, 0)
+        x = x[lead: nz[-1] + 2400]  # trim to 10 ms before, 100 ms after
         wav = f"{i:02d}.wav"
         sf.write(os.path.join(d, wav), x, 24000)
-        lines.append({"wav": wav, "at": a + LEAD, "dur": len(x) / 24000, "text": spoken(text)})
-        print(f"{a + LEAD:6.2f}-{a + LEAD + len(x) / 24000:6.2f} (caption to {b:5.2f})  {spoken(text)}")
+        at = a + LEAD
+        lines.append({"wav": wav, "at": at, "dur": len(x) / 24000, "text": text})
+        print(f"{at:6.2f}-{at + len(x) / 24000:6.2f} (caption to {b:5.2f})  {text}")
+        # where each continuation caption's first word is spoken: set its start there
+        k = 0
+        for prev, (_, _, t) in zip(group, group[1:]):
+            k += len(spoken(prev[2]).split())
+            ts = [w for w in words if w[0].strip(".,:;?!")][k][1]
+            print(f"        '{t[:24]}…' is spoken from {at + ts - lead / 24000:6.2f}")
     json.dump({"rate": 24000, "lines": lines}, open(os.path.join(d, "voice.json"), "w"), indent=1)
 
 

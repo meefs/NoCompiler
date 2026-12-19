@@ -225,38 +225,9 @@ class Screen:
         verdict = None
         x0, y = 40, 100
         if t < b["pair_in"] - 0.6:
-            # memory safety: compile the Rust fixture
-            lines, done = typed(content.REJECT_CMD, t, b["checker_up"] + 0.9)
-            for l in lines:
-                self.f.draw(d, (x0, y), l, TEXT if l.startswith("$") else DIM)
-                y += self.lh
-            y += 14
-            if done and t >= b["scan0"]:
-                # the scan, mirrored from the block: which line the checker is on
-                ys = y
-                for i, l in enumerate(content.BUG_LINES):
-                    cur = b["scan0"] + 0.2 + 0.8 * i * (b["reject"] - b["scan0"]) / 2.0 / 0.8
-                    on = t >= cur
-                    col = TEXT if on else (60, 60, 58)
-                    if i == content.BUG_LW and t >= b["reject"]:
-                        col = RED
-                    self.f.draw(d, (x0 + 40, ys), l, col)
-                    if on and (i < content.BUG_LW or t < b["reject"]):
-                        mark = "›"
-                        self.f.draw(d, (x0, ys), mark, DIM)
-                    ys += self.lh
-                # the capability
-                cap_alive = t < b["dealloc"]
-                txt = "heap capability: box (4 bytes)" if cap_alive else "heap capability: consumed by dealloc"
-                self.f.draw(d, (x0 + 40, ys + 12), txt, GREEN if cap_alive else DIM)
-                y = ys + 12 + self.lh + 20
-            if t >= b["reject"]:
-                kk = smooth((t - b["reject"]) / 0.25)
-                for c, l in content.REJECT_OUT:
-                    col = tuple(int(v * kk + 7 * (1 - kk)) for v in RED)
-                    self.fb.draw(d, (x0, y), l, col)
-                    y += self.lh
-                verdict = "REJECTED"
+            # the bench has just woken: a prompt, waiting for a pair to check
+            cur = "_" if int(t * 2.5) % 2 == 0 else " "
+            self.f.draw(d, (x0, y), "$ " + cur, TEXT)
         elif t < 44.0:
             lines, done = typed(content.EQUIV_CMD, t, b["pair_in"] + 0.6)
             for l in lines:
@@ -283,8 +254,8 @@ class Screen:
                 y += self.lh
             verdict = "CHECKED"
         if verdict:
-            col = RED if verdict == "REJECTED" else GREEN
-            k = smooth((t - (b["reject"] if verdict == "REJECTED" else b["accept"] if verdict == "EQUIVALENT" else 44.0)) / 0.3)
+            col = GREEN
+            k = smooth((t - (b["accept"] if verdict == "EQUIVALENT" else 44.0)) / 0.3)
             if k > 0:
                 tw = d.textlength(verdict, font=self.big)
                 bx, by = SW - tw - 90, SH - 140

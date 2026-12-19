@@ -18,7 +18,7 @@ from scipy import signal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import story  # noqa: E402
-from timeline import BEAT, TOTAL, shot, to_film  # noqa: E402
+from timeline import BEAT, SEGMENTS, TOTAL, shot, to_film  # noqa: E402
 
 END = shot("endcard")[1]  # story time
 
@@ -37,8 +37,17 @@ def env(points):
 
 
 def add(x, at, gain=1.0, pan=0.0):
-    """Mix x in at story time `at` (placed at the matching film time)."""
-    i = int(to_film(at) * SR)
+    """Mix x in at story time `at` (placed at the matching film time; nothing
+    if the film does not show that moment)."""
+    f = to_film(at)
+    if f is None:
+        return
+    addf(x, f, gain, pan)
+
+
+def addf(x, f, gain=1.0, pan=0.0):
+    """Mix x in at film time f."""
+    i = int(f * SR)
     if i >= N or i + len(x) <= 0:
         return
     if i < 0:
@@ -67,7 +76,7 @@ def tt_(dur):
 # ------------------------------------------------------------------ score
 
 def pad(notes, start, end, gain, bright=600, attack=1.5, release=1.5, detune=0.004):
-    start, end = to_film(start), to_film(end)
+    """A held chord from film time `start` to `end`."""
     i0, i1 = int(start * SR), int(min(end + release, TOTAL) * SR)
     tt = t[i0:i1] - start
     x = np.zeros_like(tt)
@@ -89,18 +98,19 @@ def pluck(note, at, gain, pan=0.0, dur=1.6, bright=3000):
     add(lowpass(x, bright) * np.minimum(1, tt / 0.003) * gain, at, 1.0, pan)
 
 
-# D minor: the workshop at work; a minor second when the bug is built; the bench
-# wakes on F; the agent's bright arpeggio; the proof resolves to D major.
-pad([38, 45, 50, 53, 57], 0.0, 8.4, 0.20, bright=520, attack=2.2)                 # Dm9-ish
-pad([38, 45, 50, 53, 56], 8.0, 15.0, 0.18, bright=420, attack=0.8)                # unease
-pad([37, 38], 12.4, 15.0, 0.12, bright=180, attack=0.5, release=0.6)              # the bug: low m2
-pad([41, 48, 53, 57, 60], 15.0, 18.9, 0.18, bright=800, attack=0.6, release=0.4)  # the bench wakes
-pad([38, 39, 46], 18.9, 23.0, 0.20, bright=300, attack=0.05, release=0.8)         # rejected
-pad([43, 50, 55, 59, 62], 23.0, 30.0, 0.17, bright=1100, attack=0.5)              # G: the agent
-pad([45, 52, 57, 60, 64], 30.0, 34.2, 0.16, bright=700, attack=0.4, release=0.3)  # suspense
-pad([38, 45, 50, 54, 57, 62], 34.2, 44.0, 0.22, bright=900, attack=0.15, release=1.5)  # D major
-pad([26, 38], 38.0, 44.0, 0.12, bright=160, attack=1.5, release=1.0)              # the theorem
-pad([38, 45, 50, 54, 57, 61, 64], 44.0, END, 0.22, bright=1300, attack=0.8, release=2.5)
+# In film time, one chord per segment (timeline.SEGMENTS). D minor: the
+# workshop at work; a suspended question over the finished -O3 block; the
+# agent's bright G; doubt; the bench wakes on F; the proof resolves to D major.
+F_ACCEPT = to_film(BEAT["accept"])
+S = [seg[0][1] for seg in SEGMENTS]  # where each segment starts, in film time
+pad([38, 45, 50, 53, 57], 0.0, S[1] + 0.4, 0.20, bright=520, attack=2.2)            # Dm9-ish
+pad([38, 45, 50, 55, 57], S[1], S[2], 0.17, bright=480, attack=0.8)                 # Dsus4: why stop here?
+pad([43, 50, 55, 59, 62], S[2], S[3], 0.17, bright=1100, attack=0.4)                # G: the agent
+pad([45, 52, 57, 60, 64], S[3], S[4], 0.16, bright=600, attack=0.3, release=0.4)    # Am: but is it correct?
+pad([41, 48, 53, 57, 60], S[4], S[5], 0.18, bright=800, attack=0.5, release=0.4)    # F: the bench wakes
+pad([45, 52, 57, 60, 64], S[5], F_ACCEPT, 0.16, bright=700, attack=0.4, release=0.3)  # suspense
+pad([38, 45, 50, 54, 57, 62], F_ACCEPT, S[7], 0.22, bright=900, attack=0.15, release=1.5)  # D major
+pad([26, 38], S[6], S[7], 0.12, bright=160, attack=1.5, release=1.0)                # the theorem
 
 # the workshop's pulse: a soft pluck ostinato in shots 1 and 7, sparser in 2
 for a, b, notes, step in [(0.4, 8.0, [62, 65, 69, 65], 0.5), (8.0, 12.0, [62, 65, 69, 65], 1.0),
@@ -206,15 +216,13 @@ for sname in ("s1", "s7"):
         if story.visible_stream(p) == sname or (sname == "s1" and p < 8.0):
             add(slide(0.6, 0.05), p, 1.0, -0.2)
 add(slide(0.6, 0.10), BEAT["bug_push"], 1.0, -0.2)
-# the bug block pulses: a low heartbeat
-for k in range(3):
-    add(impact(0.18, low=48), BEAT["bug_pulse"] + 0.9 * k, 1.0, -0.3)
+# the -O3 block is done: one low, open knock
+add(impact(0.14, low=52), BEAT["bug_built"], 1.0, -0.3)
 
 # the Checker rises; the bench powers up
 add(servo(1.3, 90, 220, 0.20), BEAT["checker_up"], 1.0, 0.2)
 for i, n in enumerate([65, 72, 77]):
     add(bell(hz(n + 12), 1.4, 0.07), BEAT["checker_up"] + 1.2 + 0.08 * i, 1.0, 0.2)
-typing(BEAT["checker_up"] + 0.9, BEAT["checker_up"] + 0.9 + 2.4, 14, 0.22, 0.4)
 # the scan: a tick per line; the capability dissolves at dealloc
 for k, at in enumerate([BEAT["scan0"], BEAT["dealloc"], BEAT["reject"]]):
     add(blip(1800 + 200 * k, 0.12, square=False), at, 1.0, 0.25)
@@ -232,7 +240,7 @@ add(whoosh(1.2, 0.35, 3500, 300), BEAT["ai_in"] - 0.2, 1.0, 0.6)
 
 
 def hum(a, b, gain):
-    a, b = to_film(a), to_film(b)
+    """The agent's hover hum, from film time a to b."""
     i0, i1 = int(a * SR), int(b * SR)
     tt = t[i0:i1] - a
     x = (np.sin(2 * np.pi * 220 * tt + 0.3 * np.sin(2 * np.pi * 3 * tt)) * 0.3
@@ -242,8 +250,9 @@ def hum(a, b, gain):
     R[i0:i1] += x * e * gain
 
 
-hum(BEAT["ai_in"], shot("lean")[0], 0.05)
-hum(shot("together")[0], END - 2.0, 0.035)
+hum(to_film(BEAT["ai_in"]), to_film(29.99), 0.05)            # the agent at work
+hum(to_film(BEAT["pair_in"]), to_film(shot("lean")[0]), 0.05)  # beside the bench
+hum(to_film(shot("together")[0]), TOTAL - 3.0, 0.035)
 tt = tt_(BEAT["ai_build"] - BEAT["ai_scan"])
 add(np.sin(2 * np.pi * (2400 + 300 * np.sin(2 * np.pi * 1.4 * tt)) * tt) * 0.04 * np.minimum(1, tt / 0.2)
     * np.clip((len(tt) / SR - tt) / 0.2, 0, 1), BEAT["ai_scan"], 1.0, -0.1)

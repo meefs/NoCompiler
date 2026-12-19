@@ -74,7 +74,7 @@ def sheets():
     out = []
     for i, (a, b, p, who, key) in enumerate(S1 + S7C):
         out.append((a - 0.5, p + 0.15, ["c0", "c1", "c2", "c3"][i % 4]))
-    out.append((BEAT["rust_sheet"], 15.0, "rust"))
+    out.append((BEAT["rust_sheet"], 15.0, "c1"))  # shot 2: the C source of the -O3 block
     return out
 
 

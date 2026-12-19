@@ -609,7 +609,7 @@ BLOCKS = {}
 for sname in ("s1", "s7"):
     for i, (a, b, p, who, key) in enumerate(story.BUILDS[sname]):
         BLOCKS[(sname, i)] = Block(f"blk_{sname}_{i}", key, worn=who == "compiler", seed=i)
-B_BUG = Block("blk_bug", "bug", worn=True, seed=2)
+B_BUG = Block("blk_bug", "o3", worn=True, base=1.2, seed=2)  # shot 2: the Compiler builds the -O3 block
 B_REBUILD = Block("blk_rebuild", "g1", worn=True, seed=3)
 B_O3 = Block("blk_o3", "o3", worn=True, base=1.2, seed=1)
 B_AI = Block("blk_ai", "ai", base=0.6)
@@ -724,7 +724,7 @@ CAM = [
         (3.2, P(X_A + 1.5, -2.6, 1.8), P(X_A - 0.1, 0.3, 1.25), 32, 2.8, P(X_A, 0.4, 1.2)),
         (8.0, P(2.6, -5.6, 2.55), P(0.3, 0.4, 1.05), 26, 4.0, P(0.0, 0.0, 1.1)),
     ]),
-    # 2. the Rust sheet, the build
+    # 2. a C function's sheet, the -O3 build
     (8.0, 10.3, [
         (8.0, STAND + STAND_N * 0.78 + P(0, 0, 0.06), STAND + P(0, 0, 0.01), 42, 2.8, STAND),
         (10.3, STAND + STAND_N * 0.66 + P(0, 0, 0.05), STAND + P(0, 0, 0.01), 42, 2.8, STAND),
@@ -733,9 +733,9 @@ CAM = [
         (10.3, P(X_A + 0.85, -1.5, 1.55), P(X_A - 0.25, 0.0, 1.12), 36, 2.2, P(X_A - 0.1, 0.0, 1.1)),
         (12.2, P(X_A + 0.55, -1.2, 1.32), P(X_A - 0.1, -0.05, 1.05), 42, 2.2, P(X_A, -0.08, 1.0)),
     ]),
-    (12.2, 13.7, [   # the block's face: `lw` pulses red
-        (12.2, P(X_A + 0.14, -0.86, 1.12), P(X_A, Y_SPOT, 1.02), 42, 2.8, P(X_A, Y_SPOT - 0.11, 1.02)),
-        (13.7, P(X_A + 0.11, -0.78, 1.10), P(X_A, Y_SPOT, 1.02), 42, 2.8, P(X_A, Y_SPOT - 0.11, 1.02)),
+    (12.2, 13.7, [   # the finished -O3 block's face
+        (12.2, P(X_A + 0.16, -1.16, 1.2), P(X_A, Y_SPOT, 1.15), 42, 2.8, P(X_A, Y_SPOT - 0.13, 1.15)),
+        (13.7, P(X_A + 0.12, -1.04, 1.18), P(X_A, Y_SPOT, 1.15), 42, 2.8, P(X_A, Y_SPOT - 0.13, 1.15)),
     ]),
     (13.7, 15.0, [   # he ships it
         (13.7, P(X_A + 0.6, -1.7, 1.35), P(X_A + 0.3, 0.0, 1.0), 38, 2.8, P(X_A + 0.3, -0.08, 1.0)),
@@ -884,61 +884,17 @@ def update_streams(t):
 
 
 def update_bug(t):
+    """Shot 2: the Compiler builds the -O3 block from the sheet. (The story's
+    push to the bench and the rejection are not in the film.)"""
     b = BEAT
-    blk = B_BUG
-    cap_on = 0.0
-    if t < b["bug_build"] or t >= 21.8:
-        blk.set(None, hidden=True)
-    elif t < shot("gate_reject")[0]:
-        win = (b["bug_build"], b["bug_built"], b["bug_push"], "compiler", "bug")
-        x = block_state(blk, t, win, X_A)
-        if t >= b["bug_pulse"]:
-            k = 0.55 + 0.45 * math.sin((t - b["bug_pulse"]) * 7.0 - math.pi / 2)
-            k *= ramp(t, b["bug_pulse"], b["bug_pulse"] + 0.3)
-            blk.bar(0, content.BUG_LW, RED, 0.75 * k)
-            for r in blk.rims:
-                r.color = (*RED, 0.25 + 0.6 * k)
+    if b["bug_build"] <= t < shot("gate_reject")[0]:
+        block_state(B_BUG, t, (b["bug_build"], b["bug_built"], b["bug_push"], "compiler", "o3"), X_A)
     else:
-        x = bug_x(t)
-        sink = ramp(t, 21.0, 21.7)
-        blk.set(P(x, Y_SPOT, Z_TOP - 0.45 * sink), rim=(0.6, 0.7, 0.8), rim_glow=0.12)
-        if t >= b["scan0"]:
-            if t < b["dealloc"]:
-                line = (t - b["scan0"]) / (b["dealloc"] - b["scan0"])
-            elif t < b["reject"]:
-                line = 1 + (t - b["dealloc"]) / (b["reject"] - b["dealloc"])
-            else:
-                line = 2
-            if t < b["reject"]:
-                blk.bar(0, line, WHITE, 0.55)
-                set_fan(0, blk, line, WHITE, 0.08)
-            else:
-                k = 0.7 + 0.3 * math.sin((t - b["reject"]) * 9.0)
-                blk.bar(0, content.BUG_LW, RED, 0.9 * k)
-                set_fan(0, blk, content.BUG_LW, RED, 0.1 * k * (1 - ramp(t, 20.8, 21.2)))
-                for r in blk.rims:
-                    r.color = (*RED, 0.9 * k)
-            # the capability: hung on at the scan, gone at dealloc
-            cap_on = ramp(t, b["scan0"] - 0.1, b["scan0"] + 0.3) * (1 - ramp(t, b["dealloc"], b["dealloc"] + 0.2))
-        top = Z_TOP + blk.H
-        cpos = P(x + blk.w / 2 + 0.085, Y_SPOT - D_BLOCK / 2 - 0.01, Z_TOP + blk.H * 0.62)
-        for o in CAP_PARTS:
-            o.location = cpos
-        cap_text.location = cpos + P(0, -0.008, -0.001)
-        s = max(0.001, cap_on * (1 + 0.15 * math.sin(t * 6)))
-        for o in CAP_PARTS:
-            o.scale = (s, s, s)
-        L_CAP.location = cpos + P(0, -0.08, 0)
+        B_BUG.set(None, hidden=True)
     for o in CAP_PARTS:
-        o.hide_render = cap_on <= 0.01
-    cap.color = (*GREEN, cap_on)
-    cap_ring.color = (*GREEN, cap_on)
-    L_CAP.data.energy = 3.0 * cap_on
-    # the rebuilt block (shot 3's end)
-    if shot("gate_reject")[0] <= t < shot("optimize")[0]:
-        block_state(B_REBUILD, t, (b["rebuild"], 23.4, 99.0, "compiler", "g1"), X_A)
-    else:
-        B_REBUILD.set(None, hidden=True)
+        o.hide_render = True
+    L_CAP.data.energy = 0.0
+    B_REBUILD.set(None, hidden=True)
 
 
 def set_fan(i, blk, line, color, alpha):
@@ -955,6 +911,12 @@ def set_fan(i, blk, line, color, alpha):
     me.update()
     f.location = EMITTER
     f.color = (*color, alpha)
+
+
+def scan_sweep(t):
+    """The agent's scan over the -O3 block: top to bottom and back, smoothly
+    (a sawtooth snapped its head from the last line to the first)."""
+    return 0.5 - 0.5 * math.cos(2 * math.pi * (t - BEAT["ai_scan"]) / 1.4)
 
 
 def update_pair(t):
@@ -986,7 +948,7 @@ def update_pair(t):
              rim_glow=0.2 + 0.7 * pulse(t, b["ai_build"], b["ai_done"], 0.2) + 0.7 * acc, hidden=not vis)
     # the agent scans the -O3 block
     if b["ai_scan"] <= t < b["ai_build"]:
-        u = ((t - b["ai_scan"]) / 0.7) % 1.0
+        u = scan_sweep(t)
         B_O3.bar(0, u * (len(B_O3.lines) - 1), CYAN, 0.6)
     # the bench scans both, line by line
     if b["pair_scan"] <= t < b["equiv"]:
@@ -1231,7 +1193,7 @@ def update_agent(t):
     target = None
     beam = 0.0
     if b["ai_scan"] <= t < b["ai_build"]:
-        u = ((t - b["ai_scan"]) / 0.7) % 1.0
+        u = scan_sweep(t)
         target = B_O3.face_point(u * (len(B_O3.lines) - 1))
         beam = pulse(t, b["ai_scan"] + 0.1, b["ai_build"] - 0.15, 0.15)
     elif b["ai_build"] <= t < b["ai_done"]:
@@ -1412,7 +1374,8 @@ def finish(blur=True, shutter=0.35):
         f = scene.frame_current + scene.frame_subframe
         base = state["frame"] if state["frame"] is not None else scene.frame_current
         a, b, _ = cam_segment(to_story((base - 1) / FPS))
-        t = min(max(to_story((f - 1) / FPS), a), b - 1e-3)   # never sample across a cut
+        t = to_story((f - 1) / FPS, near=(base - 1) / FPS)
+        t = min(max(t, a), b - 1e-3)   # never sample across a cut
         update(base, sub=True, ts=t)
 
     bpy.app.handlers.frame_change_pre.append(handler)
