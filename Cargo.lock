@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-analysis"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-arch",
  "nocompiler-core",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-api"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-analysis",
  "nocompiler-core",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-arch"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-core",
  "nocompiler-sleigh",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-asm"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-arch",
  "nocompiler-core",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-audit"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-cli"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "memmap2",
@@ -380,14 +380,14 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nocompiler-db"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-analysis",
  "nocompiler-arch",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-decomp"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-analysis",
  "nocompiler-api",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-diff"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-analysis",
  "nocompiler-arch",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-format"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-core",
  "nocompiler-types",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-frontend"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "libloading",
@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-ir"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-analysis",
  "nocompiler-arch",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-logic"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-negatives"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-proof"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "libc",
  "serde_json",
@@ -494,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-rel"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "nocompiler-analysis",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-rust-bench-tools"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "serde",
@@ -530,25 +530,25 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-rv"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-format",
 ]
 
 [[package]]
 name = "nocompiler-sla"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "nocompiler-sleigh",
 ]
 
 [[package]]
 name = "nocompiler-sleigh"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "nocompiler-typed"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "libc",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "nocompiler-types"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "num-bigint"

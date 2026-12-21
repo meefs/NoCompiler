@@ -1,5 +1,5 @@
 name = "nocompiler"
-version = "0.1.5"
+version = "0.1.6"
 defaultTargets = ["NoCompiler", "Tests", "LeanExamples"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
