@@ -56,3 +56,34 @@ return value in `a0`, return control flow and memory. The
 [multiply contract](requant.contract.md) and [division contract](rdpot.contract.md)
 give the source-domain and ABI details. Pass `--keep DIR` to retain the
 generated Lean theorem and the linked images for a run.
+
+## RoundingHalfSum
+
+[`RoundingHalfSum<int32_t>`](rhs.c) from the same `fixedpoint.h` averages two
+values with ties rounded away from zero. TFLite Micro uses it in the
+Newton-Raphson division helpers behind the fixed-point `tanh` and `logistic`.
+It was compiled with Clang 21.1.8 at `-O3` for `RV64IM_Zba_Zbb`
+and rewritten in assembly by an AI agent in Cursor.
+
+| Variant | Static instructions | SiFive U74 | SiFive P670 | SpacemiT X60 | XiangShan Nanhu |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Clang `-O3`](rhs_O3.s) | 8 | 7.04 | 7.03 | 7.01 | 7.03 |
+| [Parallel odd-bit correction](rhs_ai.s) | 7 | **4.04** | **4.03** | **4.01** | **4.03** |
+
+These cycles come from LLVM 21 `llvm-mca` with 100 iterations, not from the
+LLVM 23.1.6 driver above. Clang's code adds the sign and then corrects the
+shift rounding, so all seven instructions form one dependence chain. The
+rewrite shifts the sum right by one and adds one only when the sum is
+nonnegative and odd. After the add, `andi` and `srai 63` are independent,
+and `andn` combines them, so the critical path drops from seven to four.
+The [contract](rhs.contract.md) gives the source domain and ABI details.
+
+From this directory:
+
+```bash
+rhs=RoundingHalfSum
+nocompiler equiv prove "rhs_O3.s:$rhs" "rhs_ai.s:$rhs" --bv --prove --outs a0 --sext a0,a1
+```
+
+The checker accepts the rewrite. [`rhs_bad.s`](rhs_bad.s) drops the `andn`, so
+odd negative sums round toward zero, and the checker rejects it.
