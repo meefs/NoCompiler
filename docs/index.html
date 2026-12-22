@@ -354,32 +354,112 @@ body > section { position: relative; padding: 72px var(--gut); border-bottom: 1p
 .eye-svg.write .eye-tag { opacity: 1; transition: opacity .3s .3s; fill: var(--ink); }
 .stage.paused .eye-ticks { animation-play-state: paused; }
 
-/* ── Three points under a section head ── */
-.verification-flow { margin-top: 26px; }
-.verification-proof, .verification-code { min-width: 0; border: 1px solid var(--line2); background: #0b0b0a; }
-.verification-proofs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-.verification-links { display: block; width: 100%; height: 58px; color: var(--green); }
-.verification-links path { fill: none; stroke: currentColor; stroke-width: 1.25; vector-effect: non-scaling-stroke; }
-.verification-links .safety-link { stroke-dasharray: 4 3; }
-.verification-scope { display: none; }
-.verification-flow h3 {
-  padding: 7px 14px; border-bottom: 1px solid var(--line2); background: var(--panel2);
-  color: var(--ink); font: 500 12px/1.4 var(--mono);
+/* ── Formal verification: question on the left, visual proof obligation on the right ── */
+#verification .vf-rows { margin-top: 31px; border-block: 1px solid var(--line2); }
+#verification .vf-row {
+  display: grid; grid-template-columns: minmax(0,.80fr) minmax(0,1.4fr);
+  align-items: center; gap: clamp(24px,5vw,72px); min-height: 150px;
+  padding: 24px 0;
 }
-.verification-code-pair {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: stretch; gap: 12px 20px;
+#verification .vf-row + .vf-row { border-top: 1px solid var(--line2); }
+#verification .vf-question h3 {
+  color: var(--ink); font: 600 clamp(17px,1.5vw,22px)/1.3 var(--disp); letter-spacing: -.02em;
+  max-width: 32ch;
 }
-.verification-code pre, .verification-proof pre { color: var(--ink); font: 400 clamp(13px, 1.1vw, 15px)/1.55 var(--mono); }
-.verification-code pre { padding: 10px 14px; white-space: pre-wrap; }
-.verification-code del { color: var(--spot); }
-.verification-edit { align-self: center; display: grid; justify-items: center; gap: 4px; color: var(--spot); font: 600 17px/1.4 var(--mono); }
-.verification-edit svg { width: 34px; height: 30px; }
-.verification-edit span { font-size: 20px; line-height: 1; }
-.verification-edit .arrow-down { display: none; }
-.verification-proof pre { padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.verification-proof .lean-keyword { color: var(--spot); }
-.verification-proof .lean-proposition { color: var(--green); }
+#verification .vf-proof {
+  color: var(--dim); margin-top: 11px; font: 400 12px/1.5 var(--mono);
+}
+#verification .vf-proof strong { color: var(--green); font-weight: 500; }
+#verification .vf-figure { min-width: 0; }
+#verification .vf-node {
+  color: var(--text); text-align: center; background: var(--panel);
+  border: 1px solid var(--line2); padding: 10px 7px; min-width: 0;
+  font: 500 clamp(11px,1.05vw,14px)/1.35 var(--mono);
+}
+#verification .vf-optimized { color: var(--spot); background: #150f0e; border-color: #70443b; }
+#verification .vf-exact {
+  display: grid; grid-template-columns: minmax(0,1fr) 34px minmax(0,1.6fr) 34px minmax(0,1fr);
+  align-items: center; min-height: 100px;
+}
+#verification .vf-endpoint {
+  min-width: 0; text-align: center; font: 500 clamp(11px,1.15vw,15px)/1.35 var(--mono);
+  padding: 8px 0; color: var(--dim);
+}
+#verification .vf-endpoint.vf-same { color: var(--green); }
+#verification .vf-binaries { display: grid; gap: 10px; }
+#verification .vf-branch { height: 90px; position: relative; }
+#verification .vf-branch::before {
+  content: ''; position: absolute; left: 0; top: 50%; width: 50%; border-top: 1px solid var(--faint);
+}
+#verification .vf-branch::after {
+  content: ''; position: absolute; right: 0; left: 50%; top: 20%; bottom: 20%;
+  border: 1px solid var(--faint); border-right: 0;
+}
+#verification .vf-join { transform: scaleX(-1); }
+#verification .vf-join::before, #verification .vf-join::after { border-color: var(--green); opacity: .7; }
+#verification .vf-approx { padding: 18px 7px 6px; }
+#verification .vf-scale {
+  width: 100%; height: 68px; position: relative; padding: 0;
+}
+#verification .vf-scale::before {
+  content: ''; position: absolute; top: 32px; left: 0; width: 100%; height: 1px; background: var(--faint);
+}
+#verification .vf-limit {
+  position: absolute; top: 17px; bottom: 19px; left: 20%; right: 20%;
+  border-inline: 1px solid var(--green); background: #12251a;
+}
+#verification .vf-limit::before {
+  content: 'Permitted error'; position: absolute; left: 0; right: 0; bottom: calc(100% + 5px);
+  color: var(--green); font: 400 11px/1.2 var(--mono); text-align: center;
+}
+#verification .vf-point { position: absolute; top: 27px; left: var(--pos); width: 11px; height: 11px; transform: translateX(-50%); background: var(--ink); border: 2px solid var(--bg); border-radius: 50%; z-index: 1; }
+#verification .vf-point.vf-candidate { background: var(--spot); }
+#verification .vf-tick { position: absolute; top: 22px; bottom: 19px; left: var(--pos); border-left: 1px dashed var(--dim); }
+#verification .vf-label {
+  position: absolute; top: 55px; left: var(--pos); transform: translateX(-50%);
+  white-space: nowrap; font: 400 11px/1.3 var(--mono); color: var(--dim);
+}
+#verification .vf-bound { color: var(--green); }
+#verification .vf-dots { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 24px; margin-top: 15px; }
+#verification .vf-dot-label { display: flex; align-items: center; gap: 8px; font: 400 11px/1.4 var(--mono); color: var(--dim); }
+#verification .vf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
+#verification .vf-dot-red { background: var(--spot); }
+#verification .vf-memory { display: grid; justify-items: center; }
+#verification .vf-memory .vf-node { min-width: 42%; }
+#verification .vf-access { width: 100%; height: 30px; position: relative; }
+#verification .vf-access::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px solid var(--green); }
+#verification .vf-access::after {
+  content: ''; position: absolute; bottom: 3px; left: calc(50% - 3px); width: 7px; height: 7px;
+  border: solid var(--green); border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+#verification .vf-access span { position: absolute; top: 6px; left: calc(50% + 12px); font: 400 11px/1.5 var(--mono); color: var(--green); white-space: nowrap; }
+#verification .vf-map { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr) minmax(0,1fr); width: 100%; min-height: 43px; }
+#verification .vf-outside {
+  border: 1px solid var(--line2); display: grid; place-items: center;
+  color: #9a6c66; background: repeating-linear-gradient(135deg,#100d0c 0 5px,#1a1413 5px 6px);
+  font: 400 clamp(9px,1vw,12px)/1.3 var(--mono); text-align: center; padding: 5px 2px;
+}
+#verification .vf-range {
+  display: grid; place-items: center; text-align: center; padding: 6px; border: 1px solid #48745a;
+  color: var(--green); background: #122018; font: 500 clamp(10px,1.1vw,14px)/1.3 var(--mono);
+}
+#verification .vf-note { margin-top: 15px; color: var(--faint); font: 400 12px/1.6 var(--mono); }
+@media (max-width: 900px) {
+  #verification .vf-row { gap: 24px; grid-template-columns: minmax(0,.9fr) minmax(0,1.35fr); }
+  #verification .vf-exact { grid-template-columns: minmax(0,1fr) 22px minmax(0,1.5fr) 22px minmax(0,1fr); }
+}
+@media (max-width: 700px) {
+  #verification .vf-rows { margin-top: 24px; }
+  #verification .vf-row { grid-template-columns: minmax(0,1fr); padding: 22px 0; gap: 17px; }
+  #verification .vf-question h3 { max-width: 100%; font-size: 19px; }
+  #verification .vf-proof { margin-top: 7px; }
+  #verification .vf-exact { grid-template-columns: minmax(0,1fr) 18px minmax(0,1.5fr) 18px minmax(0,1fr); }
+  #verification .vf-binaries { gap: 10px; }
+  #verification .vf-node { padding: 9px 4px; }
+  #verification .vf-branch { height: 92px; }
+  #verification .vf-approx { padding-inline: 4px; }
+  #verification .vf-memory { padding-top: 2px; }
+}
 
 /* ── Close ── */
 .cta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 26px; }
@@ -491,14 +571,6 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--spot); outline-
   .pane-code .pane-buf { height: 170px; flex: none; }
 }
 @media (max-width: 620px) {
-  .verification-code-pair, .verification-proofs { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .verification-proofs { margin-top: 16px; }
-  .verification-links { display: none; }
-  .verification-scope { display: block; padding: 7px 14px 0; color: var(--green); font: 400 12px/1.4 var(--mono); }
-  .verification-edit { display: flex; justify-content: flex-start; gap: 8px; }
-  .verification-edit svg { width: 34px; height: 30px; }
-  .verification-edit .arrow-right { display: none; }
-  .verification-edit .arrow-down { display: inline; }
   .optimization-flow { gap: 8px; }
   .flow-action { column-gap: 12px; }
   .flow-agent svg { display: none; }
@@ -669,51 +741,62 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--spot); outline-
 
 <section id="verification">
   <h2 class="section-title">Formal Verification in Lean&nbsp;4</h2>
-  <p class="section-sub">How do we know the optimizations are correct? NoCompiler uses Lean&nbsp;4 to prove that the optimized code preserves the original behavior and is memory safe.</p>
-  <figure class="verification-flow" aria-label="Binary optimization and Lean 4 verification">
-    <div class="verification-code-pair">
-      <div class="verification-code">
-        <h3>Original assembly</h3>
-        <pre><code><del>mul  a0, a0, a0</del>
-andi a0, a0, 1
-ret</code></pre>
+  <p class="section-sub">How do we know an AI optimization is correct? NoCompiler answers these questions with mathematical proofs.</p>
+  <div class="vf-rows">
+    <article class="vf-row">
+      <div class="vf-question">
+        <h3>Does the optimized binary preserve the original behavior?</h3>
+        <p class="vf-proof"><strong>Functional equivalence</strong></p>
       </div>
-      <p class="verification-edit">
-        <svg aria-hidden="true" focusable="false"><use href="#flow-icon-ai-agent"></use></svg>
-        AI optimizes
-        <span class="arrow-right" aria-hidden="true">→</span><span class="arrow-down" aria-hidden="true">↓</span>
-      </p>
-      <div class="verification-code">
-        <h3>Optimized assembly</h3>
-        <pre><code>andi a0, a0, 1
-ret</code></pre>
+      <figure class="vf-figure vf-exact" aria-label="For any valid input, the original and optimized binary have the same observable behavior.">
+        <span class="vf-endpoint">Any valid<br>input</span>
+        <span class="vf-branch" aria-hidden="true"></span>
+        <div class="vf-binaries">
+          <span class="vf-node">Original binary</span>
+          <span class="vf-node vf-optimized">Optimized binary</span>
+        </div>
+        <span class="vf-branch vf-join" aria-hidden="true"></span>
+        <figcaption class="vf-endpoint vf-same">Same<br>behavior</figcaption>
+      </figure>
+    </article>
+    <article class="vf-row">
+      <div class="vf-question">
+        <h3>If approximation is allowed, is the error within the specified bound?</h3>
+        <p class="vf-proof"><strong>Approximate equivalence</strong> · optional</p>
       </div>
-    </div>
-    <svg class="verification-links" viewBox="0 0 1000 58" preserveAspectRatio="none" role="img" aria-label="Equivalence proves a relation between the original and optimized assembly. Memory safety checks the optimized assembly.">
-      <path d="M250 58V5 M245 11l5-6 5 6 M250 31H730V5 M725 11l5-6 5 6"/>
-      <path class="safety-link" d="M750 58V5"/>
-      <path d="M745 11l5-6 5 6"/>
-    </svg>
-    <div class="verification-proofs">
-      <div class="verification-proof">
-        <h3>Lean 4 · Functional equivalence</h3>
-        <p class="verification-scope">↑ Original and optimized assembly</p>
-        <pre aria-label="Excerpt from the Lean 4 proof"><code><span class="lean-keyword">theorem</span> parity_equiv :
-  <span class="lean-proposition">PartialEquiv</span> codeL DL eL codeR DR eR
-    … := <span class="lean-keyword">by</span>
-  nocompiler_equiv cert assuming [hg_low_bit]
-  …</code></pre>
+      <figure class="vf-figure vf-approx" aria-label="For a valid input, the optimized numerical result lies within plus or minus epsilon of the original result.">
+        <div class="vf-scale" aria-hidden="true">
+          <span class="vf-limit"></span>
+          <span class="vf-tick" style="--pos:50%"></span>
+          <span class="vf-point" style="--pos:50%"></span>
+          <span class="vf-point vf-candidate" style="--pos:69%"></span>
+          <span class="vf-label vf-bound" style="--pos:20%">&minus;&epsilon;</span>
+          <span class="vf-label" style="--pos:50%">0</span>
+          <span class="vf-label vf-bound" style="--pos:80%">+&epsilon;</span>
+        </div>
+        <figcaption class="vf-dots">
+          <span class="vf-dot-label"><span class="vf-dot"></span> Original result</span>
+          <span class="vf-dot-label"><span class="vf-dot vf-dot-red"></span> Optimized result</span>
+        </figcaption>
+      </figure>
+    </article>
+    <article class="vf-row">
+      <div class="vf-question">
+        <h3>Is the optimized binary memory safe?</h3>
+        <p class="vf-proof"><strong>Memory safety</strong></p>
       </div>
-      <div class="verification-proof">
-        <h3>Lean 4 · Memory safety goal</h3>
-        <p class="verification-scope">↑ Optimized assembly</p>
-        <pre aria-label="Illustrative memory-safety theorem"><code><span class="lean-keyword">theorem</span> optimized_meets_contract (T : TokEnv) :
-  <span class="lean-proposition">Meets</span> codeR DR eR T sig := <span class="lean-keyword">by</span>
-  nocompiler_safe fn
-  …</code></pre>
-      </div>
-    </div>
-  </figure>
+      <figure class="vf-figure vf-memory" aria-label="All reads and writes by the optimized binary are confined to permitted memory.">
+        <span class="vf-node vf-optimized">Optimized binary</span>
+        <div class="vf-access" aria-hidden="true"><span>Reads / writes</span></div>
+        <div class="vf-map">
+          <span class="vf-outside">Not allowed</span>
+          <span class="vf-range">Permitted memory</span>
+          <span class="vf-outside">Not allowed</span>
+        </div>
+      </figure>
+    </article>
+  </div>
+  <p class="vf-note">Guarantees hold under the stated specifications and assumptions.</p>
 </section>
 
 <section id="papers">
