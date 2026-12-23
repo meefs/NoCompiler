@@ -6,7 +6,15 @@ GStreamer is a library used to process audio and video. Its video conversion rou
 
 Normally a compiler translates source code into machine instructions that a CPU executes. Assembly is a human-readable representation of those instructions. NoCompiler lets an AI agent optimize those instructions directly and provides a way to formally verify the result. You can follow this exercise without knowing assembly or Lean beforehand.
 
-You will need a terminal, Git, and an AI coding agent that can read local files and run commands. By the end you will have asked the agent to produce an optimized assembly file, prepared a certificate through the agent, and checked the proof result.
+### How does NoCompiler prove that an optimization is correct?
+
+When making code faster, we need to establish that the original and optimized versions compute the same results. Suppose we optimize a loop that processes 100 numbers. If the results agree before processing any numbers, and we can prove that processing the next number preserves that agreement, then we know the results will agree after all 100 numbers have been processed.
+
+In NoCompiler, a **certificate** describes a proposed proof strategy: where to compare the two programs as they run, and which values should agree at those points. It is commonly stored in a `.rel` file. NoCompiler checks whether those claims hold for the actual instructions and generates an equivalence proof in Lean 4.
+
+The AI agent writes the optimized assembly, uses NoCompiler's automatic certificate inference or writes a certificate itself, and runs NoCompiler to establish the proof. You review the final proof result.
+
+You will need a terminal, Git, and an AI coding agent that can read local files and run commands.
 
 ## 1. Set up NoCompiler
 
@@ -53,7 +61,15 @@ Paste the following prompt into the agent. The agent will work with the assembly
 
 > Optimize the AArch64 function `video_chroma_up_h2_u8` in `benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s` using NoCompiler. Look for opportunities to reduce the instructions executed per loop iteration. Write your own candidate assembly in `chroma-candidate.s`, preserving memory behavior and fitting within the original 156-byte function. Use `nocompiler equiv prove` to verify functional equivalence. First try automatic certificate inference. Prepare and save a relational certificate as `chroma-candidate.rel` yourself if inference needs help, or save the inferred certificate if available. Check it with NoCompiler and revise it if necessary. Save the proof report and tell me whether the proof succeeded. Keep the original file intact and avoid adding input preconditions. Report the proof result, its assumptions, and the expected performance improvement using llvm-mca if available. See `docs/reference/cli.md` for the proof options.
 
-Let the agent run. It can inspect the original assembly, propose a rewrite, prepare the certificate, invoke NoCompiler, and refine its work based on the proof result. A certificate is a small file of hints about why two programs behave alike, especially at the start of each loop iteration. NoCompiler can infer these hints automatically, and the AI can write or adjust them when inference is insufficient. The agent handles this work, so you can focus on the result without writing Lean proofs or certificates by hand.
+Let the agent run. After a successful proof, look for these outputs.
+
+| Output | What it contains |
+| --- | --- |
+| `chroma-candidate.s` | The optimized assembly proposed by the AI |
+| `chroma-candidate.rel` (if saved) | The certificate relating intermediate states of the original and candidate |
+| Proof report | NoCompiler's verification result and the assumptions of the proof |
+
+If the proof fails, the agent can revise the candidate or certificate using the checker feedback. You can follow the exercise without writing Lean proofs or certificates by hand.
 
 Different agents may discover different optimizations. The next sections walk through the existing benchmark example so you have a reference to compare with the agent's output.
 
@@ -154,7 +170,23 @@ These are static estimates, in cycles per loop iteration. The Cortex-A78AE resou
 
 ## 6. From assembly to a shared library
 
-The original benchmark also proved equivalence against the actual linked AArch64 shared libraries, obtaining `RelCheck.deployed_equiv` and `RelCheck.in_place` at level L2. These theorems bind the checked code to the ELF files and establish that the loaded image is unchanged outside the selected region, subject to the reported loading hypotheses. The benchmark records identical output hashes for the original and optimized libraries, and passing GStreamer video tests (67/67).
+So far, we have compared the assembly of the original and optimized functions. To use the optimized code in GStreamer, we also need to incorporate it into the shared library that an application loads (a `.so` file on Linux).
+
+NoCompiler defines guarantee levels according to what the proof covers.
+
+| Guarantee level | What is established |
+| --- | --- |
+| L1 | The two sets of machine instructions checked for a function are equivalent, as in the exercise above. |
+| L2 | In addition, those machine instructions are bound to the actual ELF files (the format Linux uses for executables and shared libraries). |
+
+The GStreamer benchmark compares the original and optimized shared libraries directly and proves two theorems.
+
+- `RelCheck.deployed_equiv` (L2) establishes functional equivalence of the selected function, bound to the actual machine instructions in both library files, under the loading assumptions.
+- `RelCheck.in_place` establishes that the code, data and access permissions delivered into memory outside the optimized region are unchanged.
+
+L2 is a function-level guarantee. It assumes the shared libraries are loaded as specified. Higher guarantee levels address the behavior of the complete program from launch to exit. See [NoCompiler's guarantee levels](../docs/deployment.md#1-guarantee-levels) for details.
+
+The benchmark also ran video conversions with both libraries and obtained matching output hashes (values calculated from the output for comparison). All 67 GStreamer video tests passed.
 
 The [GStreamer benchmark report](../benchmarks/optimization/gstreamer/README.md) documents the pinned build, shared-library proof results, assumptions and differential tests. The assembly exercise above can be followed independently of that build.
 
