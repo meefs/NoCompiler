@@ -1,25 +1,38 @@
 # チュートリアル 1：NoCompiler で GStreamer を最適化する
 
-GStreamer の映像ライブラリを題材に、実際の AArch64 アセンブリを読み、色差成分のアップサンプリング処理を最適化し、NoCompiler を使って Lean 4 で機能的等価性を証明します。
+GStreamer の映像ライブラリを題材に、AI コーディングエージェントに AArch64 のコンパイラ生成コードの最適化を依頼します。提案された候補を確認し、NoCompiler を使って Lean 4 で機能的等価性を証明します。
 
 ## 1. NoCompiler を準備する
 
-リポジトリのルートで以下のコマンドを実行します。Rust、Lean 4（Lake を含む）、AArch64 アセンブリに対応した Clang が必要です。[インストール手順](../README.md#1-install)も参照してください。
+公式インストーラーを使って NoCompiler をインストールします。CLI と Lean 4 プロジェクトがセットアップされます。また、AArch64 アセンブリに対応した Clang と `ld.lld` が PATH に必要です。
 
 ```sh
-cargo build --release -p nocompiler-cli
-export PATH="$PWD/target/release:$PATH"
-(cd lean && lake build NoCompiler)
+curl -fsSL https://nocompiler.dev/install.sh | sh
+```
+
+インストーラーから PATH の設定が案内された場合は、その指示に従ってください。他のインストール方法は [README のインストール手順](../README.md#1-install)を参照してください。
+
+NoCompiler のリポジトリをチェックアウトし、そのルートでベンチマークのパスを設定します。
+
+```sh
 export GST_BENCH="$PWD/benchmarks/optimization/gstreamer"
 ```
 
 ベンチマークには元のアセンブリ、最適化後のアセンブリ、証明用の certificate が収録されています。GStreamer 自体をビルドせずに演習を始められます。
 
-## 2. 元のコードを理解する
+## 2. AI に GStreamer の最適化を依頼する
 
 `video_chroma_up_h2_u8` は AYUV 映像の 8 ビット色差成分を水平方向にアップサンプリングする関数です。NV12/YUY2 → RGB の変換経路で実行されます。ベンチマークの QEMU トレースでは、この処理で実行された translation block の約 7% を占めています。
 
-[元のアセンブリ](../benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s)を開きます。
+NoCompiler のリポジトリで普段使っている AI コーディングエージェントを起動し、例えば次のように依頼してみましょう。
+
+> NoCompiler を使って、`benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s` の AArch64 関数 `video_chroma_up_h2_u8` を最適化してください。ループ一反復あたりの実行命令数を削減できる箇所を探し、元のメモリ動作を保ち、156 バイト以内に収まるように独自の候補を `chroma-candidate.s` に書いてください。`nocompiler equiv prove` を使って機能的等価性を証明し、必要に応じて relational certificate を作成してください。元のファイルはそのままにし、入力事前条件は追加しないでください。証明結果とその仮定、可能であれば llvm-mca による性能改善の推定値を報告してください。証明オプションについては `docs/reference/cli.md` を参照してください。
+
+AI は元のアセンブリを分析し、最適化候補を提案して、NoCompiler を実行できます。証明結果に応じて候補を修正することもできます。好きなモデルで試してみましょう。モデルによって異なる最適化が見つかるかもしれません。
+
+## 3. 提案された最適化候補を見てみる
+
+ここでは GStreamer ベンチマークに収録されている候補を一例として紹介します。[元のアセンブリ](../benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s)を開いて、どのような最適化ができるか見てみましょう。
 
 隣接する二つのサンプル `a` と `b` から、次の二つの補間値を計算します。
 
@@ -41,9 +54,7 @@ lsr w15, w15, #2
 lsr w11, w11, #2
 ```
 
-## 3. 最適化候補を書く
-
-二つの式には共通する `a + b + 2` が含まれています。一度求めて再利用します。
+この例で提案された最適化は、二つの式に共通する `a + b + 2` を一度求めて再利用するものです。
 
 ```text
 t     = a + b + 2
@@ -86,7 +97,7 @@ cut L video_chroma_up_h2_u8+0x1c R video_chroma_up_h2_u8+0x1c
 
 `L` は元のコード、`R` は最適化候補を表します。両者の `x9` は同じシンボリックなインデックス `j` を持ちます。certificate 全体では、ループをまたいで必要な他のレジスタも対応づけ、ループ先頭で一致する必要がない一時レジスタを `free` と指定します。`zone 0` を指定しており、追加の入力事前条件はありません。
 
-二つのアセンブリに対して証明を実行します。
+AI に、生成した候補と certificate を使って証明を実行してもらいましょう。ベンチマークの候補については、次のコマンドでも証明を再現できます。
 
 ```sh
 nocompiler equiv prove \
@@ -96,7 +107,7 @@ nocompiler equiv prove \
   --cert "$GST_BENCH/certs/chroma_up_h2_u8.rel"
 ```
 
-certificate は不変条件の候補を与えます。NoCompiler はループへの進入経路、対応する反復、終了経路を検査し、Lean の証明を生成します。`proved` と終了コード 0 を確認してください。得られる定理は、報告された観測条件の下での部分等価性です。両者の実行が終了するとき、観測対象となる結果とメモリが一致することを示します。証明の正確な保証範囲は、レポートの定理と仮定から確認できます。
+certificate は不変条件の候補を与えます。NoCompiler はループへの進入経路、対応する反復、終了経路を検査し、Lean の証明を生成します。`proved` と終了コード 0 を確認してください。得られる定理は、報告された観測条件の下での部分等価性です。両者の実行が終了するとき、観測対象となる結果とメモリが一致することを示します。証明の正確な保証範囲は、レポートの定理と仮定から確認できます。証明に失敗した場合は、checker の出力を AI に渡して、候補や certificate を修正し、再度証明するよう依頼してみましょう。
 
 ## 5. 最適化の効果を評価する
 

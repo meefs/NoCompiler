@@ -1,25 +1,38 @@
 # Tutorial 1: Optimizing GStreamer with NoCompiler
 
-This tutorial walks through a real AArch64 optimization of GStreamer's video library. You will inspect compiler-generated assembly, simplify a chroma upsampling loop, and use NoCompiler to prove functional equivalence in Lean 4.
+This tutorial walks through a real AArch64 optimization of GStreamer's video library. You will ask an AI coding agent to optimize compiler-generated machine code, review its proposed rewrite, and use NoCompiler to prove functional equivalence in Lean 4.
 
 ## 1. Set up NoCompiler
 
-Run the commands from the repository root. You need Rust, Lean 4 (with Lake), and Clang with AArch64 assembly support. See the [installation instructions](../README.md#1-install).
+Install NoCompiler using the official installer. It installs the CLI and sets up the Lean 4 project. You also need Clang with AArch64 assembly support and `ld.lld` on your PATH.
 
 ```sh
-cargo build --release -p nocompiler-cli
-export PATH="$PWD/target/release:$PATH"
-(cd lean && lake build NoCompiler)
+curl -fsSL https://nocompiler.dev/install.sh | sh
+```
+
+Follow any PATH setup instructions printed by the installer. For alternative installation methods, see the [installation instructions](../README.md#1-install).
+
+From the root of your NoCompiler repository checkout, set the benchmark path:
+
+```sh
 export GST_BENCH="$PWD/benchmarks/optimization/gstreamer"
 ```
 
 The benchmark includes the original assembly, optimized assembly, and proof certificate. You can start with these files without building GStreamer.
 
-## 2. Understand the original code
+## 2. Ask an AI agent to optimize GStreamer
 
 The function `video_chroma_up_h2_u8` horizontally upsamples 8-bit chroma samples in AYUV video. It runs on the NV12/YUY2 → RGB conversion path. The benchmark's QEMU trace attributed about 7% of executed translation blocks to this function on that workload.
 
-Open the [original assembly](../benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s).
+Open your preferred AI coding agent in the NoCompiler repository and try the following prompt.
+
+> Optimize the AArch64 function `video_chroma_up_h2_u8` in `benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s` using NoCompiler. Look for opportunities to reduce the instructions executed per loop iteration. Write your own candidate assembly in `chroma-candidate.s`, preserving memory behavior and fitting within the original 156-byte function. Use `nocompiler equiv prove` to verify functional equivalence, creating a relational certificate if necessary. Keep the original file intact and avoid adding input preconditions. Report the proof result, its assumptions, and the expected performance improvement using llvm-mca if available. See `docs/reference/cli.md` for the proof options.
+
+The agent can inspect the original assembly, propose a rewrite, invoke NoCompiler, and refine its candidate based on the proof result. Try this with a model of your choice. Different agents may discover different optimizations.
+
+## 3. Review an example candidate
+
+Here is an example from the GStreamer benchmark. Open the [original assembly](../benchmarks/optimization/gstreamer/orig/video_chroma_up_h2_u8.s) to follow the reasoning.
 
 For two neighboring samples `a` and `b`, it computes the two interpolated values:
 
@@ -41,9 +54,7 @@ lsr w15, w15, #2
 lsr w11, w11, #2
 ```
 
-## 3. Write an optimized candidate
-
-Both expressions contain `a + b + 2`. Compute it once and reuse it:
+The optimization proposed in this example shares `a + b + 2` between the two expressions:
 
 ```text
 t     = a + b + 2
@@ -86,7 +97,7 @@ cut L video_chroma_up_h2_u8+0x1c R video_chroma_up_h2_u8+0x1c
 
 `L` and `R` refer to the original and candidate. Both sides use the same symbolic index `j` in `x9`. The complete certificate relates the other loop-carried registers and marks temporary registers as `free` where their values need not agree at the cut. It sets `zone 0` and introduces no extra input preconditions.
 
-Run the proof on the assembly pair:
+Ask the agent to run the proof against its own candidate and certificate. You can also reproduce the proof of the benchmark example directly:
 
 ```sh
 nocompiler equiv prove \
@@ -96,7 +107,7 @@ nocompiler equiv prove \
   --cert "$GST_BENCH/certs/chroma_up_h2_u8.rel"
 ```
 
-The certificate supplies candidate invariants. NoCompiler checks the entry paths, corresponding loop iterations and exit paths, and generates a Lean proof. Look for `proved` and exit code 0. The resulting theorem is partial equivalence under the reported observation contract: the two terminating runs agree on the observed results and memory. Read the theorem and hypotheses in the report for the precise guarantee.
+The certificate supplies candidate invariants. NoCompiler checks the entry paths, corresponding loop iterations and exit paths, and generates a Lean proof. Look for `proved` and exit code 0. The resulting theorem is partial equivalence under the reported observation contract: the two terminating runs agree on the observed results and memory. Read the theorem and hypotheses in the report for the precise guarantee. If the agent’s proof fails, give it the checker output and ask it to revise the candidate or certificate and rerun the proof.
 
 ## 5. Evaluate the optimization
 
