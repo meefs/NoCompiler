@@ -177,14 +177,14 @@ NoCompiler defines guarantee levels according to what the proof covers.
 | Guarantee level | What is established |
 | --- | --- |
 | L1 | The two sets of machine instructions checked for a function are equivalent, as in the exercise above. |
-| L2 | In addition, those machine instructions are bound to the actual ELF files (the format Linux uses for executables and shared libraries). |
+| L2 | In addition, the verified instructions match the instructions that the actual ELF files (the format Linux uses for executables and shared libraries) deliver at their link-time memory addresses. |
 
 The GStreamer benchmark compares the original and optimized shared libraries directly and proves two theorems.
 
-- `RelCheck.deployed_equiv` (L2) establishes functional equivalence of the selected function, bound to the actual machine instructions in both library files, under the loading assumptions.
+- `RelCheck.deployed_equiv` (L2) binds the verified instructions to the ELF images at their link-time addresses and establishes functional equivalence of the selected function under the assumption that those instructions are loaded and executable.
 - `RelCheck.in_place` establishes that the code, data and access permissions delivered into memory outside the optimized region are unchanged.
 
-L2 is a function-level guarantee. It assumes the shared libraries are loaded as specified. Higher guarantee levels address the behavior of the complete program from launch to exit. See [NoCompiler's guarantee levels](../docs/deployment.md#1-guarantee-levels) for details.
+L2 is a function-level guarantee. For these shared libraries the proof assumes that loading and relocation leave the verified instructions present and executable at their link-time addresses. Higher guarantee levels address the behavior of the complete program from launch to exit. See [NoCompiler's guarantee levels](../docs/deployment.md#1-guarantee-levels) for details.
 
 The benchmark also ran video conversions with both libraries and obtained matching output hashes (values calculated from the output for comparison). All 67 GStreamer video tests passed.
 
