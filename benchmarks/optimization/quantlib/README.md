@@ -13,6 +13,7 @@ shared library and PIC archive from one CMake build. It applies all six
 edits together and checks the entire symbols in both artifacts. The
 inverse CDF is an additional entry point with a separate PIC instruction
 schedule. The estimates below are for the bare-metal experiment.
+See the [QEMU pricing measurements](linux/pricing.md) for end-to-end results.
 
 ## Estimated cycles per isolated block
 
