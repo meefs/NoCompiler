@@ -40,4 +40,41 @@ def stencil (fn : FunctionBody) : Bool :=
 
 example : draw sobol.fnL && draw sobol.fnR := by native_decide
 example : stencil apply.fnL && stencil apply.fnR := by native_decide
+
+-- Solve an upper bidiagonal system with diagonal and superdiagonal one.
+-- RHS [2,2,2,1] yields four ones and two visits to the edited loop.
+def solveFour (fn : FunctionBody) : Bool :=
+  let one : W := 0x3ff0000000000000
+  let two : W := 0x4000000000000000
+  let m := memory.write64 0x1050 0x1100 |>.write64 0x1108 0x1200 |>.write64 0x1200 4
+    |>.write64 0x1028 0x1500 |>.write64 0x1030 0x1600 |>.write64 0x1038 0x1700
+    |>.write64 0x1040 0x1800
+    |>.write64 0x1600 one |>.write64 0x1608 one |>.write64 0x1610 one |>.write64 0x1618 one
+    |>.write64 0x1700 one |>.write64 0x1708 one |>.write64 0x1710 one
+    |>.write64 0x2000 0x2100 |>.write64 0x2008 4
+    |>.write64 0x2100 two |>.write64 0x2108 two |>.write64 0x2110 two |>.write64 0x2118 one
+  let s := (entry.setMem m).writeReg64 (.gpr 0) 0x1000
+    |>.writeReg64 (.gpr 1) 0x2000 |>.writeReg64 (.gpr 8) 0x3000 |>.writeVReg64 0 one
+  let env : Environment := ⟨0x10000, fun _ w => w, fun t =>
+    if t.regs.read 0 == 32 then some (t.writeReg64 (.gpr 0) 0x4000) else none⟩
+  match execute env fn 400 s with
+  | some t => t.pc == 0x9000 && t.mem.read64 0x3000 == 0x4000 && t.mem.read64 0x3008 == 4 &&
+      (List.range 4).all fun i => t.mem.read64 (0x4000 + BitVec.ofNat 64 (8*i)) == one
+  | none => false
+
+-- The unresolved ADRP/ADD pair points to the base page in this test.
+-- Adjacent words 1 and 2 select different entries from mag01.
+def refresh (fn : FunctionBody) : Bool :=
+  let magic : W := 0x9908b0df
+  let m := memory.write64 0x10008 magic |>.write64 0x1008 1 |>.write64 0x1010 2
+    |>.write64 (0x1000 + 4992) 624
+  let s := (entry.setMem m).writeReg64 (.gpr 0) 0x1000
+  let env : Environment := ⟨0x10000, fun _ w => w, fun _ => none⟩
+  match execute env fn 10000 s with
+  | some t => t.pc == 0x9000 && t.mem.read64 0x1000 == magic && t.mem.read64 0x1008 == 1 &&
+      t.mem.read64 (0x1000 + 4992) == 0
+  | none => false
+
+example : solveFour solve.fnL && solveFour solve.fnR := by native_decide
+example : refresh twist.fnL && refresh twist.fnR := by native_decide
 end Smoke

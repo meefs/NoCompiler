@@ -4,7 +4,7 @@ open Arm64 NoCompiler.ISA.AArch64
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 8000
 
-/- Exact composition for the two QuantLib edits. The appended instances
+/- Exact composition for the QuantLib edits. The appended instances
    supply the instruction words for the entire original and patched symbols. -/
 namespace QuantLib
 
@@ -179,6 +179,57 @@ theorem grid (s : State) : block gridL s = block gridR s := by
     by_cases h : i = 0#5 <;> by_cases g : i = 1#5 <;> by_cases k : i = 2#5 <;> simp [h,g,k]
   all_goals rfl
 
+-- Thomas back substitution. The two additions consume the old index before
+-- SUBS updates it. A NOP preserves the size and branch target of the loop.
+def plus (d b i : R) (k : Nat) :=
+  Instr.addSubShift .W64 .ADD (.gpr d) (.gpr b) (.gpr i) .LSL k
+def decIndex := Instr.addSubImm .W64 .SUBS (.gpr 9) (.gpr 9) 1 false
+def scale := Instr.bitfield .W64 .UBFM (.gpr 10) (.gpr 9) 61 60
+def backL := [scale, decIndex, plus 11 8 10 0, plus 10 19 10 0]
+def backR := [plus 10 19 9 3, plus 11 8 9 3, Instr.nop, decIndex]
+
+theorem back (s : State) : block backL s = block backR s := by
+  unfold backL backR
+  simp only [fun xs u => pureStep scale xs u (by intro; rfl),
+    fun xs u => pureStep decIndex xs u (by intro; rfl),
+    fun xs u => pureStep .nop xs u (by intro; rfl),
+    fun d b i k xs u => pureStep (plus d b i k) xs u (by intro; rfl), block_nil]
+  simp (config := { decide := true }) only [next, scale, decIndex, plus, exec, execInstWithSvc,
+    execBitfield, execAddSubImm, execAddSubShift, State.advancePC, State.writeReg64,
+    State.writeReg, State.readReg, State.readReg64, State.setPState, RegFile.read, RegFile.write,
+    evalAddSub, shiftVal, shift64, shiftEq, ↓reduceIte]
+  apply congrArg some
+  apply State.ext
+  case regs =>
+    apply RegFile.ext
+    funext i
+    by_cases h : i = 10#5 <;> by_cases g : i = 9#5 <;> simp [h,g]
+  all_goals rfl
+
+-- Two independent mag01 lookups can start before the merge of MT words.
+def maskLow (r : R) := Instr.logicalImm .W64 .AND (.gpr 13) (.gpr r) 0x7ffffffe
+def merge (d r : R) := Instr.logicalShift .W64 .ORR (.gpr d) (.gpr 13) (.gpr r) .LSL 0
+def mag (r : R) := ld r (ix 8 r 3)
+def pairL := [maskLow 13, merge 11 11, maskLow 10, mag 14, merge 13 18, mag 16]
+def pairR := [mag 14, maskLow 13, mag 16, merge 11 11, maskLow 10, merge 13 18]
+
+theorem pair (s : State) : block pairL s = block pairR s := by
+  unfold pairL pairR mag
+  simp only [fun r xs u => readX r (ix 8 r 3) xs u (by rfl) (by rfl),
+    fun r xs u => pureStep (maskLow r) xs u (by intro; rfl),
+    fun d r xs u => pureStep (merge d r) xs u (by intro; rfl), joint, block_nil]
+  simp (config := { decide := true }) only [next, maskLow, merge, exec, execInstWithSvc,
+    execLogicalImm, execLogicalShift, State.advancePC, State.writeReg64, State.writeReg,
+    State.readReg, State.readReg64, ea, evalAddrMode, ix, extendVal,
+    RegFile.read, RegFile.write, evalLogical, shiftVal, ↓reduceIte]
+  refine gateEq rfl ?_
+  apply State.ext
+  case regs =>
+    apply RegFile.ext
+    funext i
+    by_cases h : i = 14#5 <;> by_cases g : i = 16#5 <;> simp [h,g]
+  all_goals rfl
+
 /- A whole symbol is split at the two boundaries of the straight-line edit.
    Only the unchanged instructions may require linker fixups. -/
 abbrev Binary := Array (BitVec 32)
@@ -196,7 +247,7 @@ structure Environment where
   relocate : Nat → BitVec 32 → BitVec 32
   call : State → Option State
 
-/-- Allow the immediate fields used by this pair of objects to vary.
+/-- Allow the immediate fields used by these objects to vary.
     The resolver is common and leaves non-relocated sites alone in a link.
     No resolver can redirect an internal branch or change its opcode. -/
 def resolve (env : Environment) (j : Nat) (word : BitVec 32) : Option Instr := do

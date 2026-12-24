@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 nc=${NOCOMPILER:-"$here/../../../target/release/nocompiler"}
 out=${1:?usage: run.sh OUT [OBJECT_DIR]}
 mkdir -p "$out"
-for name in sobol apply; do
+for name in sobol apply solve twist; do
     for variant in gcc clang opt; do
         base="$name.$variant"
         src="$here/$base.s"
@@ -21,6 +21,12 @@ for name in sobol apply; do
                 > "$out/$base.$cpu.txt"
             printf '%s %s ' "$base" "$cpu"
             grep 'Total Cycles:' "$out/$base.$cpu.txt"
+            if [[ $name == solve || $name == twist ]]; then
+                llvm-mca -mtriple=aarch64 -mcpu="$cpu" -iterations=1000 < "$src" \
+                    > "$out/$base.$cpu.1000.txt"
+                printf "%s %s 1000 iterations " "$base" "$cpu"
+                grep "Total Cycles:" "$out/$base.$cpu.1000.txt"
+            fi
         done
     done
     "$nc" equiv prove "$out/$name.clang.elf:kernel" "$out/$name.opt.elf:kernel" \

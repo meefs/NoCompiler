@@ -11,6 +11,10 @@ WINDOWS = {
     "sobol": ("sobolrsg", "_ZNK8QuantLib8SobolRsg17nextInt32SequenceEv", 0x150, 0x4C),
     "apply": ("triplebandlinearop", "_ZNK8QuantLib18TripleBandLinearOp5applyERKNS_5ArrayE",
               0xB8, 0x1C4),
+    "solve": ("triplebandlinearop", "_ZNK8QuantLib18TripleBandLinearOp15solve_splittingERKNS_5ArrayEdd",
+              0x460, 0xA1C),
+    "twist": ("mt19937uniformrng", "_ZNK8QuantLib25MersenneTwisterUniformRng5twistEv",
+              0x10, 0x28),
 }
 
 
@@ -45,6 +49,13 @@ def locate(data, symbol, offset, expected):
     return section["sh_offset"] + start
 
 
+def patched_path(out, name):
+    # Keep the two independent edits to triplebandlinearop.o separate.
+    stem = WINDOWS[name][0]
+    suffix = "-solve" if name == "solve" else ""
+    return out / f"{stem}{suffix}-patched.o"
+
+
 def bind(name, out, objects):
     stem, symbol, clang_offset, gcc_offset = WINDOWS[name]
     for compiler, offset in (("gcc", gcc_offset), ("clang", clang_offset)):
@@ -58,7 +69,7 @@ def bind(name, out, objects):
                 raise ValueError("patch changes window size")
             patched = data[:pos] + replacement + data[pos + len(original):]
             locate(patched, symbol, offset, replacement)
-            (out / f"{stem}-patched.o").write_bytes(patched)
+            patched_path(out, name).write_bytes(patched)
 
 
 if __name__ == "__main__":

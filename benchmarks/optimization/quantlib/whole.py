@@ -7,7 +7,7 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
-from bind import WINDOWS, body, locate
+from bind import WINDOWS, body, locate, patched_path
 
 
 def extract(data, symbol):
@@ -31,14 +31,21 @@ def extract(data, symbol):
 def instance(name, out, objects):
     stem, symbol, offset, _ = WINDOWS[name]
     old = (objects / f"{stem}-clang.o").read_bytes()
-    new = (out / f"{stem}-patched.o").read_bytes()
+    new = patched_path(out, name).read_bytes()
     original = body(out / f"{name}.clang.elf")
     replacement = body(out / f"{name}.opt.elf")
     pos = locate(old, symbol, offset, original)
     if len(original) != len(replacement) or new != old[:pos] + replacement + old[pos + len(original):]:
         raise ValueError("unexpected object difference")
-    start, length = offset // 4, len(original) // 4
-    proof = "lookup" if name == "sobol" else "grid"
+    # The CLI and MCA use complete loop bodies. For composition, decode
+    # only the changed instructions and prove equality of both surroundings.
+    proof, skip, length = {
+        "sobol": ("lookup", 0, 6),
+        "apply": ("grid", 0, 15),
+        "solve": ("back", 0, 4),
+        "twist": ("pair", 10, 6),
+    }[name]
+    start = offset // 4 + skip
     lines = [f"namespace {name}"]
     for side, data in (("L", old), ("R", new)):
         code = extract(data, symbol)

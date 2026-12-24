@@ -1,6 +1,6 @@
 # QuantLib on AArch64
 
-Two fixed-size rewrites of Clang 15.0.7 `-O3` code from QuantLib
+Four fixed-size rewrites of Clang 15.0.7 `-O3` code from QuantLib
 [`c7690e5a`](https://github.com/lballabio/QuantLib/tree/c7690e5a88017fce0ce806832256fcab92e676c3).
 GCC 15.2.1 `-O3` supplies a second performance baseline. Both compilers
 built the original C++ translation units for `aarch64-none-elf` with
@@ -8,7 +8,7 @@ Boost 1.74 headers and the default QuantLib configuration.
 
 ## Estimated cycles per isolated block
 
-LLVM 15.0.7 `llvm-mca -iterations=1`, including the padding NOP and
+LLVM 15.0.7 `llvm-mca -iterations=1`, including padding NOPs and
 excluding the proof harness return. Each cell gives **GCC / Clang / edited Clang**.
 The GCC blocks perform comparable work with different register allocations
 and loop control. Only the two Clang versions are compared in Lean.
@@ -18,9 +18,45 @@ and loop control. Only the two Clang versions are compared in Lean.
 | Sobol direction row | 11 / 11 / 8 | 11 / 12 / 10 | 11 / 13 / 11 |
 | Three-band grid point | 22 / 22 / 20 | 40 / 40 / 39 | 28 / 28 / 28 |
 
-These estimates include pipeline fill and drain. They do not measure
-steady-state loop throughput, cache behavior, or application speedup.
-No pricing workload was profiled.
+These estimates include pipeline fill and drain. No pricing workload was
+profiled and these numbers are not hardware measurements.
+
+### Repeated loop bodies
+
+For the two new loops, each entry below is the total cycle estimate for
+**1 / 1000** iterations, in that order. The loop-closing branch is excluded
+on both compilers. Repetition here is an llvm-mca experiment. It does not
+simulate cache misses, actual trip counts or a whole pricing workload.
+
+| Loop | Version | Cortex-A55 | Cortex-A53 | Cortex-A78 |
+| --- | --- | ---: | ---: | ---: |
+| Thomas back substitution | GCC | 12 / 11001 | 20 / 19001 | 19 / 9010 |
+| | Clang | 15 / 14001 | 25 / 22003 | 21 / 3018 |
+| | Edited Clang | 14 / 13001 | 24 / 20004 | 21 / 3018 |
+| MT19937 first loop | GCC | 29 / 26003 | 55 / 51004 | 41 / 8036 |
+| | Clang | 21 / 19002 | 24 / 20004 | 21 / 9015 |
+| | Edited Clang | 21 / 19002 | 24 / 20004 | 19 / 9013 |
+
+### TripleBandLinearOp::solve_splitting
+
+The [Thomas solver](https://github.com/lballabio/QuantLib/blob/c7690e5a88017fce0ce806832256fcab92e676c3/ql/methods/finitedifferences/operators/triplebandlinearop.cpp)
+uses contiguous storage for direction zero. [The rewrite](solve.opt.s)
+forms both addresses from the old index with shifted adds, then decrements
+the index. A NOP keeps the loop size fixed. The FP operations and the
+load/store order are unchanged. The model estimates 7.1% fewer cycles on
+A55 and 9.1% fewer on A53 over 1000 repetitions. GCC still leads on
+both cores. GCC carries a result in a register while Clang reloads it,
+so the A78 repeated-body model misses a memory dependency when assuming
+no aliasing. The indirect-index path and forward sweep are unchanged.
+
+### MersenneTwisterUniformRng::twist
+
+The [first MT19937 loop](https://github.com/lballabio/QuantLib/blob/c7690e5a88017fce0ce806832256fcab92e676c3/ql/math/randomnumbers/mt19937uniformrng.cpp)
+updates two words per compiled loop iteration. [The edit](twist.opt.s)
+issues both indexed loads from `mag01` earlier, overlapping them with the
+mask and merge operations. On A78 the two-cycle latency reduction for one
+body remains just two cycles over 1000 repetitions. There is no meaningful
+estimated throughput improvement. The second loop and final word are unchanged.
 
 ### SobolRsg::nextInt32Sequence
 
@@ -54,8 +90,8 @@ work=$(mktemp -d)
 bash "$bench/run.sh" "$work/replay"
 ```
 
-The checked-in assembly suffices for this run. To also check the four
-baseline byte ranges against QuantLib and prove equivalence of both whole Clang functions,
+The checked-in assembly suffices for this run. To also check all eight
+baseline byte ranges and prove equivalence of all four Clang functions,
 install Python's `pyelftools` and set `BOOST_INCLUDE` to the parent of
 `boost/` and `XPACK_ROOT` to the xPack AArch64 bare-metal GCC 15.2.1-1.1
 directory containing `bin/`.
@@ -71,6 +107,8 @@ bash "$bench/run.sh" "$work/bound" "$work/objects"
 | --- | --- | --- |
 | Sobol | +0x150, 24 bytes | +0x4c, 28 bytes |
 | Apply | +0xb8, 60 bytes | +0x1c4, 64 bytes |
+| Solve | +0x460, 32 bytes | +0xa1c, 20 bytes |
+| Twist | +0x10, 88 bytes | +0x28, 72 bytes |
 
 Offsets are relative to the named function. Keep the compiler versions
 fixed. Different builds can change instruction selection and layout.
@@ -79,13 +117,21 @@ fixed. Different builds can change instruction selection and layout.
 
 With `OBJECT_DIR` (the second invocation above), the script writes patched
 objects and checks the generated `$work/bound/QuantLib.lean` using Lean.
-The two theorems cover **normal returns** in the benchmark's AArch64
+The four theorems cover **normal returns** in the benchmark's AArch64
 function model. The cycle estimates above still describe only the edits.
 
 | Theorem | Complete Clang symbol | Edited instructions |
 | --- | ---: | ---: |
 | `QuantLib.sobol.whole` | 262 instructions (1048 bytes) | 6 |
 | `QuantLib.apply.whole` | 223 instructions (892 bytes) | 15 |
+| `QuantLib.solve.whole` | 724 instructions (2896 bytes) | 4 |
+| `QuantLib.twist.whole` | 65 instructions (260 bytes) | 6 |
+
+Solve and Apply share a translation unit. Each is verified independently
+against the original. Their outputs are `triplebandlinearop-solve-patched.o`
+and `triplebandlinearop-patched.o` respectively. For Solve the edit starts
+at the first instruction of the timed body. For Twist it starts ten
+instructions into the timed body.
 
 For every common initial state, environment and execution budget, the
 original and patched symbols return the same `Option Arm64.State`.
@@ -115,6 +161,9 @@ proof proceeds as follows.
 4. [Smoke.lean.in](Smoke.lean.in) also executes both versions on concrete
    inputs. A two-dimensional draw checks the updated counter and XORs.
    A two-point stencil checks allocation, both stores and the return PC.
+   A four-point upper bidiagonal system checks two back-substitution
+   iterations and all four outputs. A full MT refresh checks the first
+   two generated words and the reset index.
 
 The environment supplies the same base address, immediate fixups for
 ADRP, ADD and BL, and deterministic external call behavior on each side.
@@ -139,7 +188,7 @@ The translation units contain unresolved relocations. The separate
 [byte check](bind.py) matches each baseline, checks for relocation
 offsets inside the slice and copies just the replacement bytes without
 the harness return into `*-patched.o`. This step is outside Lean.
-The standalone CLI proofs cover only the two blocks. The whole-symbol
+The standalone CLI proofs cover only the isolated blocks. The whole-symbol
 proofs above run separately when the objects are supplied.
 
 The assembly excerpts and adaptations are covered by the
