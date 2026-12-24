@@ -14,6 +14,7 @@ edits together and checks the entire symbols in both artifacts. The
 inverse CDF is an additional entry point with a separate PIC instruction
 schedule. The estimates below are for the bare-metal experiment.
 See the [QEMU pricing measurements](linux/pricing.md) for end-to-end results.
+The [perf profile](linux/hotspots.md) compares guest code with native x86-64 hotspots.
 
 ## Estimated cycles per isolated block
 
