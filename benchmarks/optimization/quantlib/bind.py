@@ -15,6 +15,9 @@ WINDOWS = {
               0x460, 0xA1C),
     "twist": ("mt19937uniformrng", "_ZNK8QuantLib25MersenneTwisterUniformRng5twistEv",
               0x10, 0x28),
+    "inverse": ("inverse", "inverse", 0xB0, 0xA4),
+    "tri": ("tridiagonaloperator", "_ZNK8QuantLib19TridiagonalOperator8solveForERKNS_5ArrayERS1_",
+            0x110, 0x100),
 }
 
 

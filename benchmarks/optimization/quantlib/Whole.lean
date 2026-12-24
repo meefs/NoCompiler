@@ -230,6 +230,54 @@ theorem pair (s : State) : block pairL s = block pairR s := by
     by_cases h : i = 14#5 <;> by_cases g : i = 16#5 <;> simp [h,g]
   all_goals rfl
 
+-- Move the constant load after the independent denominator FMA. The rounding
+-- points, operands and sticky flag updates keep their original order.
+def numerator := Instr.fpDataProc3 1 false 2 false 4 1 1
+def denominator := Instr.fpDataProc3 1 false 2 false 5 3 3
+def loadOne := Instr.fpImm 1 0x70 4
+def hornerL := [numerator, loadOne, denominator]
+def hornerR := [numerator, denominator, loadOne]
+
+theorem horner (s : State) : block hornerL s = block hornerR s := by
+  unfold hornerL hornerR
+  simp only [fun xs u => pureStep numerator xs u (by intro; rfl),
+    fun xs u => pureStep denominator xs u (by intro; rfl),
+    fun xs u => pureStep loadOne xs u (by intro; rfl), block_nil]
+  simp (config := { decide := true }) only [next, numerator, denominator, loadOne,
+    exec, execInstWithSvc, State.advancePC, State.readVReg64, State.writeVReg64,
+    State.readVReg128, State.writeVReg128, State.orFpsr, VRegFile.read, VRegFile.write, ↓reduceIte]
+  apply congrArg some
+  apply State.ext
+  case vregs =>
+    apply VRegFile.ext
+    funext i
+    by_cases h : i = 3#5 <;> simp [h]
+  all_goals rfl
+
+-- In TridiagonalOperator::solveFor, compute the upper coefficient address
+-- from the unmodified index in parallel with the scaled result offset.
+def stride := Instr.bitfield .W64 .UBFM (.gpr 12) (.gpr 8) 61 60
+def decrement := Instr.addSubImm .W64 .SUB (.gpr 8) (.gpr 8) 1 false
+def triIndexL := [stride, decrement, plus 13 10 12 0]
+def triIndexR := [stride, plus 13 10 8 3, decrement]
+
+theorem triIndex (s : State) : block triIndexL s = block triIndexR s := by
+  unfold triIndexL triIndexR
+  simp only [fun xs u => pureStep stride xs u (by intro; rfl),
+    fun xs u => pureStep decrement xs u (by intro; rfl),
+    fun d b i k xs u => pureStep (plus d b i k) xs u (by intro; rfl), block_nil]
+  simp (config := { decide := true }) only [next, stride, decrement, plus, exec, execInstWithSvc,
+    execBitfield, execAddSubImm, execAddSubShift, State.advancePC, State.writeReg64,
+    State.writeReg, State.readReg, State.readReg64, RegFile.read, RegFile.write,
+    evalAddSub, shiftVal, shift64, shiftEq, ↓reduceIte]
+  apply congrArg some
+  apply State.ext
+  case regs =>
+    apply RegFile.ext
+    funext i
+    by_cases h : i = 8#5 <;> simp [h]
+  all_goals rfl
+
 /- A whole symbol is split at the two boundaries of the straight-line edit.
    Only the unchanged instructions may require linker fixups. -/
 abbrev Binary := Array (BitVec 32)
@@ -255,6 +303,7 @@ def resolve (env : Environment) (j : Nat) (word : BitVec 32) : Option Instr := d
   let mask : BitVec 32 := match i with
     | .adr true .. => 0x60ffffe0
     | .addSubImm .W64 .ADD _ _ _ false => 0x003ffc00
+    | .ldrSimd .D64 _ (.Offset ..) => 0x003ffc00
     | .bl _ => 0x03ffffff
     | _ => 0
   decode ((word &&& ~~~mask) ||| (env.relocate j word &&& mask))

@@ -22,8 +22,8 @@ def extract(data, symbol):
             for entry in rel.iter_relocations():
                 offset = entry["r_offset"] - start
                 if 0 <= offset < size:
-                    # ADR_PREL_PG_HI21, ADD_ABS_LO12_NC, CALL26
-                    if offset % 4 or entry["r_info_type"] not in (275, 277, 283):
+                    # ADR_PREL_PG_HI21, ADD_ABS_LO12_NC, CALL26, LDST64_ABS_LO12_NC
+                    if offset % 4 or entry["r_info_type"] not in (275, 277, 283, 286):
                         raise ValueError(f"unexpected relocation at {offset:#x}")
     return section.data()[start:start + size]
 
@@ -37,13 +37,15 @@ def instance(name, out, objects):
     pos = locate(old, symbol, offset, original)
     if len(original) != len(replacement) or new != old[:pos] + replacement + old[pos + len(original):]:
         raise ValueError("unexpected object difference")
-    # The CLI and MCA use complete loop bodies. For composition, decode
-    # only the changed instructions and prove equality of both surroundings.
+    # For composition, decode a straight-line subrange of the timed code,
+    # then prove equality of both surroundings.
     proof, skip, length = {
         "sobol": ("lookup", 0, 6),
         "apply": ("grid", 0, 15),
         "solve": ("back", 0, 4),
         "twist": ("pair", 10, 6),
+        "inverse": ("horner", 0, 3),
+        "tri": ("triIndex", 0, 3),
     }[name]
     start = offset // 4 + skip
     lines = [f"namespace {name}"]

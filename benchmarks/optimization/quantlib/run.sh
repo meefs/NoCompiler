@@ -5,7 +5,23 @@ here=$(cd "$(dirname "$0")" && pwd)
 nc=${NOCOMPILER:-"$here/../../../target/release/nocompiler"}
 out=${1:?usage: run.sh OUT [OBJECT_DIR]}
 mkdir -p "$out"
-for name in sobol apply solve twist; do
+measure() {
+    local base=$1 src=$2 cpu iterations report
+    for cpu in cortex-a55 cortex-a53 cortex-a78; do
+        for iterations in 1 1000; do
+            report="$out/$base.$cpu"
+            if [[ $iterations == 1000 ]]; then
+                [[ $base == sobol.* || $base == apply.* ]] && continue
+                report+=.1000
+            fi
+            llvm-mca -mtriple=aarch64 -mcpu="$cpu" -iterations="$iterations" < "$src" > "$report.txt"
+            printf '%s %s %s iterations ' "$base" "$cpu" "$iterations"
+            grep 'Total Cycles:' "$report.txt"
+        done
+    done
+}
+
+for name in sobol apply solve twist inverse tri; do
     for variant in gcc clang opt; do
         base="$name.$variant"
         src="$here/$base.s"
@@ -16,18 +32,7 @@ for name in sobol apply solve twist; do
             printf '    ret\n.size kernel, .-kernel\n'
         } | clang --target=aarch64-none-elf -x assembler -c - -o "$obj"
         ld.lld -e kernel "$obj" -o "$out/$base.elf"
-        for cpu in cortex-a55 cortex-a53 cortex-a78; do
-            llvm-mca -mtriple=aarch64 -mcpu="$cpu" -iterations=1 < "$src" \
-                > "$out/$base.$cpu.txt"
-            printf '%s %s ' "$base" "$cpu"
-            grep 'Total Cycles:' "$out/$base.$cpu.txt"
-            if [[ $name == solve || $name == twist ]]; then
-                llvm-mca -mtriple=aarch64 -mcpu="$cpu" -iterations=1000 < "$src" \
-                    > "$out/$base.$cpu.1000.txt"
-                printf "%s %s 1000 iterations " "$base" "$cpu"
-                grep "Total Cycles:" "$out/$base.$cpu.1000.txt"
-            fi
-        done
+        measure "$base" "$src"
     done
     "$nc" equiv prove "$out/$name.clang.elf:kernel" "$out/$name.opt.elf:kernel" \
         --full-observations --keep "$out/$name.proof"
@@ -37,6 +42,21 @@ for name in sobol apply solve twist; do
 done
 
 if [[ $# -eq 2 ]]; then
+    # Time the entire central computation, including the coefficient loads.
+    # llvm-objdump prints unresolved ADRP operands with a symbol annotation.
+    for variant in gcc clang opt; do
+        obj="$2/inverse-$variant.o"
+        if [[ $variant == opt ]]; then obj="$out/inverse-patched.o"; fi
+        src="$out/central.$variant.s"
+        llvm-objdump -d --no-show-raw-insn --disassemble-symbols=inverse "$obj" |
+            sed -nE '/[[:space:]]fmov.*#-?0[.]50000000/,/[[:space:]]fdiv/ {
+                s/^[[:space:]]*[[:xdigit:]]+:[[:space:]]*//
+                s/ <.*//
+                p
+            }' > "$src"
+        grep -q '^fdiv' "$src"
+        measure "central.$variant" "$src"
+    done
     python3 -B "$here/whole.py" "$out" "$2"
     proof=$(realpath "$out/QuantLib.lean")
     (cd "$here/../../../lean" && lake env lean "$proof")
