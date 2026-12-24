@@ -304,6 +304,7 @@ def resolve (env : Environment) (j : Nat) (word : BitVec 32) : Option Instr := d
     | .adr true .. => 0x60ffffe0
     | .addSubImm .W64 .ADD _ _ _ false => 0x003ffc00
     | .ldrSimd .D64 _ (.Offset ..) => 0x003ffc00
+    | .ldr .W64 .X64 false _ (.Offset ..) => 0x003ffc00
     | .bl _ => 0x03ffffff
     | _ => 0
   decode ((word &&& ~~~mask) ||| (env.relocate j word &&& mask))

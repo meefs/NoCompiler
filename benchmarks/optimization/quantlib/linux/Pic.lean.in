@@ -1,0 +1,23 @@
+namespace Pic
+def numerator := Instr.fpDataProc3 1 false 3 false 4 1 1
+def denominator := Instr.fpDataProc3 1 false 3 false 5 2 2
+def loadOne := Instr.fpImm 1 0x70 4
+def hornerL := [numerator, loadOne, denominator]
+def hornerR := [numerator, denominator, loadOne]
+
+theorem horner (s : State) : block hornerL s = block hornerR s := by
+  unfold hornerL hornerR
+  simp only [fun xs u => pureStep numerator xs u (by intro; rfl),
+    fun xs u => pureStep denominator xs u (by intro; rfl),
+    fun xs u => pureStep loadOne xs u (by intro; rfl), block_nil]
+  simp (config := { decide := true }) only [next, numerator, denominator, loadOne,
+    exec, execInstWithSvc, State.advancePC, State.readVReg64, State.writeVReg64,
+    State.readVReg128, State.writeVReg128, State.orFpsr, VRegFile.read, VRegFile.write, ↓reduceIte]
+  apply congrArg some
+  apply State.ext
+  case vregs =>
+    apply VRegFile.ext
+    funext i
+    by_cases h : i = 2#5 <;> simp [h]
+  all_goals rfl
+end Pic

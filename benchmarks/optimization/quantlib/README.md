@@ -6,6 +6,14 @@ GCC 15.2.1 `-O3` supplies a second performance baseline. Both compilers
 built the original C++ translation units for `aarch64-none-elf` with
 Boost 1.74 headers and the default QuantLib configuration.
 
+## Linux libraries
+
+The [Linux package](linux/README.md) builds a full AArch64 QuantLib
+shared library and PIC archive from one CMake build. It applies all six
+edits together and checks the entire symbols in both artifacts. The
+inverse CDF is an additional entry point with a separate PIC instruction
+schedule. The estimates below are for the bare-metal experiment.
+
 ## Estimated cycles per isolated block
 
 LLVM 15.0.7 `llvm-mca -iterations=1`, including padding NOPs and
@@ -212,7 +220,7 @@ proof proceeds as follows.
    tests leave the numerical implementation of `tail_value` outside the proof.
 
 The environment supplies the same base address, immediate fixups for
-ADRP, ADD, BL and double-precision LDR, and deterministic external call behavior on each side.
+ADRP, ADD, BL and 64-bit integer or double-precision LDR, and deterministic external call behavior on each side.
 A returning callee resumes at the next instruction. Calls can model memory
 changes such as allocation. The proof assumes ordinary control flow from
 the symbol entry without asynchronous or external entry into the edit.

@@ -39,18 +39,23 @@ def instance(name, out, objects):
         raise ValueError("unexpected object difference")
     # For composition, decode a straight-line subrange of the timed code,
     # then prove equality of both surroundings.
-    proof, skip, length = {
-        "sobol": ("lookup", 0, 6),
-        "apply": ("grid", 0, 15),
-        "solve": ("back", 0, 4),
-        "twist": ("pair", 10, 6),
-        "inverse": ("horner", 0, 3),
-        "tri": ("triIndex", 0, 3),
-    }[name]
-    start = offset // 4 + skip
+    proof, skip, length = BLOCKS[name]
+    return emit(name, proof, offset // 4 + skip, length, extract(old, symbol), extract(new, symbol))
+
+
+BLOCKS = {
+    "sobol": ("lookup", 0, 6),
+    "apply": ("grid", 0, 15),
+    "solve": ("back", 0, 4),
+    "twist": ("pair", 10, 6),
+    "inverse": ("horner", 0, 3),
+    "tri": ("triIndex", 0, 3),
+}
+
+
+def emit(name, proof, start, length, old, new):
     lines = [f"namespace {name}"]
-    for side, data in (("L", old), ("R", new)):
-        code = extract(data, symbol)
+    for side, code in (("L", old), ("R", new)):
         words = [f"0x{w:08x}" for w, in struct.iter_unpack("<I", code)]
         lines.append(f"def code{side} : Binary := #[{', '.join(words)}]")
         lines.append(f"def fn{side} := splitAt code{side} {start} {length}")
