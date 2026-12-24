@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Cross-compile only the two original QuantLib translation units.
+set -euo pipefail
+ql=${1:?usage: build.sh QUANTLIB BOOST_INCLUDE XPACK_ROOT OUT}
+boost=${2:?}
+toolchain=${3:?}
+out=${4:?}
+sysroot="$toolchain/aarch64-none-elf"
+gcc="$toolchain/bin/aarch64-none-elf-g++"
+inc="$sysroot/include/c++/$("$gcc" -dumpfullversion)"
+mkdir -p "$out"
+for unit in math/randomnumbers/sobolrsg methods/finitedifferences/operators/triplebandlinearop; do
+    args=(-std=c++17 -O3 -I"$ql" -isystem "$boost" -c "$ql/ql/$unit.cpp")
+    "$gcc" "${args[@]}" -o "$out/${unit##*/}-gcc.o"
+    clang++ --target=aarch64-none-elf --sysroot="$sysroot" \
+        -isystem "$inc" -isystem "$inc/aarch64-none-elf" "${args[@]}" \
+        -o "$out/${unit##*/}-clang.o"
+done
