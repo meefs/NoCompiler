@@ -16,6 +16,9 @@ schedule. The estimates below are for the bare-metal experiment.
 See the [QEMU pricing measurements](linux/pricing.md) for end-to-end results.
 The [perf profile](linux/hotspots.md) compares guest code with native x86-64 hotspots.
 The [Thomas factor reuse experiment](linux/factors/README.md) measures a separate source-level optimization.
+The [stateless bit-exact AArch64 optimizations](exact/README.md) replace both with
+7 formally verified (`lake build QuantLibExact`, zero `sorry`) stateless binary kernels
+delivering **1.64× end-to-end Heston FDM speedup** on native AArch64 hardware.
 
 ## Estimated cycles per isolated block
 

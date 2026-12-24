@@ -129,3 +129,10 @@ name = "Person"
 srcDir = "../benchmarks/optimization/person/lean"
 needs = ["@/personElf"]
 globs = ["Person.+"]
+
+# Stateless, unconditionally bit-exact AArch64 proofs for QuantLib 1.45.0
+# (benchmarks/optimization/quantlib/exact/).
+[[lean_lib]]
+name = "QuantLibExact"
+srcDir = "../benchmarks/optimization/quantlib/exact/lean"
+globs = ["QuantLibExact.+"]

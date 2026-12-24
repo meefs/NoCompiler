@@ -1,0 +1,9 @@
+benchmark,pairs,orig_median_ms,opt_median_ms,speedup_median,ci95_low,ci95_high,wins
+testFdmHestonAmerican,12,135.545,87.714,1.5523,1.4871,1.6271,12/12
+testFdmHestonBarrier,12,118.172,76.717,1.5612,1.4924,1.7397,12/12
+testFdmHestonExpress,12,126.013,78.858,1.6060,1.5283,1.6935,12/12
+testQmcEngines,12,32.096,29.523,1.0513,0.8980,1.1628,7/12
+testMcEngines,12,282.420,255.545,1.0882,1.0249,1.2081,11/12
+profileFdm (50x),6,107.411,65.582,1.6420,1.6127,1.6735,6/6
+profileQmc (100x),6,22.797,23.503,0.9535,0.8666,1.0629,2/6
+profileMc (10x),6,266.332,261.603,1.0166,0.9691,1.0801,5/6
