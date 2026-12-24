@@ -1,0 +1,43 @@
+
+-- Concrete normal returns exercise the edited code, including a second grid point.
+namespace Smoke
+
+def memory := Memory.ofFn (fun _ => 0) (fun _ => some {r := true, w := true, x := false})
+def entry : State := { sp := 0x8000, regs := RegFile.empty.write 30 0x9000 }
+
+def draw (fn : FunctionBody) : Bool :=
+  -- The counter advances from 2 to 3, selecting direction row 2.
+  let m := memory.write64 0x1000 2 |>.write32 0x1008 2 |>.write8 0x1060 1
+    |>.write64 0x1030 0x2000 |>.write64 0x1048 0x3000
+    |>.write64 (0x3000 + 2 * 24) 0x4000
+    |>.write32 0x4000 0x55 |>.write32 0x4004 0xff |>.write32 0x2000 0x0f
+  let s := (entry.setMem m).writeReg64 (.gpr 0) 0x1000
+  let env : Environment := ⟨0x10000, fun _ w => w, fun _ => none⟩
+  match execute env fn 200 s with
+  | some t => t.pc == 0x9000 && t.regs.read 0 == 0x1030 && t.mem.read32 0x1008 == 3 &&
+      t.mem.read32 0x2000 == 0x5a && t.mem.read32 0x2004 == 0xff
+  | none => false
+
+def stencil (fn : FunctionBody) : Bool :=
+  -- r = [1, 2], all three coefficients are one. The neighbor pairs
+  -- are (0, 1) and (0, 0), so both output points should be exactly 4.
+  let one : W := 0x3ff0000000000000
+  let two : W := 0x4000000000000000
+  let m := memory.write64 0x1050 0x1100 |>.write64 0x1108 0x1200 |>.write64 0x1200 2
+    |>.write64 0x1010 0x1300 |>.write64 0x1018 0x1400 |>.write64 0x1400 1
+    |>.write64 0x1028 0x1500 |>.write64 0x1030 0x1600 |>.write64 0x1038 0x1700
+    |>.write64 0x1500 one |>.write64 0x1508 one |>.write64 0x1600 one |>.write64 0x1608 one
+    |>.write64 0x1700 one |>.write64 0x1708 one
+    |>.write64 0x2000 0x2100 |>.write64 0x2008 2 |>.write64 0x2100 one |>.write64 0x2108 two
+  let s := (entry.setMem m).writeReg64 (.gpr 0) 0x1000
+    |>.writeReg64 (.gpr 1) 0x2000 |>.writeReg64 (.gpr 8) 0x3000
+  let env : Environment := ⟨0x10000, fun _ w => w, fun t =>
+    if t.regs.read 0 == 16 then some (t.writeReg64 (.gpr 0) 0x4000) else none⟩
+  match execute env fn 200 s with
+  | some t => t.pc == 0x9000 && t.mem.read64 0x3000 == 0x4000 && t.mem.read64 0x3008 == 2 &&
+      t.mem.read64 0x4000 == 0x4010000000000000 && t.mem.read64 0x4008 == 0x4010000000000000
+  | none => false
+
+example : draw sobol.fnL && draw sobol.fnR := by native_decide
+example : stencil apply.fnL && stencil apply.fnR := by native_decide
+end Smoke

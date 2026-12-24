@@ -13,7 +13,7 @@ or increased estimated cycles. Edit distance counts instruction edits.
 
 | Library | Genre | Function | Arch | Performance evidence | Edit distance | Precondition | Hand-written Lean (lines) | Theorem |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| QuantLib | finance | `SobolRsg::nextInt32Sequence` row lookup, `TripleBandLinearOp::apply` stencil | Cortex-A55 | 11 → 8, 22 → 20 estimated cycles | 6 / 6 | matching entry states | 0 | [two isolated blocks](quantlib/README.md) |
+| QuantLib | finance | `SobolRsg::nextInt32Sequence` row lookup, `TripleBandLinearOp::apply` stencil | Cortex-A55 | 11 → 8, 22 → 20 estimated cycles | 6 / 6 | common link and callee model, normal returns | [Lean](quantlib/Whole.lean) | [two whole symbols](quantlib/README.md#whole-function-equivalence) |
 | TFLM person detection | ML inference | `MultiplyByQuantizedMultiplier` | RV64GC | 2.3 % (whole program) ᵠ | 34 | x, m are int32 and s ∈ [−31, 31] | 226 (12 goals) + 598 (composition) | [whole program](person/README.md) |
 | CMSIS-NN v8.0.0 | ML inference | `arm_q7_to_q15_with_offset` | Cortex-M7 (Thumb-2 DSP) | 11.1 % ᵐ | 12 | none | 182 (7 goals) | [function, in place](cmsis-nn/cortex-m/README.md) |
 | CMSIS-NN v8.0.0 | ML inference | `arm_s8_to_s16_unordered_with_offset` | Cortex-M7 (Thumb-2 DSP) | 25.0 % ᵐ | 7 | private 16-byte stack frame | 0 | [function, in place](cmsis-nn/cortex-m/README.md#arm_s8_to_s16_unordered_with_offset-proved) |

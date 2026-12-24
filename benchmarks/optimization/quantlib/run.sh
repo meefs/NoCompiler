@@ -29,3 +29,9 @@ for name in sobol apply; do
         python3 "$here/bind.py" "$name" "$out" "$2"
     fi
 done
+
+if [[ $# -eq 2 ]]; then
+    python3 -B "$here/whole.py" "$out" "$2"
+    proof=$(realpath "$out/QuantLib.lean")
+    (cd "$here/../../../lean" && lake env lean "$proof")
+fi

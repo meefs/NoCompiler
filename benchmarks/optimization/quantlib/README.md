@@ -55,7 +55,7 @@ bash "$bench/run.sh" "$work/replay"
 ```
 
 The checked-in assembly suffices for this run. To also check the four
-baseline byte ranges against QuantLib and write patched Clang objects,
+baseline byte ranges against QuantLib and prove equivalence of both whole Clang functions,
 install Python's `pyelftools` and set `BOOST_INCLUDE` to the parent of
 `boost/` and `XPACK_ROOT` to the xPack AArch64 bare-metal GCC 15.2.1-1.1
 directory containing `bin/`.
@@ -75,7 +75,58 @@ bash "$bench/run.sh" "$work/bound" "$work/objects"
 Offsets are relative to the named function. Keep the compiler versions
 fixed. Different builds can change instruction selection and layout.
 
-## Proof boundary
+## Whole-function equivalence
+
+With `OBJECT_DIR` (the second invocation above), the script writes patched
+objects and checks the generated `$work/bound/QuantLib.lean` using Lean.
+The two theorems cover **normal returns** in the benchmark's AArch64
+function model. The cycle estimates above still describe only the edits.
+
+| Theorem | Complete Clang symbol | Edited instructions |
+| --- | ---: | ---: |
+| `QuantLib.sobol.whole` | 262 instructions (1048 bytes) | 6 |
+| `QuantLib.apply.whole` | 223 instructions (892 bytes) | 15 |
+
+For every common initial state, environment and execution budget, the
+original and patched symbols return the same `Option Arm64.State`.
+A normal return includes the complete state after `ret`, including memory,
+the return PC, NZCV, SIMD bits and FPSR. The budget counts one step per
+ordinary instruction, one per call including the callee, and one per
+execution of the entire straight-line edit. Quantification over all
+budgets covers arbitrary finite loop counts. A missing result can mean
+budget exhaustion, a fault or a non-returning call.
+
+[Whole.lean](Whole.lean) uses NoCompiler's AArch64 `exec` and Arm64
+decoder in a benchmark-specific runner. The CLI's direct object proof
+rejects unresolved call relocations in these functions. The whole-function
+proof proceeds as follows.
+
+1. [whole.py](whole.py) reads the two complete symbol ranges from the
+   original and patched objects and rejects changes elsewhere in each
+   file. ELF extraction and relocation inspection are trusted Python steps.
+2. Lean checks the decoded edit against each instruction list, along with
+   identical words before and after the edit. Separate checks cover
+   decoding, branch targets, absence of indirect jumps and absence of
+   jumps into the middle of the edit. No synthetic return is used here.
+3. The `lookup` and `grid` proofs establish equality of the state passed to
+   the continuation, including the memory permission checks. Substitution
+   into the common runner covers each visit, including repeated stencil
+   iterations. The proofs use `bv_decide` and `native_decide`.
+4. [Smoke.lean.in](Smoke.lean.in) also executes both versions on concrete
+   inputs. A two-dimensional draw checks the updated counter and XORs.
+   A two-point stencil checks allocation, both stores and the return PC.
+
+The environment supplies the same base address, immediate fixups for
+ADRP, ADD and BL, and deterministic external call behavior on each side.
+A returning callee resumes at the next instruction. Calls can model memory
+changes such as allocation. The proof assumes ordinary control flow from
+the symbol entry without asynchronous or external entry into the edit.
+It excludes exception unwinding, comparisons of fault states, termination,
+linker correctness, and the correctness of external callees or option prices.
+There is no equivalence claim between this runner and the CLI's deployment
+semantics.
+
+## Isolated block proofs
 
 Each block gets a common trailing `ret` in a standalone ELF.
 `nocompiler equiv prove --full-observations` checks partial equivalence
@@ -88,9 +139,8 @@ The translation units contain unresolved relocations. The separate
 [byte check](bind.py) matches each baseline, checks for relocation
 offsets inside the slice and copies just the replacement bytes without
 the harness return into `*-patched.o`. This step is outside Lean.
-The theorem does not cover alternate entries into the middle of a
-slice, linking, faults, termination, either entire C++ function, or
-the accuracy of a resulting option price.
+The standalone CLI proofs cover only the two blocks. The whole-symbol
+proofs above run separately when the objects are supplied.
 
 The assembly excerpts and adaptations are covered by the
 [QuantLib license](LICENSE.QuantLib).
