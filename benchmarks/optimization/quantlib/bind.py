@@ -1,79 +1,222 @@
-"""Check the two compiler baselines and transplant the proved Clang slice."""
-import sys
-from io import BytesIO
+#!/usr/bin/env python3
+"""Bind actual original and patched QuantLib 1.45.0 ELF binaries into
+benchmarks/optimization/quantlib/lean/QuantLib/Code.lean as `NoCompiler.Code`
+slices and audit byte-level `SameOutside` across the full 39.6 MB shared library.
+
+Usage:
+  python3 bind.py <orig.so> <opt_dir>
+"""
+import argparse
+import hashlib
+import json
+import struct
 from pathlib import Path
 
-from elftools.elf.elffile import ELFFile
-from elftools.elf.relocation import RelocationSection
 
-# Offsets from the function symbol, in Clang and GCC order.
-WINDOWS = {
-    "sobol": ("sobolrsg", "_ZNK8QuantLib8SobolRsg17nextInt32SequenceEv", 0x150, 0x4C),
-    "apply": ("triplebandlinearop", "_ZNK8QuantLib18TripleBandLinearOp5applyERKNS_5ArrayE",
-              0xB8, 0x1C4),
-    "solve": ("triplebandlinearop", "_ZNK8QuantLib18TripleBandLinearOp15solve_splittingERKNS_5ArrayEdd",
-              0x460, 0xA1C),
-    "twist": ("mt19937uniformrng", "_ZNK8QuantLib25MersenneTwisterUniformRng5twistEv",
-              0x10, 0x28),
-    "inverse": ("inverse", "inverse", 0xB0, 0xA4),
-    "tri": ("tridiagonaloperator", "_ZNK8QuantLib19TridiagonalOperator8solveForERKNS_5ArrayERS1_",
-            0x110, 0x100),
-}
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
 
 
-def body(path):
-    """Remove only the proof harness return from the linked kernel."""
-    elf = ELFFile(BytesIO(path.read_bytes()))
-    symbol, = elf.get_section_by_name(".symtab").get_symbol_by_name("kernel")
-    section = elf.get_section(symbol["st_shndx"])
-    start = symbol["st_value"] - section["sh_addr"]
-    code = section.data()[start:start + symbol["st_size"]]
-    if not code.endswith(bytes.fromhex("c0035fd6")):
-        raise ValueError(f"{path}: missing final ret")
-    return code[:-4]
+def parse_pt_loads(data: bytes) -> list[tuple[int, int, int, int]]:
+    e_phoff = struct.unpack_from("<Q", data, 32)[0]
+    e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+    loads = []
+    for i in range(e_phnum):
+        off = e_phoff + i * e_phentsize
+        p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = (
+            struct.unpack_from("<IIQQQQQQ", data, off)
+        )
+        if p_type == 1:
+            loads.append((p_vaddr, p_offset, p_filesz, p_memsz))
+    return loads
 
 
-def locate(data, symbol, offset, expected):
-    elf = ELFFile(BytesIO(data))
-    if elf["e_type"] != "ET_REL" or elf["e_machine"] != "EM_AARCH64":
-        raise ValueError("expected an AArch64 object")
-    fn, = elf.get_section_by_name(".symtab").get_symbol_by_name(symbol)
-    index = fn["st_shndx"]
-    section = elf.get_section(index)
-    start = fn["st_value"] + offset
-    end = start + len(expected)
-    if offset + len(expected) > fn["st_size"] or section.data()[start:end] != expected:
-        raise ValueError(f"{symbol}+{offset:#x}: compiler bytes differ")
-    for rel in elf.iter_sections():
-        if isinstance(rel, RelocationSection) and rel["sh_info"] == index:
-            for entry in rel.iter_relocations():
-                if start <= entry["r_offset"] < end:
-                    raise ValueError("relocation inside kernel")
-    return section["sh_offset"] + start
+def vaddr_to_off(loads: list[tuple[int, int, int, int]], va: int) -> int:
+    for p_vaddr, p_offset, p_filesz, _ in loads:
+        if p_vaddr <= va < p_vaddr + p_filesz:
+            return p_offset + (va - p_vaddr)
+    raise ValueError(f"vaddr {hex(va)} not in PT_LOAD")
 
 
-def patched_path(out, name):
-    # Keep the two independent edits to triplebandlinearop.o separate.
-    stem = WINDOWS[name][0]
-    suffix = "-solve" if name == "solve" else ""
-    return out / f"{stem}{suffix}-patched.o"
+def read_words(data: bytes, loads: list[tuple[int, int, int, int]], start: int, end: int) -> list[int]:
+    assert (end - start) % 4 == 0 and end > start
+    off = vaddr_to_off(loads, start)
+    n = (end - start) // 4
+    return list(struct.unpack_from(f"<{n}I", data, off))
 
 
-def bind(name, out, objects):
-    stem, symbol, clang_offset, gcc_offset = WINDOWS[name]
-    for compiler, offset in (("gcc", gcc_offset), ("clang", clang_offset)):
-        data = (objects / f"{stem}-{compiler}.o").read_bytes()
-        original = body(out / f"{name}.{compiler}.elf")
-        pos = locate(data, symbol, offset, original)
-        print(f"Matched {compiler} {symbol}+{offset:#x} ({len(original)} bytes)")
-        if compiler == "clang":
-            replacement = body(out / f"{name}.opt.elf")
-            if len(replacement) != len(original):
-                raise ValueError("patch changes window size")
-            patched = data[:pos] + replacement + data[pos + len(original):]
-            locate(patched, symbol, offset, replacement)
-            patched_path(out, name).write_bytes(patched)
+def fmt_code(name: str, base: int, words: list[int], doc: str) -> str:
+    lines = [f"/-- {doc} ({len(words)} words at `0x{base:x}`). -/", f"def {name} : Code := ⟨0x{base:x}#64, #["]
+    for i in range(0, len(words), 8):
+        chunk = ", ".join(f"0x{w:08x}#32" for w in words[i : i + 8])
+        comma = "," if i + 8 < len(words) else ""
+        lines.append(f"  {chunk}{comma}")
+    lines.append("]⟩")
+    return "\n".join(lines)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("orig_so", type=Path)
+    ap.add_argument("opt_dir", type=Path)
+    args = ap.parse_args()
+
+    patched_so = args.opt_dir / "libQuantLib.so.1.45.0"
+    manifest = json.loads((args.opt_dir / "manifest.json").read_text())
+
+    orig_bytes = args.orig_so.read_bytes()
+    patched_bytes = patched_so.read_bytes()
+    orig_loads = parse_pt_loads(orig_bytes)
+    patched_loads = parse_pt_loads(patched_bytes)
+
+    orig_sha = sha256_bytes(orig_bytes)
+    patched_sha = sha256_bytes(patched_bytes)
+    assert orig_sha == manifest["orig_sha256"], "orig_sha256 mismatch"
+    assert patched_sha == manifest["patched_sha256"], "patched_sha256 mismatch"
+
+    # Audit SameOutside across the entire original ELF file
+    e_phoff = struct.unpack_from("<Q", orig_bytes, 32)[0]
+    e_phentsize, e_phnum = struct.unpack_from("<HH", orig_bytes, 54)
+    allowed_orig_offs: set[int] = set()
+    # Converted PT_NOTE -> PT_LOAD program header (56 bytes)
+    for i in range(e_phnum):
+        off = e_phoff + i * e_phentsize
+        if struct.unpack_from("<I", orig_bytes, off)[0] == 4:
+            allowed_orig_offs.update(range(off, off + e_phentsize))
+            break
+    # 6 jump hooks (4 bytes each)
+    for site in manifest["jump_sites"]:
+        foff = vaddr_to_off(orig_loads, site["src"])
+        allowed_orig_offs.update(range(foff, foff + 4))
+    # Sobol in-place edits (12 bytes at 0x1a24c48 + 4 bytes at 0x1a24d4c)
+    for va, sz in [(0x1a24c48, 12), (0x1a24d4c, 4)]:
+        foff = vaddr_to_off(orig_loads, va)
+        allowed_orig_offs.update(range(foff, foff + sz))
+
+    diffs = [i for i in range(len(orig_bytes)) if orig_bytes[i] != patched_bytes[i]]
+    unexpected = [i for i in diffs if i not in allowed_orig_offs]
+    assert not unexpected, f"Unexpected ELF diffs at {unexpected[:10]}"
+    print(f"SameOutside audit PASS: {len(diffs)} modified bytes in {len(orig_bytes)}-byte orig ELF, 0 unexpected")
+
+    syms = manifest["symbols"]
+    new_vaddr = manifest["new_vaddr"]
+    code_end = new_vaddr + manifest["code_size"]
+
+    # Compute exact kernel end addresses (sorted by symbol address)
+    sym_order = sorted(syms.items(), key=lambda kv: kv[1])
+    sym_ranges = {}
+    for idx, (name, addr) in enumerate(sym_order):
+        nxt = sym_order[idx + 1][1] if idx + 1 < len(sym_order) else code_end
+        sym_ranges[name] = (addr, nxt)
+        print(f"  {name:20s}: 0x{addr:x}..0x{nxt:x} ({(nxt - addr)//4} words)")
+
+    blocks = []
+
+    # 1. Sobol (in-place)
+    blocks.append(fmt_code("sobolOrigCode", 0x1a24c48, read_words(orig_bytes, orig_loads, 0x1a24c48, 0x1a24d50),
+                           "Original `SobolRsg::nextInt32Sequence` trailing-ones region"))
+    blocks.append(fmt_code("sobolOptCode", 0x1a24c48, read_words(patched_bytes, patched_loads, 0x1a24c48, 0x1a24d50),
+                           "Patched `SobolRsg::nextInt32Sequence` branchless `mvn; rbit; b; clz` region"))
+
+    # 2. PathIndependentCache<double>::get
+    blocks.append(fmt_code("cacheOrigCode", 0x16c56a8, read_words(orig_bytes, orig_loads, 0x16c56a8, 0x16c575c),
+                           "Original `PathIndependentCache<double>::get` fast path"))
+    blocks.append(fmt_code("cacheHookCode", 0x16c56a8, read_words(patched_bytes, patched_loads, 0x16c56a8, 0x16c575c),
+                           "Patched `PathIndependentCache<double>::get` entry hook + untouched body"))
+    s, e = sym_ranges["nc_cache_get"]
+    blocks.append(fmt_code("cacheOptCode", s, read_words(patched_bytes, patched_loads, s, e),
+                           "Placed `nc_cache_get` shrink-wrapped kernel"))
+
+    # 3. TripleBandLinearOp::mult
+    blocks.append(fmt_code("tbMultOrigCode", 0x19e32f4, read_words(orig_bytes, orig_loads, 0x19e32f4, 0x19e3330),
+                           "Original `TripleBandLinearOp::mult` loop"))
+    blocks.append(fmt_code("tbMultHookCode", 0x19e32f4, read_words(patched_bytes, patched_loads, 0x19e32f4, 0x19e3330),
+                           "Patched `TripleBandLinearOp::mult` hook + untouched fallback loop"))
+    s, e = sym_ranges["nc_tb_mult"]
+    blocks.append(fmt_code("tbMultOptCode", s, read_words(patched_bytes, patched_loads, s, e),
+                           "Placed `nc_tb_mult` 2-way NEON kernel"))
+
+    # 4. TripleBandLinearOp::apply
+    blocks.append(fmt_code("tbApplyOrigCode", 0x19ef468, read_words(orig_bytes, orig_loads, 0x19ef468, 0x19ef4cc),
+                           "Original `TripleBandLinearOp::apply` main loop"))
+    blocks.append(fmt_code("tbApplyHookCode", 0x19ef468, read_words(patched_bytes, patched_loads, 0x19ef468, 0x19ef4cc),
+                           "Patched `TripleBandLinearOp::apply` hook + untouched fallback loop"))
+    s, e = sym_ranges["nc_tb_apply"]
+    blocks.append(fmt_code("tbApplyOptCode", s, read_words(patched_bytes, patched_loads, s, e),
+                           "Placed `nc_tb_apply` 2-way NEON kernel"))
+
+    # 5. NinePointLinearOp::apply
+    blocks.append(fmt_code("npApplyOrigCode", 0x19eb1c8, read_words(orig_bytes, orig_loads, 0x19eb1c8, 0x19eb26c),
+                           "Original `NinePointLinearOp::apply` pre-loop load + scalar loop"))
+    blocks.append(fmt_code("npApplyHookCode", 0x19eb1c8, read_words(patched_bytes, patched_loads, 0x19eb1c8, 0x19eb26c),
+                           "Patched `NinePointLinearOp::apply` pre-loop hook + untouched fallback loop"))
+    s, e = sym_ranges["nc_np_apply"]
+    blocks.append(fmt_code("npApplyOptCode", s, read_words(patched_bytes, patched_loads, s, e),
+                           "Placed `nc_np_apply` 2-way NEON kernel"))
+
+    # 6. TripleBandLinearOp::solve_splitting (direct)
+    blocks.append(fmt_code("solveDirectOrigCode", 0x19e6e5c, read_words(orig_bytes, orig_loads, 0x19e6e5c, 0x19e6f4c),
+                           "Original `TripleBandLinearOp::solve_splitting` direct loop"))
+    blocks.append(fmt_code("solveDirectHookCode", 0x19e6e5c, read_words(patched_bytes, patched_loads, 0x19e6e5c, 0x19e6f4c),
+                           "Patched `TripleBandLinearOp::solve_splitting` direct hook + untouched fallback loop"))
+    s, e = sym_ranges["nc_solve_direct"]
+    blocks.append(fmt_code("solveDirectOptCode", s, read_words(patched_bytes, patched_loads, s, e),
+                           "Placed `nc_solve_direct` 4-way Thomas kernel"))
+
+    # 7. TripleBandLinearOp::solve_splitting (indirect)
+    blocks.append(fmt_code("solveIndirectOrigCode", 0x19e6b40, read_words(orig_bytes, orig_loads, 0x19e6b40, 0x19e6c3c),
+                           "Original `TripleBandLinearOp::solve_splitting` indirect loop"))
+    blocks.append(fmt_code("solveIndirectTailCode", 0x19e6f38, read_words(orig_bytes, orig_loads, 0x19e6f38, 0x19e6f4c),
+                           "Shared final back-sub tail (`0x19e6f38..0x19e6f4c`) for indirect solver"))
+    blocks.append(fmt_code("solveIndirectHookCode", 0x19e6b40, read_words(patched_bytes, patched_loads, 0x19e6b40, 0x19e6c3c),
+                           "Patched `TripleBandLinearOp::solve_splitting` indirect hook + untouched fallback loop"))
+    s, e = sym_ranges["nc_solve_indirect"]
+    blocks.append(fmt_code("solveIndirectOptCode", s, read_words(patched_bytes, patched_loads, s, e),
+                           "Placed `nc_solve_indirect` 4-column Thomas kernel"))
+
+    # Full placed segment
+    placed_words = read_words(patched_bytes, patched_loads, new_vaddr, code_end)
+    blocks.append(fmt_code("placedSegmentCode", new_vaddr, placed_words,
+                           "Complete placed `PT_LOAD` executable segment"))
+
+    out_path = Path(__file__).resolve().parent / "lean" / "QuantLib" / "Code.lean"
+    lean_src = f'''import NoCompiler.ISA.AArch64.Model.Machine
+
+/-!
+# Actual ELF Machine-Code Slices (`NoCompiler.Code`) for QuantLib 1.45.0
+
+Auto-generated by `bind.py` directly from `libQuantLib.so.1.45.0` (original and patched)
+after auditing byte-level `SameOutside` ({len(diffs)} modified bytes in {len(orig_bytes)} bytes;
+all outside bytes identical).
+
+- `orig_sha256`:    `{orig_sha}`
+- `patched_sha256`: `{patched_sha}`
+-/
+namespace QuantLib.Code
+
+open NoCompiler Arm64
+
+set_option maxRecDepth 16000
+set_option maxHeartbeats 2000000
+
+def origSha256 : String := "{orig_sha}"
+def patchedSha256 : String := "{patched_sha}"
+def origElfSize : Nat := {len(orig_bytes)}
+def patchedElfSize : Nat := {len(patched_bytes)}
+def origDiffBytes : Nat := {len(diffs)}
+
+{"\n\n".join(blocks)}
+
+/-- Every instruction in the placed `PT_LOAD` segment ({len(placed_words)} words) decodes cleanly. -/
+theorem placedSegment_decode_ok :
+    placedSegmentCode.words.toList.all (fun w => (Arm64.decode w).isSome) = true := by
+  decide
+
+end QuantLib.Code
+'''
+    out_path.write_text(lean_src)
+    print(f"Wrote {out_path} ({len(lean_src)} bytes)")
 
 
 if __name__ == "__main__":
-    bind(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))
+    main()
