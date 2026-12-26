@@ -1014,6 +1014,9 @@ pub fn annotate_with(
     let mut facts = vec![BTreeSet::new(); func.points.len()];
     let mut loop_vars = BTreeMap::new();
     let mut head_invs = BTreeMap::<usize, HeadInv>::new();
+    // Variables an invariant binds (`#: inv [v, ...]`): the checker's scope at another head has
+    // only the signature's parameters, the entry registers and that invariant's own binders.
+    let mut inv_binders = BTreeSet::<Var>::new();
     let mut annotations = BTreeMap::new();
     let supports_join = isa.target != Target::Thumb;
     for &node in &schedule.order {
@@ -1365,7 +1368,9 @@ pub fn annotate_with(
                         {
                             continue;
                         }
-                        if !written.contains(&r) {
+                        // a value named by another invariant's binder is out of scope here: the
+                        // register gets a binder of its own (it holds, the loop leaves it alone)
+                        if !written.contains(&r) && !expr.vars().any(|v| inv_binders.contains(&v)) {
                             regs.insert(r, expr.clone());
                         } else {
                             let v = context.names.fresh(&format!("v{}_{}", node, r.0));
@@ -1376,6 +1381,7 @@ pub fn annotate_with(
                         }
                     }
                 }
+                inv_binders.extend(param_vars.iter().copied());
                 annotations.insert(
                     point.line,
                     format!(
@@ -1410,11 +1416,12 @@ pub fn annotate_with(
                     {
                         continue;
                     }
-                    if !written.contains(&r) {
+                    if !written.contains(&r) && !expr.vars().any(|v| inv_binders.contains(&v)) {
                         regs.insert(r, expr.clone());
                     } else {
                         let v = context.names.fresh(&format!("v{}_{}", node, r.0));
                         params.push(context.names.name(v).to_owned());
+                        inv_binders.insert(v);
                         regs.insert(r, Lin::var(v));
                     }
                 }

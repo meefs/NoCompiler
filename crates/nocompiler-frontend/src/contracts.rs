@@ -197,6 +197,10 @@ pub struct SourceContract {
     inband: BTreeMap<usize, crate::source_annotations::Inband>,
     /// A source exit condition and the source parameter names it uses.
     ensures: Option<(String, Vec<String>)>,
+    /// Source entry conditions and the source parameter names they use.
+    requires: Option<(Vec<String>, Vec<String>)>,
+    /// Pairs of parameter borrows that do not overlap.
+    disjoint: Vec<(usize, usize)>,
 }
 
 impl SourceContract {
@@ -244,6 +248,14 @@ impl SourceContract {
         }
         if let Some(formula) = &requirements.ensures {
             self.ensures = Some((formula.clone(), requirements.params.clone()));
+        }
+        for (a, other) in &requirements.disjoint {
+            if let crate::source_annotations::Other::Param(b) = other {
+                self.disjoint.push((*a, *b));
+            }
+        }
+        if !requirements.requires.is_empty() {
+            self.requires = Some((requirements.requires.clone(), requirements.params.clone()));
         }
     }
 
@@ -735,6 +747,11 @@ pub fn build(
                         alignment = alignment.max(region.alignment);
                         write |= region.mode() == "rw";
                     }
+                    // A declared borrow that states no alignment takes the one the code needs
+                    // (an entry condition each caller proves, as without the annotation).
+                    if let Some(region) = machine_region.filter(|_| declared && alignment == 1) {
+                        alignment = region.alignment;
+                    }
                     length.to_string()
                 } else {
                     bytes.render(input_name)
@@ -934,6 +951,24 @@ pub fn build(
             });
         }
     }
+    // Two parameter borrows that do not overlap (`nocompiler.disjoint p q`).
+    for (a, b) in source.map(|s| s.disjoint.as_slice()).unwrap_or_default() {
+        let extent = |index: usize| {
+            source
+                .and_then(|s| s.raw.get(&index))
+                .map(|(bytes, _, _)| bytes.render(input_name))
+                .ok_or_else(|| format!("disjoint: parameter {index} has no borrow"))
+        };
+        let (la, lb) = (extent(*a)?, extent(*b)?);
+        pre.push(format!("(p{a} + ({la}) <= p{b} || p{b} + ({lb}) <= p{a})"));
+    }
+    // Source entry conditions (`nocompiler.requires`), over the contract's names.
+    if let Some((formulas, names)) = source.and_then(|s| s.requires.as_ref()) {
+        let map = source_names(layout, names);
+        for formula in formulas {
+            pre.push(format!("({})", rename_words(formula, &map)?));
+        }
+    }
     let mut text = format!("#: fn {symbol} [{}]", params.join(", "));
     for (kind, entries) in [
         ("in", inputs),
@@ -992,12 +1027,7 @@ pub fn build(
             // The source exit condition, over the contract's names.
             let (formula, names) = source.unwrap().ensures.as_ref().unwrap();
             let mut map: BTreeMap<String, String> = inband_lengths.clone();
-            for (index, arg) in layout.args.iter().enumerate() {
-                if let Some(name) = names.get(index) {
-                    let prefix = if matches!(arg, Arg::Int(_)) { "x" } else { "p" };
-                    map.insert(name.clone(), format!("{prefix}{index}"));
-                }
-            }
+            map.extend(source_names(layout, names));
             map.insert("result".into(), "result".into());
             text.push_str(&format!(" out {ret0}: int(result)"));
             let exit = rename_words(formula, &map)?;
@@ -1033,8 +1063,21 @@ pub fn build(
     })
 }
 
+/// The contract name of each source parameter: `x<i>` for an integer, `p<i>` for a pointer.
+pub(crate) fn source_names(layout: &Layout, names: &[String]) -> BTreeMap<String, String> {
+    layout
+        .args
+        .iter()
+        .enumerate()
+        .filter_map(|(index, arg)| {
+            let prefix = if matches!(arg, Arg::Int(_)) { "x" } else { "p" };
+            Some((names.get(index)?.clone(), format!("{prefix}{index}")))
+        })
+        .collect()
+}
+
 /// Replace the identifiers of a formula by `map`; any other identifier is an error.
-fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, String> {
+pub(crate) fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, String> {
     let mut out = String::new();
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| -> Result<(), String> {
@@ -1046,7 +1089,7 @@ fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, St
         } else {
             out.push_str(
                 map.get(word.as_str())
-                    .ok_or_else(|| format!("ensures: unknown name {word}"))?,
+                    .ok_or_else(|| format!("unknown name {word}"))?,
             );
         }
         word.clear();

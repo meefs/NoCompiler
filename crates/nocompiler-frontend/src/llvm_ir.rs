@@ -638,7 +638,13 @@ pub fn capture(
             // them); the other targets take only register arguments.
             if block.is_null()
                 || (count > max_params && target != crate::target::Target::Thumb)
-                || (api.call_conv)(current) != 0
+                // C (0), or on Thumb also fastcc (8), which LLVM gives internal functions: on
+                // AAPCS32 it assigns integer and pointer arguments as C does, and the checker
+                // checks the code against that contract either way.
+                || !matches!(
+                    ((api.call_conv)(current), target),
+                    (0, _) | (8, crate::target::Target::Thumb)
+                )
                 || (api.is_var_arg)(ty) != 0
             {
                 continue;

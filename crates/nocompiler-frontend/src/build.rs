@@ -49,6 +49,10 @@ pub struct Build {
     /// Thumb: the static data each function reaches (its own and its callees'), lent by its
     /// contract (`thumb_data`).
     pub data: BTreeMap<String, std::collections::BTreeSet<crate::thumb_data::Global>>,
+    /// Thumb: the callees each function's `blx` may reach (`thumb_data::indirect`).
+    pub indirect: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Thumb: the data symbols of the image by name (`thumb_data::data_symbols`).
+    pub globals: BTreeMap<String, crate::thumb_data::Global>,
 }
 
 #[derive(Default)]
@@ -291,6 +295,8 @@ pub fn compile(
         version: version.lines().next().unwrap_or_default().into(),
         target_triple: rust_target.into(),
         data: Default::default(),
+        indirect: Default::default(),
+        globals: Default::default(),
     })
 }
 
@@ -305,7 +311,8 @@ pub fn symbols(llvm_bin: &Path, image: &Path) -> Result<Symbols> {
     .filter_map(|line| {
         let mut fields = line.split_whitespace();
         let name = fields.next()?;
-        if !matches!(fields.next()?, "T" | "t") {
+        // `W`: a weak definition is the one the image links when no strong one is there
+        if !matches!(fields.next()?, "T" | "t" | "W") {
             return None;
         }
         Some((

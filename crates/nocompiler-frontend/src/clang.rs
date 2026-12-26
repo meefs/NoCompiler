@@ -101,6 +101,14 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
         )?;
     }
 
+    if target == Target::Thumb {
+        // String literals and other private constants (`@.str`, `@__const.f.x`,
+        // `@switch.table.f`) are assembler-temporary `.L` labels with no symbol in the image:
+        // as internal globals they keep a local symbol with its size and section, and resolve
+        // like named static data (`thumb_data`).
+        let text = fs::read_to_string(&ir)?;
+        fs::write(&ir, crate::thumb_data::private_data_internal(&text))?;
+    }
     let assembly = dir.join("clang.s");
     let object = dir.join("clang.o");
     // Use the same backend and options as post-allocation hint capture.
@@ -116,6 +124,27 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
                 .arg(&ir),
         )?;
     }
+    if target == Target::Thumb {
+        // Blocks in the order the checkers read loops in (`thumb_layout`): when a function's
+        // layout changes, the object is assembled from the laid-out assembly (llc's is kept as
+        // clang-llc.s), so the linked image is the code that is checked.
+        let (laid_out, changed) = crate::thumb_layout::layout(&fs::read_to_string(&assembly)?);
+        if !changed.is_empty() {
+            fs::copy(&assembly, dir.join("clang-llc.s"))?;
+            fs::write(&assembly, laid_out)?;
+            fs::write(dir.join("thumb-layout.txt"), changed.join("\n") + "\n")?;
+            let (triple, arch) = args.arch(target)?;
+            build::output(
+                Command::new(&args.compiler)
+                    .args(["-target", triple])
+                    .args(arch.iter().filter(|flag| flag.starts_with("-m")))
+                    .args(["-c", "-x", "assembler"])
+                    .arg(&assembly)
+                    .arg("-o")
+                    .arg(&object),
+            )?;
+        }
+    }
     let image = dir.join("linked.elf");
     build::output(
         Command::new(llvm_bin.join("rust-lld"))
@@ -128,24 +157,49 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
     )?;
     let mut assembly = fs::read_to_string(assembly)?;
     let mut data = BTreeMap::new();
+    let mut indirect = BTreeMap::new();
+    let mut globals = BTreeMap::new();
     if target == Target::Thumb {
         let nm = build::output(
             Command::new(llvm_bin.join("llvm-nm"))
                 .args(["--defined-only", "--print-size", "--format=posix"])
                 .arg(&image),
         )?;
-        let globals = crate::thumb_data::data_symbols(&nm);
+        globals = crate::thumb_data::data_symbols(&nm);
         let devices = match &args.device_regions {
             Some(path) => crate::thumb_data::device_regions(&fs::read_to_string(path)?)?,
             None => Vec::new(),
         };
-        let (resolved, uses) = crate::thumb_data::resolve(&assembly, &globals, &devices);
-        data = crate::thumb_data::reached(&uses, &crate::thumb_data::calls(&resolved));
+        let contents = crate::thumb_data::Image::read(&fs::read(&image)?, &nm);
+        let functions: BTreeMap<String, u64> = contents
+            .iter()
+            .flat_map(|c| c.functions.iter().map(|(a, n)| (n.clone(), *a)))
+            .collect();
+        let (resolved, mut uses) =
+            crate::thumb_data::resolve(&assembly, &globals, &functions, &devices);
+        let calls = crate::thumb_data::calls(&resolved);
+        // Function pointers in the data: lent as known read-only words, so a `blx` through one
+        // resolves to a callee (`thumb_data::Image::split`).
+        // Only a function with such a `blx` borrows the words split out; another (a setter that
+        // stores a new pointer) keeps each word in its own mode.
+        if let Some(contents) = contents {
+            let split = contents.split_all(uses.clone());
+            indirect = crate::thumb_data::indirect(&resolved, &split, &contents);
+            for (name, globals) in split {
+                if indirect.contains_key(&name) {
+                    uses.insert(name, globals);
+                }
+            }
+        }
+        data =
+            crate::thumb_data::reached(&uses, &crate::thumb_data::with_indirect(calls, &indirect));
         assembly = resolved;
     }
     Ok(build::Build {
         assembly,
         data,
+        indirect,
+        globals,
         noreturn: crate::llvm_ir::noreturn_functions(&sysroot, &fs::read_to_string(&ir)?)?,
         dependencies: Default::default(),
         annotations: crate::llvm_ir::function_annotations(&sysroot, &fs::read_to_string(&ir)?)?,

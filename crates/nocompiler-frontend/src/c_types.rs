@@ -161,3 +161,80 @@ pub fn struct_parameters(image: &Path, target: Target) -> BTreeMap<String, Vec<O
         })
         .collect()
 }
+
+/// A pointer field of a struct a parameter points to: its offset, and the size and alignment of
+/// its pointee when that is a complete struct.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PointerField {
+    pub offset: u64,
+    pub pointee: Option<(u64, u64)>,
+}
+
+/// For each function with debug information, by parameter index, the pointer fields (by name,
+/// at the top level) of the struct each pointer parameter points to.
+pub fn pointer_fields(
+    image: &Path,
+    target: Target,
+) -> BTreeMap<String, BTreeMap<usize, BTreeMap<String, PointerField>>> {
+    let Ok(bytes) = std::fs::read(image) else {
+        return BTreeMap::new();
+    };
+    let Ok(object) = nocompiler_format::load(&bytes, &nocompiler_format::LoadOptions::default())
+    else {
+        return BTreeMap::new();
+    };
+    let Some(debug) = object.debug else {
+        return BTreeMap::new();
+    };
+    let types = &debug.types;
+    let word_bytes = target.word_bytes();
+    let struct_of = |id: TypeId| match types.get(types.resolve(id)) {
+        Some(Type::Composite(c)) if !c.union => Some(c),
+        _ => None,
+    };
+    let pointee_of = |id: TypeId| match types.get(types.resolve(id)) {
+        Some(Type::Pointer(target)) => Some(*target),
+        _ => None,
+    };
+    debug
+        .functions
+        .values()
+        .map(|function| {
+            let name = function
+                .linkage_name
+                .clone()
+                .unwrap_or_else(|| function.name.clone());
+            let params = function
+                .signature
+                .parameters
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (_, ty))| {
+                    let c = struct_of(pointee_of(*ty)?)?;
+                    let fields: BTreeMap<_, _> = c
+                        .fields
+                        .iter()
+                        .filter(|f| !f.name.is_empty() && f.offset % word_bytes == 0)
+                        .filter_map(|f| {
+                            let target = pointee_of(f.ty)?;
+                            let pointee = struct_of(target).and_then(|inner| {
+                                let size = inner.size.filter(|&s| s > 0)?;
+                                let align = alignment(types, types.resolve(target), word_bytes, 8)?;
+                                Some((size, align))
+                            });
+                            Some((
+                                f.name.clone(),
+                                PointerField {
+                                    offset: f.offset,
+                                    pointee,
+                                },
+                            ))
+                        })
+                        .collect();
+                    (!fields.is_empty()).then_some((index, fields))
+                })
+                .collect();
+            (name, params)
+        })
+        .collect()
+}

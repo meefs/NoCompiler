@@ -103,6 +103,9 @@ fn saved_frame(func: &Func, head: usize) -> Option<(i128, Vec<(i128, u8)>)> {
     let mut written = BTreeSet::new();
     for point in &func.instrs[..head] {
         match &point.instr {
+            // An epilogue that returns: the code after it is reached by branches from before it,
+            // at the depth before it (a candidate; the checker validates the invariant).
+            Instr::Pop { pop_pc: true, .. } => {}
             Instr::Pop { .. } => return None,
             Instr::Push { regs } => {
                 let mut sorted = regs.clone();
@@ -126,7 +129,7 @@ fn saved_frame(func: &Func, head: usize) -> Option<(i128, Vec<(i128, u8)>)> {
 
 /// Registers an instruction may write: destinations, base-register writeback, and the
 /// registers a call clobbers.
-fn written_regs(instr: &Instr) -> Vec<u8> {
+pub(crate) fn written_regs(instr: &Instr) -> Vec<u8> {
     let writeback = |mode: &AddrMode| match *mode {
         AddrMode::PreIndex { rn, .. } | AddrMode::PostIndex { rn, .. } => Some(rn),
         AddrMode::Offset { .. } | AddrMode::RegOffset { .. } => None,
@@ -150,8 +153,20 @@ fn written_regs(instr: &Instr) -> Vec<u8> {
         }
         Instr::MulLong { lo, hi, .. } => vec![*lo, *hi],
         Instr::Pop { regs, .. } => regs.clone(),
+        Instr::Ldm {
+            rn,
+            regs,
+            writeback,
+        } => regs
+            .iter()
+            .copied()
+            .chain(writeback.then_some(*rn))
+            .collect(),
+        Instr::Stm { rn, writeback, .. } => writeback.then_some(*rn).into_iter().collect(),
+        Instr::Ldrex { rt, .. } => vec![*rt],
+        Instr::Strex { rd, .. } | Instr::Mrs { rd } => vec![*rd],
         Instr::Predicated { instr, .. } => written_regs(instr),
-        Instr::Bl { .. } => vec![0, 1, 2, 3, 12, LR_NUM],
+        Instr::Bl { .. } | Instr::Blx { .. } => vec![0, 1, 2, 3, 12, LR_NUM],
         _ => vec![],
     }
 }
@@ -165,6 +180,12 @@ pub fn bind_saved_frame(
     func: &Func,
     annotations: BTreeMap<usize, String>,
 ) -> BTreeMap<usize, String> {
+    // Registers holding a stack address (`mov r7, sp`): their value at each point as the entry
+    // `sp` plus a constant, from the forward analysis.
+    let entry_sp = Var(u32::MAX - 1);
+    let mut start = ThumbState::default();
+    start.regs.insert(SP_NUM, Lin::var(entry_sp));
+    let states = analyze_forward(func, start, &BTreeSet::new());
     annotations
         .into_iter()
         .map(|(line, text)| {
@@ -176,6 +197,23 @@ pub fn bind_saved_frame(
                     return None;
                 }
                 let mut extra = vec![format!("sp: int(entry_sp - {})", -depth)];
+                // and each register the loop does not name that holds a stack address there
+                if let Some(state) = states.get(head).and_then(Option::as_ref) {
+                    for (&reg, value) in &state.regs {
+                        let name = reg_name(reg);
+                        let named = rest.contains(&format!(" {name}: "))
+                            || rest.contains(&format!(",{name}: "));
+                        if reg == SP_NUM
+                            || named
+                            || value.terms.len() != 1
+                            || value.terms.get(&entry_sp) != Some(&1)
+                            || value.konst > 0
+                        {
+                            continue;
+                        }
+                        extra.push(format!("{name}: int(entry_sp - {})", -value.konst));
+                    }
+                }
                 for (offset, reg) in slots {
                     extra.push(format!(
                         "[sp + {}, 4]: int(entry_{})",
@@ -183,8 +221,14 @@ pub fn bind_saved_frame(
                         reg_name(reg)
                     ));
                 }
-                let at = rest.find(" where ")?;
+                // Before the facts, the measure, or at the end of an invariant with neither.
+                let at = rest
+                    .find(" where ")
+                    .or_else(|| rest.find(" decreases "))
+                    .unwrap_or(rest.trim_end_matches('\n').len());
                 let (before, after) = rest.split_at(at);
+                // `[] ` (no register bindings yet): no comma after the variable list
+                let before = before.trim_end();
                 let separator = if before.ends_with(']') || before.is_empty() {
                     " "
                 } else {
@@ -294,7 +338,22 @@ pub fn stack(funcs: &[Func], mut budgets: BTreeMap<String, i128>) -> BTreeMap<St
             })
             .collect();
         if ready.is_empty() {
-            break;
+            // A callee outside the unit without a stack (no contract: the call is rejected
+            // anyway) counts as 0, so that its in-unit callers still add up their own frames
+            // (a caller checked against a rejected callee's generated contract then has room
+            // for it). The checker verifies every stack clause.
+            let defined: BTreeSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
+            let unknown: Vec<String> = funcs
+                .iter()
+                .filter(|f| !budgets.contains_key(&f.name))
+                .flat_map(|f| calls(f).into_iter().map(|(c, _)| c.to_owned()))
+                .filter(|c| !defined.contains(c.as_str()) && !budgets.contains_key(c))
+                .collect();
+            if unknown.is_empty() {
+                break;
+            }
+            budgets.extend(unknown.into_iter().map(|c| (c, 0)));
+            continue;
         }
         budgets.extend(ready);
     }
@@ -310,6 +369,23 @@ pub fn stack(funcs: &[Func], mut budgets: BTreeMap<String, i128>) -> BTreeMap<St
 #[derive(Clone, Default, PartialEq, Eq)]
 struct ThumbState {
     regs: BTreeMap<u8, Lin>,
+    /// A word loaded from a pointer parameter at a constant offset is named (`field_var`), so that
+    /// the accesses through it can be lent as a nested borrow (`nested_requirements`).
+    fields: bool,
+}
+
+/// Tag of the variables that name a word loaded from a pointer parameter (`field_var`).
+const FIELD_TAG: u32 = 0x4000_0000;
+
+/// The variable naming the word at `param + offset` (a pointer field), if `offset` is encodable.
+fn field_var(param: Var, offset: i128) -> Option<Var> {
+    (param.0 < 0x4000 && (0..0x1_0000).contains(&offset))
+        .then_some(Var(FIELD_TAG | (param.0 << 16) | offset as u32))
+}
+
+/// The pointer parameter and offset a `field_var` names.
+fn field_of(var: Var) -> Option<(Var, i128)> {
+    (var.0 & FIELD_TAG != 0).then(|| (Var((var.0 & !FIELD_TAG) >> 16), i128::from(var.0 & 0xffff)))
 }
 
 impl ThumbState {
@@ -417,9 +493,20 @@ impl ThumbState {
                 };
                 self.set(*rd, out);
             }
-            Instr::Load { rt, mode, .. } => {
+            Instr::Load {
+                rt, mode, width, ..
+            } => {
+                let field = (self.fields && *width == 4)
+                    .then(|| self.effective_address(mode))
+                    .flatten()
+                    .and_then(|ea| {
+                        let (&var, &coeff) = ea.terms.first_key_value()?;
+                        (ea.terms.len() == 1 && coeff == 1 && field_of(var).is_none())
+                            .then_some(())?;
+                        field_var(var, ea.konst)
+                    });
                 self.apply_writeback(mode);
-                self.set(*rt, None);
+                self.set(*rt, field.map(Lin::var));
             }
             Instr::Store { mode, .. } | Instr::Strd { mode, .. } => {
                 self.apply_writeback(mode);
@@ -443,12 +530,12 @@ impl ThumbState {
                     self.set(r, None);
                 }
             }
-            Instr::Bl { .. } => self.after_call(),
+            Instr::Bl { .. } | Instr::Blx { .. } => self.after_call(),
             Instr::CmpImm { .. }
             | Instr::CmpReg { .. }
             | Instr::CmnImm { .. }
             | Instr::CmnReg { .. }
-            | Instr::CmpShifted
+            | Instr::CmpShifted { .. }
             | Instr::TestFlags
             | Instr::Nop
             | Instr::Barrier
@@ -461,12 +548,38 @@ impl ThumbState {
                 self.set(*lo, None);
                 self.set(*hi, None);
             }
-            Instr::Predicated { instr, .. } => match **instr {
-                Instr::MovImm { rd, .. } | Instr::MovReg { rd, .. } | Instr::Movw { rd, .. } => {
-                    self.set(rd, None)
+            Instr::Predicated { instr, .. } => {
+                for reg in written_regs(instr) {
+                    self.set(reg, None);
                 }
-                _ => {}
-            },
+            }
+            Instr::Ldm {
+                rn,
+                regs,
+                writeback,
+            } => {
+                if *writeback {
+                    let delta = 4 * i128::from(regs.len() as u64);
+                    let next = self.reg(*rn).and_then(|v| v.add_const(delta));
+                    self.set(*rn, next);
+                }
+                for &r in regs {
+                    self.set(r, None);
+                }
+            }
+            Instr::Stm {
+                rn,
+                regs,
+                writeback: true,
+            } => {
+                let delta = 4 * i128::from(regs.len() as u64);
+                let next = self.reg(*rn).and_then(|v| v.add_const(delta));
+                self.set(*rn, next);
+            }
+            Instr::Stm { .. } | Instr::Clrex | Instr::Msr { .. } | Instr::Cps => {}
+            Instr::Mrs { rd } => self.set(*rd, None),
+            Instr::Ldrex { rt, .. } => self.set(*rt, None),
+            Instr::Strex { rd, .. } => self.set(*rd, None),
         }
     }
 
@@ -477,7 +590,10 @@ impl ThumbState {
             .filter(|&(&r, v)| other.regs.get(&r) == Some(v))
             .map(|(&r, v)| (r, v.clone()))
             .collect();
-        Self { regs }
+        Self {
+            regs,
+            fields: self.fields,
+        }
     }
 }
 
@@ -556,11 +672,152 @@ fn analyze_forward(
     states
 }
 
-/// Infer fixed-offset raw-pointer regions from Thumb-2 loads/stores.
+/// The length of an assumed callee's byte borrow: a constant, or `scale` times the value of an
+/// argument register at the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalleeLen {
+    Const(i128),
+    Reg(u8, i128),
+}
+
+/// A byte borrow of an assumed callee's contract at the pointer in argument register `reg`, or,
+/// with `field`, at the pointer stored in the word `field` bytes past it (`p ↦ {20: i32(q)}, q ↦
+/// bytes[16]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalleeBorrow {
+    pub reg: u8,
+    /// The borrow starts `shift` bytes past the pointer (a piece of a split borrow).
+    pub shift: i128,
+    pub field: Option<i128>,
+    pub len: CalleeLen,
+    pub align: i128,
+    pub writable: bool,
+}
+
+/// The byte borrows of a Thumb contract text (`#: extern fn f [d, n] in r0: int(d), r2: int(n)
+/// borrow d |-> bytes[n] rw where 4 | d`) whose base and length are parameters bound to argument
+/// registers (or constants): what a caller must lend at the call.
+pub fn callee_borrows(text: &str) -> Vec<CalleeBorrow> {
+    // Input registers are bound before ` out `; borrows may follow it (a generated contract
+    // appends the nested borrows of stored pointers at the end).
+    let text = text.replace('↦', "|->");
+    let head = text.split(" out ").next().unwrap_or_default().to_owned();
+    let mut regs = BTreeMap::new();
+    for reg in 0..4u8 {
+        let key = format!("r{reg}: int(");
+        if let Some(at) = head.find(&key) {
+            let rest = &text[at + key.len()..];
+            if let Some(close) = rest.find(')') {
+                regs.insert(rest[..close].trim().to_owned(), reg);
+            }
+        }
+    }
+    let align = |name: &str| {
+        [8, 4, 2]
+            .into_iter()
+            .find(|k| {
+                text.contains(&format!("{k} | {name},"))
+                    || text.ends_with(&format!("{k} | {name}"))
+                    || text.contains(&format!("{k} | {name} "))
+            })
+            .unwrap_or(1)
+    };
+    // names bound by an `i32` field of a borrow at an argument register: (register, offset)
+    let mut fields = BTreeMap::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(" |-> bytes[") {
+        // `NAME` or `NAME + K` (a piece of a split borrow)
+        let words: Vec<&str> = rest[..at].rsplit([' ', ',']).take(3).collect();
+        let (base, shift) = match words.as_slice() {
+            [k, "+", name, ..] if k.parse::<i128>().is_ok() => {
+                ((*name).to_owned(), k.parse::<i128>().unwrap_or(0))
+            }
+            [name, ..] => ((*name).to_owned(), 0),
+            [] => (String::new(), 0),
+        };
+        let after = &rest[at + " |-> bytes[".len()..];
+        rest = after;
+        let Some(&reg) = regs.get(&base) else {
+            continue;
+        };
+        let Some(close) = after.find(']') else { break };
+        let tail = after[close + 1..].trim_start();
+        let tail = tail
+            .strip_prefix("rw")
+            .or_else(|| tail.strip_prefix("ro"))
+            .unwrap_or(tail);
+        let Some(body) = tail.trim_start().strip_prefix('{') else {
+            continue;
+        };
+        let Some(end) = body.find('}') else { continue };
+        for entry in body[..end].split(',') {
+            if let Some((offset, value)) = entry.split_once(':')
+                && let Ok(offset) = offset.trim().parse::<i128>()
+                && let Some(name) = value
+                    .trim()
+                    .strip_prefix("i32(")
+                    .and_then(|v| v.strip_suffix(')'))
+            {
+                fields.insert(name.trim().to_owned(), (reg, shift + offset));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(" |-> bytes[") {
+        let words: Vec<&str> = rest[..at].rsplit([' ', ',']).take(3).collect();
+        let (base, shift) = match words.as_slice() {
+            [k, "+", name, ..] if k.parse::<i128>().is_ok() => {
+                ((*name).to_owned(), k.parse::<i128>().unwrap_or(0))
+            }
+            [name, ..] => ((*name).to_owned(), 0),
+            [] => (String::new(), 0),
+        };
+        let after = &rest[at + " |-> bytes[".len()..];
+        let Some(close) = after.find(']') else { break };
+        let length = after[..close].trim();
+        let writable = after[close + 1..].trim_start().starts_with("rw");
+        rest = &after[close + 1..];
+        let (reg, field) = match (regs.get(&base), fields.get(&base)) {
+            (Some(&reg), _) => (reg, None),
+            (None, Some(&(reg, offset))) if shift == 0 => (reg, Some(offset)),
+            _ => continue,
+        };
+        let len = if let Ok(n) = length.parse::<i128>() {
+            CalleeLen::Const(n)
+        } else {
+            let (scale, name) = match length.split_once('*') {
+                Some((k, name)) => match k.trim().parse::<i128>() {
+                    Ok(k) => (k, name.trim()),
+                    Err(_) => continue,
+                },
+                None => (1, length),
+            };
+            match regs.get(name) {
+                Some(&r) => CalleeLen::Reg(r, scale),
+                None => continue,
+            }
+        };
+        out.push(CalleeBorrow {
+            reg,
+            shift: if field.is_some() { 0 } else { shift },
+            field,
+            len,
+            align: align(&base),
+            writable,
+        });
+    }
+    out
+}
+
+/// Infer fixed-offset raw-pointer regions from Thumb-2 loads/stores, from the regions of the
+/// in-unit callees, and from the byte borrows of assumed callees (`callee_borrows`) at the
+/// pointer a parameter passes on.
 pub fn requirements(
     funcs: &[Func],
     pointers: &BTreeMap<String, BTreeMap<Reg, Var>>,
     pruned_edges: &BTreeMap<String, BTreeSet<(usize, usize)>>,
+    callee_borrows: &BTreeMap<String, Vec<CalleeBorrow>>,
 ) -> Requirements {
     let empty_pruned = BTreeSet::new();
     let mut pending: BTreeMap<_, _> = funcs
@@ -636,12 +893,183 @@ pub fn requirements(
                             record(ea, region.bytes, region.alignment, region.writable);
                         }
                     }
+                } else if let Some(callee) = callee
+                    && let Some(borrows) = callee_borrows.get(callee)
+                {
+                    for borrow in borrows.iter().filter(|b| b.field.is_none()) {
+                        let bytes = match borrow.len {
+                            CalleeLen::Const(n) => Some(n),
+                            CalleeLen::Reg(r, scale) => state
+                                .regs
+                                .get(&r)
+                                .and_then(Lin::as_const)
+                                .and_then(|n| n.checked_mul(scale)),
+                        };
+                        if let Some(bytes) = bytes.filter(|&n| n > 0)
+                            && let Some(ea) = state
+                                .regs
+                                .get(&borrow.reg)
+                                .and_then(|v| v.add_const(borrow.shift))
+                        {
+                            record(ea, bytes, borrow.align, borrow.writable);
+                        }
+                    }
                 }
             }
             all.insert(f.name.clone(), regions);
             pending.remove(&f.name);
         }
     }
+    all
+}
+
+/// Nested byte regions of a function, by (pointer parameter register, field offset): the region
+/// at the pointer stored in the word `offset` bytes past that parameter.
+pub type Nested = BTreeMap<(Reg, i128), Region>;
+
+/// The regions a function reaches through a pointer stored in a field of a pointer parameter
+/// (one level): its own accesses through the loaded word, those of in-unit callees it passes the
+/// loaded word to (`plain`, their regions) or the parameter to (their nested regions), and the
+/// borrows of assumed callees (`callee_borrows`) at either.
+pub fn nested_requirements(
+    funcs: &[Func],
+    pointers: &BTreeMap<String, BTreeMap<Reg, Var>>,
+    pruned_edges: &BTreeMap<String, BTreeSet<(usize, usize)>>,
+    plain: &Requirements,
+    callee_borrows: &BTreeMap<String, Vec<CalleeBorrow>>,
+) -> BTreeMap<String, Nested> {
+    let empty_pruned = BTreeSet::new();
+    let mut pending: BTreeMap<_, _> = funcs
+        .iter()
+        .filter(|f| pointers.get(&f.name).is_some_and(|p| !p.is_empty()))
+        .map(|f| (f.name.clone(), f))
+        .collect();
+    let mut all: BTreeMap<String, Nested> = BTreeMap::new();
+    loop {
+        let ready: Vec<_> = pending
+            .values()
+            .copied()
+            .filter(|f| calls(f).iter().all(|(c, _)| !pending.contains_key(*c)))
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for f in ready {
+            let vars = &pointers[&f.name];
+            let reg_of = |var: Var| vars.iter().find(|&(_, &v)| v == var).map(|(&r, _)| r);
+            let mut start = ThumbState {
+                fields: true,
+                ..ThumbState::default()
+            };
+            for (&reg, &var) in vars {
+                start.regs.insert(reg.0, Lin::var(var));
+            }
+            let pruned = pruned_edges.get(&f.name).unwrap_or(&empty_pruned);
+            let states = analyze_forward(f, start, pruned);
+            let mut nested = Nested::new();
+            let mut insert = |key: (Reg, i128), end: i128, align: i128, write: bool| {
+                if end <= 0 || end > i128::from(i32::MAX) || key.1 < 0 || key.1 % 4 != 0 {
+                    return;
+                }
+                let entry = nested.entry(key).or_insert(Region {
+                    bytes: 0,
+                    alignment: 1,
+                    writable: false,
+                });
+                entry.bytes = entry.bytes.max(end);
+                entry.alignment = entry.alignment.max(align);
+                entry.writable |= write;
+            };
+            // An access at `addr` (`bytes` long) through a loaded field pointer: the key and end.
+            let through = |addr: &Lin, bytes: i128, align: i128| {
+                let (&var, &coeff) = addr.terms.first_key_value()?;
+                if addr.terms.len() != 1
+                    || coeff != 1
+                    || addr.konst < 0
+                    || (align > 1 && addr.konst % align != 0)
+                {
+                    return None;
+                }
+                let (param, offset) = field_of(var)?;
+                Some(((reg_of(param)?, offset), addr.konst + bytes))
+            };
+            // A parameter (plus a constant) passed on: its register and the constant.
+            let param_at = |value: &Lin| {
+                let (&var, &coeff) = value.terms.first_key_value()?;
+                if value.terms.len() != 1 || coeff != 1 || field_of(var).is_some() {
+                    return None;
+                }
+                Some((reg_of(var)?, value.konst))
+            };
+            for (point, state) in f.instrs.iter().zip(states.iter()) {
+                let Some(state) = state else { continue };
+                if let Some((mode, bytes, align, write)) = mem_access(&point.instr)
+                    && let Some(ea) = state.effective_address(mode)
+                    && let Some((key, end)) = through(&ea, bytes, align)
+                {
+                    insert(key, end, align, write);
+                }
+                let callee = match &point.instr {
+                    Instr::Bl { target } => Some(target.as_str()),
+                    Instr::B { target } if !f.labels.contains_key(target) => Some(target.as_str()),
+                    _ => None,
+                };
+                let Some(callee) = callee else { continue };
+                if let Some(regions) = plain.get(callee) {
+                    for (&reg, region) in regions {
+                        if let Some(value) = state.regs.get(&reg.0)
+                            && let Some((key, end)) = through(value, region.bytes, region.alignment)
+                        {
+                            insert(key, end, region.alignment, region.writable);
+                        }
+                    }
+                }
+                if let Some(inner) = all.get(callee) {
+                    for (&(reg, offset), region) in inner {
+                        if let Some((at, shift)) = state.regs.get(&reg.0).and_then(param_at) {
+                            insert(
+                                (at, shift + offset),
+                                region.bytes,
+                                region.alignment,
+                                region.writable,
+                            );
+                        }
+                    }
+                }
+                for borrow in callee_borrows.get(callee).into_iter().flatten() {
+                    let bytes = match borrow.len {
+                        CalleeLen::Const(n) => Some(n),
+                        CalleeLen::Reg(r, scale) => state
+                            .regs
+                            .get(&r)
+                            .and_then(Lin::as_const)
+                            .and_then(|n| n.checked_mul(scale)),
+                    };
+                    let (Some(bytes), Some(value)) = (bytes, state.regs.get(&borrow.reg)) else {
+                        continue;
+                    };
+                    match borrow.field {
+                        None => {
+                            if let Some((key, end)) = value
+                                .add_const(borrow.shift)
+                                .and_then(|value| through(&value, bytes, borrow.align))
+                            {
+                                insert(key, end, borrow.align, borrow.writable);
+                            }
+                        }
+                        Some(offset) => {
+                            if let Some((at, shift)) = param_at(value) {
+                                insert((at, shift + offset), bytes, borrow.align, borrow.writable);
+                            }
+                        }
+                    }
+                }
+            }
+            all.insert(f.name.clone(), nested);
+            pending.remove(&f.name);
+        }
+    }
+    all.retain(|_, nested| !nested.is_empty());
     all
 }
 
@@ -889,6 +1317,94 @@ mod tests {
     };
 
     #[test]
+    fn nested_borrows_of_an_assumed_callee_contract() {
+        // a nested borrow at the pointer stored in a field, also of a split borrow
+        let text = "extern fn g [a, b, c] in r0: int(a) borrow a |-> bytes[20] rw, a + 20 |-> \
+                    bytes[4] ro {0: i32(b)}, a + 24 |-> bytes[4] ro {0: i32(c)}, b |-> bytes[16] \
+                    ro, c |-> bytes[8] rw where 4 | a, 4 | b out r0: int stack 0";
+        let borrows = callee_borrows(text);
+        let at = |field| borrows.iter().find(|b| b.field == Some(field)).copied();
+        assert_eq!(
+            at(20),
+            Some(CalleeBorrow {
+                reg: 0,
+                shift: 0,
+                field: Some(20),
+                len: CalleeLen::Const(16),
+                align: 4,
+                writable: false,
+            })
+        );
+        assert_eq!(
+            at(24).map(|b| (b.len, b.writable)),
+            Some((CalleeLen::Const(8), true))
+        );
+        // the pieces of the split borrow at the argument itself
+        assert!(borrows.iter().any(|b| b.field.is_none() && b.shift == 20));
+        // a generated contract puts the nested borrow after the output (`mbedtls_mpi_lset`)
+        let generated = "#: extern fn mbedtls_mpi_lset [p0, x1, p0_f0] in r0: int(p0), r1: int(x1) \
+                         borrow p0 |-> bytes[4] ro {0: i32(p0_f0)}, p0 + 4 |-> bytes[4] rw where \
+                         4 | p0 out r0: int borrow 0x20000078 |-> bytes[4] ro borrow p0_f0 |-> \
+                         bytes[4] rw requires p0_f0 < 2147483648, 4 | p0_f0 stack 0";
+        let borrows = callee_borrows(generated);
+        assert_eq!(
+            borrows
+                .iter()
+                .find(|b| b.field == Some(0))
+                .map(|b| (b.reg, b.len, b.align, b.writable)),
+            Some((0, CalleeLen::Const(4), 4, true))
+        );
+        // the static after `out` is not an argument's
+        assert_eq!(borrows.len(), 3);
+    }
+
+    #[test]
+    fn borrows_of_an_assumed_callee_contract() {
+        let memcpy = "#: extern fn memcpy [d, s, n] in r0: int(d), r1: int(s), r2: int(n) \
+                      borrow d |-> bytes[n] rw, s |-> bytes[n] ro where d + n <= 4294967296, \
+                      0 <= n out r0: int(d) stack 64";
+        assert_eq!(
+            callee_borrows(memcpy),
+            vec![
+                CalleeBorrow {
+                    reg: 0,
+                    shift: 0,
+                    field: None,
+                    len: CalleeLen::Reg(2, 1),
+                    align: 1,
+                    writable: true
+                },
+                CalleeBorrow {
+                    reg: 1,
+                    shift: 0,
+                    field: None,
+                    len: CalleeLen::Reg(2, 1),
+                    align: 1,
+                    writable: false
+                },
+            ]
+        );
+        // a static's borrow and the result are not the caller's to lend at a parameter
+        let open = "#: partial extern fn flash_area_open [x0, p1] in r0: int(x0), r1: int(p1) \
+                    borrow p1 |-> bytes[4] rw where 0 <= x0 < 256, 4 | p1 out r0: int borrow \
+                    0x800e170 |-> bytes[16] ro stack 0";
+        assert_eq!(
+            callee_borrows(open),
+            vec![CalleeBorrow {
+                reg: 1,
+                shift: 0,
+                field: None,
+                len: CalleeLen::Const(4),
+                align: 4,
+                writable: true
+            }]
+        );
+        let words = "#: extern fn z [p0, x1] in r0: int(p0), r1: int(x1) borrow p0 |-> bytes[4*x1] rw \
+                     where 4 | p0 stack 0";
+        assert_eq!(callee_borrows(words)[0].len, CalleeLen::Reg(1, 4));
+    }
+
+    #[test]
     fn thumb_stack_and_raw_pointer_requirements() {
         let asm = "\
 .syntax unified
@@ -920,11 +1436,189 @@ call_get2:
             ("get2".to_owned(), BTreeMap::from([(Reg(0), Var(0))])),
             ("call_get2".to_owned(), BTreeMap::from([(Reg(0), Var(0))])),
         ]);
-        let reqs = requirements(&prog.funcs, &raw, &BTreeMap::new());
+        let reqs = requirements(&prog.funcs, &raw, &BTreeMap::new(), &BTreeMap::new());
         assert_eq!(reqs["get2"][&Reg(0)].bytes, 8);
         assert_eq!(reqs["get2"][&Reg(0)].alignment, 4);
         assert!(!reqs["get2"][&Reg(0)].writable);
         assert_eq!(reqs["call_get2"][&Reg(0)].bytes, 8);
+    }
+
+    #[test]
+    fn nested_regions_through_a_stored_pointer() {
+        // dev reads 8 bytes through the pointer at offset 20; call_dev passes its parameter on,
+        // and pass_dev passes the stored pointer to an in-unit callee that reads 4 bytes there
+        let asm = "\
+.syntax unified
+.thumb
+.text
+.globl dev
+.thumb_func
+.type dev,%function
+dev:
+    ldr r1, [r0, #20]
+    ldr r0, [r1, #4]
+    bx lr
+.size dev, .-dev
+.globl call_dev
+.thumb_func
+.type call_dev,%function
+call_dev:
+    push {r7, lr}
+    bl dev
+    pop {r7, pc}
+.size call_dev, .-call_dev
+.globl get
+.thumb_func
+.type get,%function
+get:
+    ldr r0, [r0]
+    bx lr
+.size get, .-get
+.globl pass_dev
+.thumb_func
+.type pass_dev,%function
+pass_dev:
+    push {r7, lr}
+    ldr r0, [r0, #8]
+    bl get
+    pop {r7, pc}
+.size pass_dev, .-pass_dev
+";
+        let prog = nocompiler_typed::thumb::parse::parse(asm).unwrap();
+        let one = BTreeMap::from([(Reg(0), Var(0))]);
+        let raw: BTreeMap<_, _> = ["dev", "call_dev", "get", "pass_dev"]
+            .into_iter()
+            .map(|f| (f.to_owned(), one.clone()))
+            .collect();
+        let plain = requirements(&prog.funcs, &raw, &BTreeMap::new(), &BTreeMap::new());
+        let nested = nested_requirements(
+            &prog.funcs,
+            &raw,
+            &BTreeMap::new(),
+            &plain,
+            &BTreeMap::new(),
+        );
+        let at = |f: &str, offset| nested[f][&(Reg(0), offset)];
+        assert_eq!((at("dev", 20).bytes, at("dev", 20).alignment), (8, 4));
+        assert_eq!(at("call_dev", 20).bytes, 8);
+        assert_eq!(at("pass_dev", 8).bytes, 4);
+        assert!(!nested.contains_key("get"));
+    }
+
+    #[test]
+    fn stack_adds_in_unit_callees_past_a_callee_without_contract() {
+        // grow calls calloc, which has no stack here (no contract): grow and its caller still
+        // count their own frames, so the caller has room for grow's generated contract
+        let asm = "\
+.syntax unified
+.thumb
+.text
+.globl set_bit
+.thumb_func
+.type set_bit,%function
+set_bit:
+    push {r4, r5, r6, r7, lr}
+    sub sp, #4
+    bl grow
+    add sp, #4
+    pop {r4, r5, r6, r7, pc}
+.size set_bit, .-set_bit
+.globl grow
+.thumb_func
+.type grow,%function
+grow:
+    push {r4, r5, r7, lr}
+    bl calloc
+    pop {r4, r5, r7, pc}
+.size grow, .-grow
+";
+        let parsed = nocompiler_typed::thumb::parse::parse(asm).unwrap();
+        let stacks = stack(&parsed.funcs, BTreeMap::new());
+        assert_eq!(stacks["grow"], "stack 16");
+        assert_eq!(stacks["set_bit"], "stack 40");
+    }
+
+    #[test]
+    fn loop_head_binds_a_register_holding_a_stack_address() {
+        // `mov r7, sp` before the loop: r7 points to a local the loop passes to a callee
+        let asm = "\
+.syntax unified
+.thumb
+.text
+.globl poll
+.thumb_func
+.type poll,%function
+poll:
+    push {r7, lr}
+    sub sp, #8
+    mov r7, sp
+.LBB0_1:
+    #: inv [m] r1: int(m) where 1 <= m decreases m
+    mov r0, r7
+    subs r1, #1
+    bne .LBB0_1
+    add sp, #8
+    pop {r7, pc}
+.size poll, .-poll
+";
+        let parsed = nocompiler_typed::thumb::parse::parse(asm).unwrap();
+        let func = &parsed.funcs[0];
+        let head = func
+            .instrs
+            .iter()
+            .find(|p| !p.annots.is_empty())
+            .unwrap()
+            .line;
+        let generated = "\t#: inv [m] r1: int(m) where 1 <= m decreases m\n";
+        let patched = bind_saved_frame(func, BTreeMap::from([(head, generated.to_owned())]));
+        assert_eq!(
+            patched[&head],
+            "\t#: inv [m] r1: int(m), sp: int(entry_sp - 16), r7: int(entry_sp - 16), [sp + 8, \
+             4]: int(entry_r7), [sp + 12, 4]: int(entry_lr) where 1 <= m decreases m\n"
+        );
+    }
+
+    #[test]
+    fn loop_head_after_an_early_return_binds_saved_slots() {
+        // A `pop {..., pc}` return before the loop (in address order) does not end the scan:
+        // the loop is reached by a branch from before it, at the depth after the `push`.
+        let asm = "\
+.syntax unified
+.thumb
+.text
+.globl clear_or_quit
+.thumb_func
+.type clear_or_quit,%function
+clear_or_quit:
+    push {r4, lr}
+    cmp r1, #0
+    bne .LBB0_2
+    pop {r4, pc}
+.LBB0_2:
+    movs r4, #0
+.LBB0_3:
+    #: inv [m] r1: int(m) where 1 <= m decreases m
+    str r4, [r0], #4
+    subs r1, #1
+    bne .LBB0_3
+    pop {r4, pc}
+.size clear_or_quit, .-clear_or_quit
+";
+        let parsed = nocompiler_typed::thumb::parse::parse(asm).unwrap();
+        let func = &parsed.funcs[0];
+        let head = func
+            .instrs
+            .iter()
+            .find(|p| !p.annots.is_empty())
+            .unwrap()
+            .line;
+        let generated = "\t#: inv [m] r1: int(m) where 1 <= m decreases m\n";
+        let patched = bind_saved_frame(func, BTreeMap::from([(head, generated.to_owned())]));
+        assert_eq!(
+            patched[&head],
+            "\t#: inv [m] r1: int(m), sp: int(entry_sp - 8), [sp + 0, 4]: int(entry_r4), \
+             [sp + 4, 4]: int(entry_lr) where 1 <= m decreases m\n"
+        );
     }
 
     #[test]
@@ -980,6 +1674,27 @@ diff8:
              [sp + 0, 4]: int(entry_r4), [sp + 4, 4]: int(entry_lr) \
              where 1 <= m <= x2 decreases m\n"
         );
+        // An invariant without facts, or without facts and measure, is bound the same way.
+        for (generated, bound) in [
+            (
+                "\t#: inv [m] r2: int(m) decreases m\n",
+                "\t#: inv [m] r2: int(m), sp: int(entry_sp - 8), [sp + 0, 4]: int(entry_r4), \
+                 [sp + 4, 4]: int(entry_lr) decreases m\n",
+            ),
+            (
+                "\t#: inv [m] r2: int(m)\n",
+                "\t#: inv [m] r2: int(m), sp: int(entry_sp - 8), [sp + 0, 4]: int(entry_r4), \
+                 [sp + 4, 4]: int(entry_lr)\n",
+            ),
+            (
+                "\t#: inv [] \n",
+                "\t#: inv [] sp: int(entry_sp - 8), [sp + 0, 4]: int(entry_r4), \
+                 [sp + 4, 4]: int(entry_lr)\n",
+            ),
+        ] {
+            let patched = bind_saved_frame(func, BTreeMap::from([(head, generated.to_owned())]));
+            assert_eq!(patched[&head], bound);
+        }
 
         // The checker accepts the patched invariant and rejects the generated one.
         let sig = "#: fn diff8 [p0, p1, x2] in r0: int(p0), r1: int(p1), r2: int(x2) \
@@ -1058,7 +1773,7 @@ too_small:
         let parsed = nocompiler_typed::thumb::parse::parse(&body).unwrap();
         let stacks = stack(&parsed.funcs, BTreeMap::new());
         let raw = BTreeMap::from([("get2".to_owned(), BTreeMap::from([(Reg(0), Var(0))]))]);
-        let reqs = requirements(&parsed.funcs, &raw, &BTreeMap::new());
+        let reqs = requirements(&parsed.funcs, &raw, &BTreeMap::new(), &BTreeMap::new());
 
         let cd_layout = Layout {
             output: crate::abi::Ret::Int(crate::abi::Int::U32),

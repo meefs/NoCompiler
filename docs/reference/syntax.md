@@ -84,7 +84,7 @@ TOKEN
 - **Fields** state memory contents:
   - `{k: int(e)}` means the 8-byte word at offset `k` is `e` (mod 2^64).
   - `{k: u8(e)}` means the byte at offset `k` is exactly `e`. Only on read-only entry capabilities.
-  - `{k: i32(e)}` means the 4-byte word at offset `k` (4-aligned) is the signed 32-bit integer `e`; `lw` there gives `e`. Only on read-only entry capabilities (RV64).
+  - `{k: i32(e)}` means the 4-byte word at offset `k` (4-aligned) is the signed 32-bit integer `e`; `lw` there gives `e`. Only on read-only entry capabilities (RV64; on Thumb also stacked arguments, static pointer words and nested borrows `p ↦ bytes[24] ro {20: i32(q)}, q ↦ bytes[16] ro`, where `q` is a parameter only the field names). On Thumb a writable borrow may carry one too (`p ↦ bytes[24] rw {20: i32(q)}`); a store over the word, or a call that lends it writable, drops the fact.
   - On a `borrow`, `{…} -> {…}` gives entry fields, then exit fields; without `->` they are the same.
 
 ## 4. Loops and joins
