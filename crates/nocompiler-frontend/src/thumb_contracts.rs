@@ -229,7 +229,7 @@ pub(super) fn nested_borrows(
 }
 
 /// Byte borrows `BASE |-> bytes[LEN] MODE` in a contract text: (base, length, writable).
-fn byte_borrows(text: &str) -> Vec<(String, String, bool)> {
+pub(super) fn byte_borrows(text: &str) -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find(" |-> bytes[") {

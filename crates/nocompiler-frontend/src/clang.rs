@@ -133,7 +133,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
             fs::copy(&assembly, dir.join("clang-llc.s"))?;
             fs::write(&assembly, laid_out)?;
             fs::write(dir.join("thumb-layout.txt"), changed.join("\n") + "\n")?;
-            let (triple, arch) = args.arch(target)?;
+            let (triple, arch) = args.arch(target);
             build::output(
                 Command::new(&args.compiler)
                     .args(["-target", triple])
