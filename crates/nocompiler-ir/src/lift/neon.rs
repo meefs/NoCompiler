@@ -1211,6 +1211,28 @@ fn float(mut b: Builder, i: &Insn) -> Lifted {
             clear_tail(&mut b, d, count * size as u64);
             b.finish(true)
         }
+        // FMLA accumulates into the old destination, independently per lane.
+        "fmla" => {
+            let (Some((x, nx, sx)), Some((y, ny, sy))) =
+                (ops.get(1).and_then(vector), ops.get(2).and_then(vector))
+            else {
+                return b.unimplemented();
+            };
+            if (nx, sx) != (count, size) || (ny, sy) != (count, size) || ops.len() != 3 {
+                return b.unimplemented();
+            }
+            for n in 0..count {
+                let acc = lane(d, n, size);
+                let r = b.eval(
+                    Op::FloatMulAdd,
+                    size,
+                    &[lane(x, n, size), lane(y, n, size), acc],
+                );
+                b.emit(Op::Copy, Some(acc), &[r]);
+            }
+            clear_tail(&mut b, d, count * size as u64);
+            b.finish(true)
+        }
         // The fused multiply-adds, which round once: `fmadd` is `a + n * m`,
         // and the other three negate one side or the other.
         "fmadd" | "fmsub" | "fnmadd" | "fnmsub" => {

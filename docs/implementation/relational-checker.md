@@ -590,6 +590,22 @@ runs only with `--infer lean`. A rejection therefore never waits for a Lean sear
 | Rust, sampling | Runs both functions on random inputs. Places cuts at loop latches, with visit ratios taken from the sampled visit counts (k:1 for unrolled loops). Solves each register as an affine term mod 2^64, and degree-2 terms of a counter and an argument register. Keeps candidate facts that hold in every sample. |
 | Lean | Proposes cuts at loop heads and latches from a fixed list of ratios, filtered by how the segments end. Prunes non-inductive facts (Houdini). Keeps the first certificate the checker accepts. |
 
+AArch64 cut discovery follows reachable direct edges from the entry, including
+in-domain call targets and their return sites. A register-indirect jump can
+target any word, so discovery conservatively retains the domain in that case.
+This filtering only selects candidate cuts. The checker still uses the original
+code and domain.
+
+The AArch64 Rust symbolic step encodes supported FP arithmetic and comparisons
+using the same `Tm.uf` keys as Lean's `Rel.Exec.fpK`. Operands stay ordered and
+a fused multiply-add has its own key. The sampler uses concrete IR operations,
+including per-lane NEON FMLA. Only the Lean checker can accept a certificate.
+
+For AArch64 inference, failed Lean exploration reports the side and PC for an
+out-of-domain transfer, exhausted fuel, a path-count limit or a stuck symbolic
+step. The latter includes the instruction word when available. A process
+timeout can interrupt the search before it produces a diagnostic.
+
 On the Rust side:
 
 - A sampled discrepancy is diagnostic evidence only.

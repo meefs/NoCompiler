@@ -48,6 +48,7 @@ fn layout() -> Layout {
             (flag_v().offset, 35),
         ],
         code_mask: !1,
+        fp_term: None,
     }
 }
 

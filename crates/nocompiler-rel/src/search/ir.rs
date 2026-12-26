@@ -11,6 +11,9 @@ use super::*;
 use crate::symbolic::arithmetic::norm::{lin, nf, nf_not, strip32};
 use nocompiler_ir::op::{IrOp, Op, Space, Varnode};
 
+/// An ISA's opaque scalar operations, indexed by IR operation and input width.
+pub(crate) type FpTerm = fn(Op, u8, &[P]) -> Option<P>;
+
 /// Where the IR's registers live in a side's slots.
 pub(crate) struct Layout {
     /// A register offset: its slot, the slot's first byte offset, the slot's width (4 or 8).
@@ -19,6 +22,7 @@ pub(crate) struct Layout {
     pub flags: [(u64, usize); 4],
     /// The bits of a jump target that address code (Thumb: the low bit selects the set).
     pub code_mask: u64,
+    pub fp_term: Option<FpTerm>,
 }
 
 #[derive(Clone)]
@@ -274,6 +278,29 @@ fn eval(ir: &IrOp, st: &mut St, ld_: &dyn Fn(LdOp, &P, &P) -> P) -> Option<Optio
     };
     let v = match ir.op {
         Op::Copy => inp(0, st)?,
+        Op::FloatAdd
+        | Op::FloatSub
+        | Op::FloatMul
+        | Op::FloatMulAdd
+        | Op::FloatDiv
+        | Op::FloatNeg
+        | Op::FloatAbs
+        | Op::FloatSqrt
+        | Op::FloatConvert
+        | Op::FloatEqual
+        | Op::FloatLess
+        | Op::FloatNan => {
+            let fp = st.lay.fp_term?;
+            let operands = (0..ir.inputs().len())
+                .map(|i| w(i, st))
+                .collect::<Option<Vec<_>>>()?;
+            let term = fp(ir.op, isz(0), &operands)?;
+            if term.is_b() {
+                V::C(term, None)
+            } else {
+                V::W(term)
+            }
+        }
         Op::Load => {
             let a = w(0, st)?;
             let op = match osz {

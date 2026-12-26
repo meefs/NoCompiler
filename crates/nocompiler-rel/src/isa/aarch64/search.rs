@@ -16,7 +16,7 @@ use nocompiler_core::{Addr, Arch};
 use nocompiler_ir::lift::aarch64::{
     flag_c, flag_n, flag_v, flag_z, gpr_offset, lift, sp_offset, vec_offset,
 };
-use nocompiler_ir::op::IrOp;
+use nocompiler_ir::op::{IrOp, Op};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -186,6 +186,42 @@ pub(crate) fn vec_byte_slot(j: usize, k: usize) -> usize {
 /// Slots: x0–x30, sp, the flags, then the 32 vector registers' 16 bytes.
 const NSLOTS: usize = VEC_SLOT0 + 16 * 32;
 
+/// Mirror AArch64 Rel.Exec.fpK. Floating operations are opaque to the
+/// proposer. No commutation, reassociation or contraction is assumed.
+fn fp_term(op: Op, size: u8, args: &[P]) -> Option<P> {
+    let width = match size {
+        4 => 0,
+        8 => 16,
+        _ => return None,
+    };
+    let uf = |tag: u64, opc: u64, a: &P, b: &P, c: &P| {
+        crate::symbolic::term::mk(Tm::Uf(
+            tag + width + 32 * opc,
+            a.clone(),
+            b.clone(),
+            c.clone(),
+        ))
+    };
+    let z = lit(0);
+    let flag = |j: u64, a: &P, b: &P| br(BrOp::Bne, &uf(6, 2 * j, a, b, &z), &z);
+    Some(match (op, args) {
+        (Op::FloatMul, [a, b]) => uf(1, 0, a, b, &z),
+        (Op::FloatDiv, [a, b]) => uf(1, 1, a, b, &z),
+        (Op::FloatAdd, [a, b]) => uf(1, 2, a, b, &z),
+        (Op::FloatSub, [a, b]) => uf(1, 3, a, b, &z),
+        (Op::FloatMulAdd, [a, b, c]) => uf(2, 0, a, b, c),
+        (Op::FloatAbs, [a]) => uf(3, 1, a, &z, &z),
+        (Op::FloatNeg, [a]) => uf(3, 2, a, &z, &z),
+        (Op::FloatSqrt, [a]) => uf(3, 3, a, &z, &z),
+        (Op::FloatConvert, [a]) => uf(if size == 4 { 4 } else { 5 }, 0, a, &z, &z),
+        (Op::FloatLess, [a, b]) => flag(0, a, b),
+        (Op::FloatEqual, [a, b]) => flag(1, a, b),
+        // FCMP x,x sets V exactly when x is NaN.
+        (Op::FloatNan, [a]) => flag(3, a, a),
+        _ => return None,
+    })
+}
+
 fn layout() -> Layout {
     Layout {
         slot_of,
@@ -196,11 +232,47 @@ fn layout() -> Layout {
             (flag_v().offset, 35),
         ],
         code_mask: u64::MAX,
+        fp_term: Some(fp_term),
+    }
+}
+
+impl Ins {
+    fn lift(insn: Insn, target: Option<u64>) -> Self {
+        let mut l = lift(&insn);
+        if matches!(insn.flow, Flow::Call(_)) {
+            // The callee runs here. Keep the link write and the call.
+            l.ops.truncate(2);
+        }
+        Self {
+            insn: Some(insn),
+            target,
+            ops: l.complete.then_some(l.ops),
+        }
     }
 }
 
 impl A64 {
     pub(crate) fn new(side: &Func) -> Result<A64, String> {
+        // The common decoder can skip unreachable calls and literal pools.
+        // Keep the permissive fallback below for unresolved symbolic steps.
+        if let Ok(cfg) = super::inference::Cfg::new(side) {
+            let code = cfg
+                .insns
+                .iter()
+                .map(|(&pc, i)| {
+                    let target = match i.flow {
+                        Flow::Branch(t) | Flow::CondBranch(t)
+                            if cfg.insns.contains_key(&t.get()) =>
+                        {
+                            Some(t.get())
+                        }
+                        _ => None,
+                    };
+                    (pc, Ins::lift(*i, target))
+                })
+                .collect();
+            return Ok(A64 { code });
+        }
         let ranges: Vec<(u64, u64)> = std::iter::once((side.entry, side.size))
             .chain(side.callees.iter().map(|c| (c.0, c.1)))
             .collect();
@@ -237,21 +309,7 @@ impl A64 {
                     Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
                     _ => None,
                 };
-                let mut l = lift(&insn);
-                if matches!(insn.flow, Flow::Call(_)) {
-                    // the callee runs here: the link write and the call, not an opaque call's
-                    // clobbers
-                    l.ops.truncate(2);
-                }
-                let ops = l.complete.then_some(l.ops);
-                code.insert(
-                    pc,
-                    Ins {
-                        insn: Some(insn),
-                        target,
-                        ops,
-                    },
-                );
+                code.insert(pc, Ins::lift(insn, target));
             }
         }
         Ok(A64 { code })
@@ -369,14 +427,14 @@ impl Isa for A64 {
             .code
             .get(&pc)
             .and_then(|i| i.insn.as_ref())
-            .is_some_and(|i| matches!(i.flow, Flow::Branch(_)))
+            .is_some_and(|i| !i.flow.falls_through())
     }
     fn latch(&self, h: u64, pc: u64) -> u64 {
         match self.code.get(&pc).and_then(|i| i.insn.as_ref()) {
             Some(i)
                 if matches!(i.flow, Flow::CondBranch(_))
                     && i.mnemonic.starts_with("b.")
-                    && h <= pc - 4 =>
+                    && pc.checked_sub(4).is_some_and(|p| h <= p && self.in_dom(p)) =>
             {
                 pc - 4
             }
@@ -400,5 +458,66 @@ impl Isa for A64 {
     }
     fn keep(&self) -> Vec<usize> {
         vec![19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::entry_side;
+
+    #[test]
+    fn symbolic_fp_keys_preserve_width_order_and_fusion() {
+        let a = lit(1);
+        let b = lit(2);
+        let c = lit(3);
+        let mul = fp_term(Op::FloatMul, 8, &[a.clone(), b.clone()]).unwrap();
+        assert!(matches!(&*mul, Tm::Uf(17, ..)));
+        assert_ne!(
+            mul,
+            fp_term(Op::FloatMul, 4, &[a.clone(), b.clone()]).unwrap()
+        );
+        assert_ne!(
+            mul,
+            fp_term(Op::FloatMul, 8, &[b.clone(), a.clone()]).unwrap()
+        );
+        let fused = fp_term(Op::FloatMulAdd, 8, &[a, b, c.clone()]).unwrap();
+        assert!(matches!(&*fused, Tm::Uf(18, ..)));
+        assert_ne!(fused, fp_term(Op::FloatAdd, 8, &[mul, c]).unwrap());
+        assert!(fp_term(Op::FloatAdd, 2, &[lit(1), lit(2)]).is_none());
+    }
+
+    #[test]
+    fn symbolic_scalar_and_vector_accumulates_agree_on_low_lane() {
+        let run = |word: u32| {
+            let insn =
+                nocompiler_arch::decode(&Arch::AArch64, &word.to_le_bytes(), Addr(0x1000)).unwrap();
+            let a = A64 {
+                code: BTreeMap::from([(0x1000, Ins::lift(insn, None))]),
+            };
+            let Res::Next(s) = a.sym(
+                0x1000,
+                &entry_side(NSLOTS, 0x1000),
+                &|_, _, _| unreachable!(),
+                &|_| true,
+            ) else {
+                panic!("stuck on {word:#x}")
+            };
+            s
+        };
+        let packed = run(0x4e63cc40);
+        let scalar = run(0x1f430040);
+        for k in 0..8 {
+            assert_eq!(
+                packed.get(vec_byte_slot(0, k)),
+                scalar.get(vec_byte_slot(0, k))
+            );
+        }
+        assert_ne!(
+            packed.get(vec_byte_slot(0, 8)),
+            scalar.get(vec_byte_slot(0, 8))
+        );
+        let flags = run(0x1e602040);
+        assert!((32..36).all(|i| flags.get(i).is_b()));
     }
 }
