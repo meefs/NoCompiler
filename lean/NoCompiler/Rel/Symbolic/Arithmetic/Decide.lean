@@ -520,25 +520,31 @@ def isDisj (q : Tm × Bool) : Bool :=
   | .ite .. => true
   | _ => false
 
-/-- The hypotheses tried in turn: without the disjunctive literals, with one of them, with all
-    (each disjunction multiplies the branches a refutation needs). -/
+/-- The hypotheses tried in turn: without the disjunctive literals, with one of them, and with
+    all of them only when there are at most `allDisj` (each disjunction multiplies the branches a
+    refutation needs: a frame's disjointness fact per store, all sharing `sp`, made every undecided
+    query on a long path refute with all of them at once). -/
+def allDisj : Nat := 2
+
 def hypSets (R : Path) : List Path :=
   let nd := R.filter (!isDisj ·)
   let ds := R.filter isDisj
-  if ds.isEmpty then [R] else nd :: ds.map (fun d => nd ++ [d]) ++ [R]
+  if ds.isEmpty then [R] else nd :: ds.map (fun d => nd ++ [d]) ++ (if ds.length ≤ allDisj then [R] else [])
 
 theorem hypSets_sub (R : Path) : ∀ R' ∈ hypSets R, ∀ q ∈ R', q ∈ R := by
   intro R' hR' q hq
   by_cases hds : (R.filter isDisj).isEmpty = true
   · simp only [hypSets, hds, if_true, List.mem_singleton] at hR'; subst hR'; exact hq
   · simp only [hypSets, hds, Bool.false_eq_true, if_false, List.mem_cons, List.mem_append,
-      List.mem_map, List.mem_singleton, List.not_mem_nil, or_false] at hR'
-    rcases hR' with (rfl | ⟨d, hd, rfl⟩) | rfl
+      List.mem_map] at hR'
+    rcases hR' with (rfl | ⟨d, hd, rfl⟩) | hall
     · exact (List.mem_filter.1 hq).1
     · rcases List.mem_append.1 hq with hq | hq
       · exact (List.mem_filter.1 hq).1
       · simp only [List.mem_singleton] at hq; subst hq; exact (List.mem_filter.1 hd).1
-    · exact hq
+    · split at hall
+      · simp only [List.mem_singleton] at hall; subst hall; exact hq
+      · simp at hall
 
 /-- A frame's disjointness fact as `Gen.disjT` builds it (three unsigned comparisons in nested
     conjunctions), not a branch condition joined with one. -/
