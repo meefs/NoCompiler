@@ -1,0 +1,26 @@
+# Count the initial arrival plus two scalar backedges or one vector backedge.
+cut L 0x40002c R 0x40002c
+  k 3 2
+  L free x17
+  L x9 = 2
+  R x9 = 0
+  L x0 = 0
+  R x0 = 16
+  L x1 = 32
+  L x8 = 4
+  L x10 = x2 + 0
+  L x11 = x2 + 32
+  L x12 = x2 + 64
+  L x13 = x2 + 96
+  L x14 = x2 + 128
+  L x15 = x2 + 160
+  L x16 = x2 + 192
+  R x1 = 32
+  R x8 = 4
+  R x10 = x2 + 0
+  R x11 = x2 + 32
+  R x12 = x2 + 64
+  R x13 = x2 + 96
+  R x14 = x2 + 128
+  R x15 = x2 + 160
+  R x16 = x2 + 192

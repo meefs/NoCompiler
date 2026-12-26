@@ -102,6 +102,30 @@ count_down:
 .size count_down, .-count_down
 ASM
 
+# The FP expression must survive a register rename and a loop cut. Require
+# symbolic discovery, so a fallback to sampling cannot mask a stuck FP step.
+for reg in d0 d3; do
+    cat >"$tmp/square-$reg.s" <<ASM
+.text
+.globl square
+square:
+    cbz x2, 2f
+1:
+    ldr $reg, [x0]
+    fmul $reg, $reg, $reg
+    str $reg, [x1]
+    add x0, x0, #8
+    add x1, x1, #8
+    subs x2, x2, #1
+    b.ne 1b
+2:
+    ret
+.size square, .-square
+ASM
+done
+run fp-loop 0 "$rust_loop and .search.found" \
+    "$tmp/square-d0.s:square" "$tmp/square-d3.s:square" --target aarch64 --infer rust
+
 leaf="$tmp/cases.s:leaf"
 spin="$tmp/cases.s:spin"
 # (an instruction without an integer lift: the sampler runs complete vector lifts)

@@ -13,6 +13,7 @@ or increased estimated cycles. Edit distance counts instruction edits.
 
 | Library | Genre | Function | Arch | Performance evidence | Edit distance | Precondition | Hand-written Lean (lines) | Theorem |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| QuantLib | finance | Seven regions including Sobol, cache, stencils and two Thomas solvers | AArch64 Oryon | [Heston Express ×50](quantlib/results.csv) 107.14 → 56.73 ms per call, 1.89× median paired speedup | 6 hooks and 2 Sobol edits | conditional entry-to-return refinement on seven paths, memory and trace assumptions | [Lean](quantlib/lean/QuantLib/All.lean) | [region contracts and measurements](quantlib/README.md#proof-scope) |
 | TFLM person detection | ML inference | `MultiplyByQuantizedMultiplier` | RV64GC | 2.3 % (whole program) ᵠ | 34 | x, m are int32 and s ∈ [−31, 31] | 226 (12 goals) + 598 (composition) | [whole program](person/README.md) |
 | CMSIS-NN v8.0.0 | ML inference | `arm_q7_to_q15_with_offset` | Cortex-M7 (Thumb-2 DSP) | 11.1 % ᵐ | 12 | none | 182 (7 goals) | [function, in place](cmsis-nn/cortex-m/README.md) |
 | CMSIS-NN v8.0.0 | ML inference | `arm_s8_to_s16_unordered_with_offset` | Cortex-M7 (Thumb-2 DSP) | 25.0 % ᵐ | 7 | private 16-byte stack frame | 0 | [function, in place](cmsis-nn/cortex-m/README.md#arm_s8_to_s16_unordered_with_offset-proved) |

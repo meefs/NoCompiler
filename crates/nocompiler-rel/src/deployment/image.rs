@@ -1,8 +1,8 @@
 //! `nocompiler equiv prove` on linked ELF files (level 2, docs/deployment.md).
 //!
-//! A side is `FILE.elf:FUNCTION` (a symbol) or `FILE.elf:0xSTART:0xEND` (a region of `.text`,
+//! A side is `FILE.elf:FUNCTION` (a symbol) or `FILE.elf:0xSTART:0xEND` (an executable range,
 //! end exclusive; the form for stripped files). The relational proof is the one `prove` emits on
-//! the files' `.text` (`codeL`, `codeR`); this module adds, in the same Lean module, that those
+//! the selected words (`codeL`, `codeR`); this module adds, in the same Lean module, that those
 //! code images are what the files deliver: the files' bytes are embedded (`elf_file`), parsed
 //! (`Deployment.ELF.Image.parse`) and bound to the code (`rvBind`) by the kernel. The result is the
 //! theorem `RelCheck.deployed_equiv`, whose only hypotheses are the loader assumptions
@@ -453,7 +453,7 @@ pub(crate) fn are_thumb_ranges(spec: &str) -> bool {
         })
 }
 
-/// A side read from a linked ELF file: its `.text` as the code image, the function or region as
+/// A side read from a linked ELF file: the selected words as the code image, the function or region as
 /// the domain. Returns `None` when `spec` does not name an ELF file.
 pub fn elf_side(spec: &str) -> Option<Result<Side, String>> {
     let path = elf_path(spec)?.to_string();
@@ -486,21 +486,7 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
             "{path}: built with the C extension (e_flags RVC); the RV64 relational step has no compressed instructions"
         ));
     }
-    let text = e
-        .sections
-        .iter()
-        .find(|s| s.name == ".text")
-        .ok_or(format!("{path}: no .text"))?;
-    let data = bytes
-        .get(text.offset as usize..(text.offset + text.size) as usize)
-        .ok_or(format!("{path}: .text outside the file"))?;
-    if data.len() % 4 != 0 || text.addr % 4 != 0 {
-        return Err(format!("{path}: .text is not whole aligned 32-bit words"));
-    }
-    let words: Vec<u32> = data
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
+    let text = e.section(".text");
     let (func, entry, size) = match rest.as_slice() {
         [f] => {
             let s = e
@@ -511,7 +497,11 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
                     "{f}: not a symbol of {path} (stripped? give START:END)"
                 ))?;
             // without `.size`: up to the next symbol in `.text`, else the end of `.text`
-            let end = text.addr + text.size;
+            let text = text.ok_or_else(|| format!("{path}: no .text"))?;
+            let end = text
+                .addr
+                .checked_add(text.size)
+                .ok_or("text range overflow")?;
             let size = if s.size != 0 {
                 s.size
             } else {
@@ -544,21 +534,29 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
             ));
         }
     };
-    let end = text
-        .addr
-        .checked_add(text.size)
-        .ok_or("text range overflow")?;
     let limit = entry.checked_add(size).ok_or("function range overflow")?;
-    if entry % 4 != 0 || size % 4 != 0 || entry < text.addr || limit > end {
-        return Err(format!(
-            "{spec}: the region [{entry:#x}, {:#x}) is not aligned words inside .text [{:#x}, {end:#x})",
-            entry + size,
-            text.addr
-        ));
+    if entry % 4 != 0 || size % 4 != 0 {
+        return Err(format!("{spec}: expected aligned 32-bit words"));
     }
+    let len = usize::try_from(size).map_err(|_| "region too large")?;
+    let data = if rest.len() == 2 && bytes[56..58] != [0, 0] {
+        // Placed code can live in a new executable load without a section header.
+        // Do not fall back to section contents for ambiguous or non-executable loads.
+        e.executable_load_bytes(entry, len).ok_or_else(|| {
+            format!("{spec}: range is not file-backed by a single executable PT_LOAD")
+        })?
+    } else {
+        let text = text.ok_or_else(|| format!("{path}: no .text"))?;
+        let offset = entry.checked_sub(text.addr).ok_or("region before .text")?;
+        let start = usize::try_from(offset).map_err(|_| "text offset overflow")?;
+        e.bytes(text)
+            .get(start..)
+            .and_then(|tail| tail.get(..len))
+            .ok_or_else(|| format!("{spec}: region outside .text"))?
+    };
     let mut labels = BTreeMap::new();
     for s in &e.symbols {
-        if s.shndx != 0 && !s.name.is_empty() && s.value >= entry && s.value < entry + size {
+        if s.shndx != 0 && !s.name.is_empty() && s.value >= entry && s.value < limit {
             // a linked assembly side's `__rl_Lxxx` is its label `.Lxxx` (equivalence::side)
             let name = match s.name.strip_prefix("__rl_") {
                 Some(r) => format!(".{r}"),
@@ -570,8 +568,10 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
     // the code image is the region's words only: the domain is the region (an ELF side has no
     // callees), and the binding checks exactly these words against the file (a whole `.text`
     // of a large library would be a multi-megabyte literal in the module)
-    let lo = ((entry - text.addr) / 4) as usize;
-    let words = words[lo..lo + (size / 4) as usize].to_vec();
+    let words = data
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
     Ok(Side {
         src: path.to_string(),
         func,
@@ -1664,6 +1664,39 @@ mod tests {
         assert_eq!(axioms(none, "deployed_l4"), Some(vec![]));
         // another theorem's report does not count
         assert!(axioms(out, "deployed_l4").is_none());
+    }
+
+    #[test]
+    fn explicit_range_in_sectionless_executable_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("placed.so");
+        let mut image = [0u8; 124];
+        image[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        image[16] = 3;
+        image[18] = EM_AARCH64 as u8;
+        image[32] = 64;
+        image[54] = 56;
+        image[56] = 1;
+        image[64] = 1;
+        image[68] = 5;
+        image[72] = 120;
+        image[80..88].copy_from_slice(&0x1000u64.to_le_bytes());
+        image[96] = 4;
+        image[104] = 8;
+        image[120..].copy_from_slice(&0xd65f03c0u32.to_le_bytes());
+        std::fs::write(&file, image).unwrap();
+        let read = |range: &str| {
+            read_side(
+                &format!("{}:{range}", file.display()),
+                file.to_str().unwrap(),
+            )
+        };
+        assert_eq!(read("0x1000:0x1004").unwrap().words, [0xd65f03c0]);
+        assert!(read("0x1000:0x1008").is_err());
+        assert!(read("0x1001:0x1004").is_err());
+        image[68] = 4;
+        std::fs::write(&file, image).unwrap();
+        assert!(read("0x1000:0x1004").is_err());
     }
 
     #[test]

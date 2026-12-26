@@ -1,18 +1,20 @@
 //! Bounded concrete samples for AArch64 certificate proposals.
 //! The relational checker, not the trace interpreter, decides every obligation.
 
+use std::collections::BTreeMap;
+
 use nocompiler_arch::{Flow, Insn};
 use nocompiler_core::{Addr, AddrRange, Arch, MemoryMap, Perms, Segment};
 use nocompiler_ir::{
     interp::{Machine, Step, step},
-    lift::aarch64::{gpr_offset, lift, sp_offset},
+    lift::aarch64::{gpr_offset, lift, sp_offset, vec_offset},
     op::{IrOp, Op},
 };
 
 use crate::{
     certificate::REGS_A64,
     certificate::inference::{
-        Registers, Rng, Run, buffer_facts_for, buffers_of, loop_candidates, loop_points,
+        Registers, Rng, Run, buffer_facts_for, buffers_of, loop_candidates, loop_points_at,
     },
     certificate::typed::Sig,
     equivalence::Side,
@@ -47,102 +49,110 @@ fn offset(r: usize) -> u64 {
     }
 }
 
-/// The function's code (first segment) and the code of the functions it calls (run as part of
-/// it, as in the checker's domain).
-struct Cfg {
-    segs: Vec<Seg>,
-}
-
-struct Seg {
+/// Decode only reachable words. Addresses stay absolute across holes and callees.
+pub(super) struct Cfg {
     entry: u64,
-    insns: Vec<(Insn, Option<u64>)>,
+    pub(super) insns: BTreeMap<u64, Insn>,
 }
 
 impl Cfg {
-    fn new(side: &Side) -> Result<Self, String> {
-        let n = side.size / 4;
-        if n == 0 || side.size % 4 != 0 {
-            return Err("expected a nonempty, aligned function".into());
-        }
-        let ranges: Vec<(u64, u64)> = std::iter::once((side.entry, side.size))
-            .chain(side.callees.iter().map(|c| (c.0, c.1)))
-            .collect();
-        let mut segs = Vec::new();
-        for &(entry, size) in &ranges {
+    pub(super) fn new(side: &Side) -> Result<Self, String> {
+        let mut segments = Vec::new();
+        for (entry, size) in
+            std::iter::once((side.entry, side.size)).chain(side.callees.iter().map(|c| (c.0, c.1)))
+        {
+            if size == 0 || size % 4 != 0 {
+                return Err("expected a nonempty, aligned function".into());
+            }
             let start = entry
                 .checked_sub(side.base)
                 .filter(|n| n % 4 == 0)
                 .ok_or("entry is outside the aligned code image")?
                 / 4;
+            let end = entry.checked_add(size).ok_or("function address overflow")?;
             let words = side
                 .words
                 .get(start as usize..(start + size / 4) as usize)
                 .ok_or("function is outside the code image")?;
-            segs.push(Self::seg(entry, words, &ranges)?);
+            segments.push((entry..end, words));
         }
-        Ok(Self { segs })
+        Self::reachable(side.entry, &segments)
     }
 
     #[cfg(test)]
     fn from_words(entry: u64, words: &[u32]) -> Result<Self, String> {
-        let ranges = [(entry, 4 * words.len() as u64)];
-        Ok(Self {
-            segs: vec![Self::seg(entry, words, &ranges)?],
-        })
+        Self::reachable(entry, &[(entry..entry + 4 * words.len() as u64, words)])
     }
 
-    fn seg(entry: u64, words: &[u32], ranges: &[(u64, u64)]) -> Result<Seg, String> {
-        entry
-            .checked_add(4 * words.len() as u64)
-            .ok_or("function address overflow")?;
-        let inside = |t: u64| ranges.iter().any(|&(a, n)| a <= t && t < a + n);
-        let mut insns = Vec::new();
-        for (i, word) in words.iter().enumerate() {
-            let pc = Addr(entry + 4 * i as u64);
-            let insn = nocompiler_arch::decode(&Arch::AArch64, &word.to_le_bytes(), pc)
-                .ok_or_else(|| format!("decode failed at {pc}"))?;
-            let target = match insn.flow {
-                Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
-                // a call to a function run as part of this one returns to the next instruction
-                Flow::Call(t) if inside(t.get()) => None,
-                Flow::Next | Flow::Return => None,
-                // `br xN` through a table: no static successor here (the checker splits it by
-                // value, `jumpCases`); a loop through it is not seen
-                Flow::IndirectBranch if insn.mnemonic == "br" => None,
-                _ => return Err(format!("unsupported control flow at {pc}")),
+    fn reachable(entry: u64, segments: &[(std::ops::Range<u64>, &[u32])]) -> Result<Self, String> {
+        let mut insns = BTreeMap::new();
+        let mut pending = vec![entry];
+        let mut indirect = false;
+        while let Some(pc) = pending.pop() {
+            if insns.contains_key(&pc) {
+                continue;
+            }
+            let Some((range, words)) = segments.iter().find(|(r, _)| r.contains(&pc)) else {
+                // An outgoing edge stops here. A sample following it stays incomplete.
+                continue;
             };
-            insns.push((insn, target));
+            let word = words[((pc - range.start) / 4) as usize];
+            let insn = nocompiler_arch::decode(&Arch::AArch64, &word.to_le_bytes(), Addr(pc))
+                .ok_or_else(|| format!("decode failed at {pc:#x}"))?;
+            match insn.flow {
+                Flow::Branch(_) | Flow::CondBranch(_) | Flow::Next | Flow::Return => {}
+                Flow::Call(t) if segments.iter().any(|(r, _)| r.contains(&t.get())) => {
+                    pending.push(t.get());
+                }
+                // Without a jump table bound any word may be a target. Keep the
+                // previous conservative scan in this case, once per image.
+                Flow::IndirectBranch if insn.mnemonic == "br" => {
+                    if !indirect {
+                        indirect = true;
+                        for (range, _) in segments {
+                            pending.extend(range.clone().step_by(4));
+                        }
+                    }
+                }
+                _ => return Err(format!("unsupported control flow at {pc:#x}")),
+            }
+            pending.extend(insn.successors().map(Addr::get));
+            insns.insert(pc, insn);
         }
-        Ok(Seg { entry, insns })
+        Ok(Self { entry, insns })
     }
 
     fn loops(&self) -> Vec<Vec<u64>> {
-        let mut out = Vec::new();
-        for seg in &self.segs {
-            let insn = |pc: u64| &seg.insns[((pc - seg.entry) / 4) as usize].0;
-            out.extend(loop_points(
-                seg.entry,
-                seg.entry + 4 * seg.insns.len() as u64,
-                |pc| seg.insns[((pc - seg.entry) / 4) as usize].1,
-                |pc| !matches!(insn(pc).flow, Flow::Branch(_) | Flow::Return),
-                // `b.cond` reads the flags, which a cut does not relate: the instruction before it
-                |pc| {
-                    let i = insn(pc);
-                    if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
-                        pc - 4
-                    } else {
-                        pc
-                    }
-                },
-            ));
-        }
-        out
+        let pcs: Vec<_> = self.insns.keys().copied().collect();
+        loop_points_at(
+            &pcs,
+            |pc| pc + 4,
+            |pc| match self.insns[&pc].flow {
+                Flow::Branch(t) | Flow::CondBranch(t) if self.insns.contains_key(&t.get()) => {
+                    Some(t.get())
+                }
+                _ => None,
+            },
+            |pc| self.insns[&pc].flow.falls_through(),
+            |pc| {
+                // A cut does not relate the flags read by b.cond.
+                let i = &self.insns[&pc];
+                if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
+                    pc.checked_sub(4)
+                        .filter(|p| self.insns.contains_key(p))
+                        .unwrap_or(pc)
+                } else {
+                    pc
+                }
+            },
+        )
     }
 }
 
 struct Program {
     entry: u64,
-    segs: Vec<(u64, Vec<Vec<IrOp>>)>,
+    insns: BTreeMap<u64, Vec<IrOp>>,
+    vector_inputs: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -155,61 +165,47 @@ enum TraceFailure {
 
 impl Program {
     fn new(cfg: &Cfg) -> Result<Self, String> {
-        if cfg.segs.iter().map(|s| s.insns.len() as u64).sum::<u64>() > MAX_INSNS {
+        if cfg.insns.len() as u64 > MAX_INSNS {
             return Err(format!(
                 "sampling supports at most {MAX_INSNS} instructions per side"
             ));
         }
-        let mut segs = Vec::new();
-        for seg in &cfg.segs {
-            let mut insns = Vec::new();
-            for (i, (insn, _)) in seg.insns.iter().enumerate() {
-                let pc = Addr(seg.entry + 4 * i as u64);
-                let mut lifted = lift(insn);
-                if matches!(insn.flow, Flow::Call(_)) {
-                    // the callee runs here (`Cfg` admits only calls into the segments): keep the
-                    // link write and the call, not the caller-saved clobbers of an opaque call
-                    lifted.ops.truncate(2);
-                }
-                // Integer vector code is sampled like the rest of the register file: a read of
-                // a vector register the entry did not set stops the run (`unknown_reads`), and
-                // cuts record only the general registers, which is all the checker relates there.
-                // Floating point stays out (the checker treats it as opaque operations).
-                if !lifted.complete
-                    || lifted
-                        .ops
-                        .iter()
-                        .any(|op| op.op == Op::Undefine || format!("{:?}", op.op).contains("Float"))
-                {
-                    return Err(format!("unsupported integer lift at {pc}"));
-                }
-                insns.push(lifted.ops);
+        let mut insns = BTreeMap::new();
+        for (&pc, insn) in &cfg.insns {
+            let mut lifted = lift(insn);
+            if matches!(insn.flow, Flow::Call(_)) {
+                // the callee runs here (`Cfg` admits only calls into the segments): keep the
+                // link write and the call, not the caller-saved clobbers of an opaque call
+                lifted.ops.truncate(2);
             }
-            segs.push((seg.entry, insns));
+            if !lifted.complete || lifted.ops.iter().any(|op| op.op == Op::Undefine) {
+                return Err(format!("unsupported lift of {} at {pc:#x}", insn.mnemonic));
+            }
+            insns.insert(pc, lifted.ops);
         }
         Ok(Self {
-            entry: cfg.segs[0].entry,
-            segs,
+            entry: cfg.entry,
+            vector_inputs: (0..32)
+                .filter(|&i| {
+                    let range = vec_offset(i)..vec_offset(i) + 16;
+                    insns.values().flatten().flat_map(IrOp::inputs).any(|v| {
+                        v.space == nocompiler_ir::op::Space::Register && range.contains(&v.offset)
+                    })
+                })
+                .collect(),
+            insns,
         })
     }
 
-    /// Whether some instruction loads or stores: when neither side does, the sampled memory
-    /// cannot change a run, and the runs access no buffers.
     fn touches_memory(&self) -> bool {
-        self.segs
-            .iter()
-            .flat_map(|(_, insns)| insns.iter().flatten())
+        self.insns
+            .values()
+            .flatten()
             .any(|op| matches!(op.op, Op::Load | Op::Store))
     }
 
     fn at(&self, pc: u64) -> Option<&[IrOp]> {
-        self.segs.iter().find_map(|(entry, insns)| {
-            let d = pc.checked_sub(*entry)?;
-            if d % 4 != 0 {
-                return None;
-            }
-            insns.get((d / 4) as usize).map(Vec::as_slice)
-        })
+        self.insns.get(&pc).map(Vec::as_slice)
     }
 
     fn trace<'a>(
@@ -223,6 +219,13 @@ impl Program {
         m.log = Some(Vec::new());
         for (r, &value) in entry.iter().enumerate() {
             m.set_reg(offset(r), 8, value);
+        }
+        // Different live-in SIMD lanes must not all look like zero. Use the
+        // same deterministic draw on both sides, independent of instruction order.
+        for &i in &self.vector_inputs {
+            let mut rng = Rng((entry[LINK] << 6) | (i as u64 + 1));
+            m.set_reg(vec_offset(i), 8, rng.next());
+            m.set_reg(vec_offset(i) + 8, 8, rng.next());
         }
         let mut marks = Vec::new();
         let mut pc = self.entry;
@@ -708,6 +711,104 @@ pub(crate) fn buffer_pre(
 mod tests {
     use super::*;
 
+    #[test]
+    fn reachable_cfg_ignores_dead_calls_and_loops() {
+        // Two successors converge at ret. Neither the external call, the invalid
+        // word nor the unconditional self-loop between the blocks is reachable.
+        let cfg = Cfg::from_words(
+            0x1000,
+            &[
+                0xb40000a0,
+                0x14000004,
+                0x94000100,
+                0xffff_ffff,
+                0x14000000,
+                0xd65f03c0,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.insns.keys().copied().collect::<Vec<_>>(),
+            [0x1000, 0x1004, 0x1014]
+        );
+        assert!(cfg.loops().is_empty());
+        assert!(Program::new(&cfg).unwrap().at(0x1008).is_none());
+        // A conditional branch makes the otherwise dead call reachable.
+        assert!(Cfg::from_words(0x1000, &[0xb4000040, 0xd65f03c0, 0x94000100]).is_err());
+    }
+
+    #[test]
+    fn reachable_cfg_follows_calls_and_preserves_return_edges() {
+        let cfg = Cfg::reachable(
+            0x1000,
+            &[
+                (0x1000..0x1008, &[0x94000400, 0xd65f03c0]),
+                (0x2000..0x2008, &[0xd65f03c0, 0xffff_ffff]),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.insns.keys().copied().collect::<Vec<_>>(),
+            [0x1000, 0x1004, 0x2000]
+        );
+    }
+
+    #[test]
+    fn sample_fmla_accumulates_each_lane() {
+        // fmla v0.2d,v2.2d,v3.2d / fmadd d0,d2,d3,d0
+        let inputs = [0x4e63cc40, 0x1f430040];
+        let run = |words: &[u32]| {
+            let mut machine = Machine::new();
+            for (r, x) in [(0, 1.0f64), (2, 2.0), (3, 3.0)] {
+                machine.set_reg(vec_offset(r), 8, x.to_bits());
+                machine.set_reg(vec_offset(r) + 8, 8, (x + 1.0).to_bits());
+            }
+            for word in words {
+                let cfg = Cfg::from_words(0x1000, &[*word]).unwrap();
+                let p = Program::new(&cfg).unwrap();
+                machine.end_instruction();
+                for op in p.at(0x1000).unwrap() {
+                    assert_eq!(step(&mut machine, op), Step::Next);
+                }
+            }
+            (
+                machine.reg(vec_offset(0), 8),
+                machine.reg(vec_offset(0) + 8, 8),
+            )
+        };
+        let packed = run(&inputs[..1]);
+        let scalar = run(&inputs[1..2]);
+        assert_eq!(packed.0, scalar.0);
+        assert_eq!(packed.0, 7.0f64.to_bits());
+        assert_eq!(packed.1, 14.0f64.to_bits());
+        assert_eq!(scalar.1, 0);
+    }
+
+    #[test]
+    fn fp_compare_uses_concrete_witness_and_unordered_flags() {
+        use nocompiler_ir::lift::aarch64::{flag_c, flag_n, flag_v, flag_z};
+        let cfg = Cfg::from_words(0x1000, &[0x1e600800, 0x1e602008]).unwrap(); // fmul d0,d0,d0; fcmp d0,#0
+        let program = Program::new(&cfg).unwrap();
+        for (x, expected) in [
+            (-0.0f64, [0, 1, 1, 0]),
+            (f64::NAN, [0, 0, 1, 1]),
+            (2.0, [0, 0, 1, 0]),
+        ] {
+            let mut m = Machine::new();
+            m.set_reg(vec_offset(0), 8, x.to_bits());
+            for ops in program.insns.values() {
+                m.end_instruction();
+                for op in ops {
+                    assert_eq!(step(&mut m, op), Step::Next);
+                }
+            }
+            assert_eq!(
+                [flag_n(), flag_z(), flag_c(), flag_v()].map(|v| m.reg(v.offset, 1)),
+                expected
+            );
+        }
+    }
+
     /// A signature `x0: ρ, x1: n, x2: m` with `8 ∣ ρ, 2 ≤ n ≤ 40, m = 8n` and `ρ ↦ bytes[8n]`:
     /// every typed entry meets it and the buffer is mapped to its end.
     #[test]
@@ -814,6 +915,7 @@ mod tests {
         let memory = MemoryMap::new();
         for (words, expected) in [
             (&[0x14000000][..], TraceFailure::FuelExhausted), // b .
+            (&[0x14000002][..], TraceFailure::Incomplete),    // branch outside the region
             (&[0xd65f0000][..], TraceFailure::Incomplete),    // ret x0
             (
                 &[0xf94003e0, 0xd65f03c0][..],

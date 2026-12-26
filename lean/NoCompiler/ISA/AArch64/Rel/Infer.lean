@@ -57,10 +57,32 @@ def setsFlags : Arm64.Instr → Bool
   | .condCompareReg .. | .condCompareImm .. | .fpCompare .. | .fpCondCompare .. => true
   | _ => false
 
+/-- Static reachability for cut discovery only. A register-indirect
+    transfer may reach any instruction, so keep the full domain in that case. -/
+def reachablePcs (c : Code) (D : Dom) (entry : Word) : List Word :=
+  let all := domPcs D
+  let rec visit : Nat → List Word → List Word → List Word
+    | _, [], seen => all.filter seen.contains
+    | 0, _, _ => all
+    | n + 1, p :: todo, seen =>
+      if !D.mem p || seen.contains p then visit n todo seen else
+      let next := p + 4
+      let seen := p :: seen
+      match instrAt c p with
+      | some (.br ..) | some (.blr ..) => all
+      | some (.ret ..) => visit n todo seen
+      | some (.b off) => visit n ((p + off) :: todo) seen
+      | some (.bl off) => visit n ((p + off) :: next :: todo) seen
+      | _ => visit n (next :: (target c p).toList ++ todo) seen
+  -- Each reachable word adds at most two edges to the work list.
+  visit (2 * all.length + 1) [entry] []
+
 /-- Each loop (by back edge): the head, then the block leaders up to its last back edge. A
     backward branch counts only if its target reaches it (otherwise it closes no loop). -/
-def loopCands (c : Code) (D : Dom) : List (List Word) :=
-  let pcs := domPcs D
+def loopCands (c : Code) (D : Dom) (entry : Option Word := none) : List (List Word) :=
+  let pcs := match entry with
+    | some e => reachablePcs c D e
+    | none => domPcs D
   let leaders := (pcs.flatMap fun pc => match target c pc with
     | some t => [t, pc + 4]
     | none => []).eraseDups
@@ -75,14 +97,14 @@ def loopCands (c : Code) (D : Dom) : List (List Word) :=
     | some (.bCond _ _) =>
       let setter := (List.range 16).find? fun k =>
         let p := b.2 - BitVec.ofNat 64 (4 * (k + 1))
-        h0le b.1 p && ((instrAt c p).map setsFlags).getD false
+        h0le b.1 p && pcs.contains p && ((instrAt c p).map setsFlags).getD false
       match setter with
       | some k => (b.1, b.2 - BitVec.ofNat 64 (4 * (k + 1)))
-      | none => if h0le b.1 (b.2 - 4) then (b.1, b.2 - 4) else b
+      | none => if h0le b.1 (b.2 - 4) && pcs.contains (b.2 - 4) then (b.1, b.2 - 4) else b
     | _ => b
   heads.map fun h => withLatches (backs.map latchPt) h <|
     let last := (backs.filter (·.1 == h)).foldl (fun m b => if m.toNat < b.2.toNat then b.2 else m) h
-    h :: ((leaders.filter fun l => h.toNat < l.toNat ∧ l.toNat ≤ last.toNat ∧ D.mem l).toArray.qsort
+    h :: ((leaders.filter fun l => h.toNat < l.toNat ∧ l.toNat ≤ last.toNat ∧ pcs.contains l).toArray.qsort
       (fun a b => a.toNat < b.toNat)).toList
 
 /-- The pairs of path ends of one segment (as the checker explores them). -/
@@ -342,8 +364,8 @@ def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) 
     (zone : Nat) (pre : List Tm) (table : Bool := true) : Cert × Bool := Id.run do
   let withTable := fun cL DL eL cR DR eR (X : Cert) =>
     if table then withTable cL DL eL cR DR eR X else X
-  let lL := loopCands cL DL
-  let lR := loopCands cR DR
+  let lL := loopCands cL DL (some eL)
+  let lR := loopCands cR DR (some eR)
   let base : Cert := { outs := outs, zone := zone, pre := pre }
   if lL.isEmpty && lR.isEmpty then
     -- the memoised check (`checkI`); Stage 2 proves the result with `check`
@@ -368,6 +390,63 @@ def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) 
       if check cL DL eL cR DR eR X2 then return (withTable cL DL eL cR DR eR X2, true)
   return (last, false)
 
+/-- `Gen.explore` saying where it fails: the pc and why. -/
+partial def exploreWhy (I : NoCompiler.Rel.Gen.Isa) (K : NoCompiler.Rel.Gen.Cfg Code Dom) :
+    Nat → List (Word × Nat) → Side → Path → Except String (List (Side × Path))
+  | 0, _, σ, _ => .error s!"out of fuel at {showPc σ.pc}"
+  | fuel + 1, cnt, σ, P =>
+    match σ.pc with
+    | none => .ok [(σ, P)]
+    | some pc =>
+      if !K.inDom K.D pc then .error s!"{showPc (some pc)} outside the domain" else
+      let go := NoCompiler.Rel.Gen.arriveWith K (fun s path => .ok [(s, path)]) (exploreWhy I K fuel)
+      let cap (r : Except String (List (Side × Path))) : Except String (List (Side × Path)) :=
+        match r with
+        | .ok a => if a.length ≤ NoCompiler.Rel.Gen.pathCap then .ok a else .error s!"more than pathCap ends (at {showPc (some pc)})"
+        | e => e
+      match NoCompiler.Rel.Gen.callAt I K fuel pc σ P with
+      | some next => go cnt next P
+      | none =>
+      match I.sym K.c (NoCompiler.Rel.Gen.ldT K (I.memFacts σ.mem) P) pc σ with
+      | .stuck =>
+        let why := match instrAt K.c pc with
+          | some (.bCond ..) => "conditional branch could not resolve NZCV"
+          | some (.br ..) => "unresolved indirect branch"
+          | some (.ret ..) => "unresolved return address"
+          | _ => "symbolic step unsupported for this instruction or state"
+        let word := match K.c.fetch pc with
+          | some w => s!"0x{String.ofList (Nat.toDigits 16 w.toNat)}"
+          | none => "missing"
+        .error s!"{why} at {showPc σ.pc} (word {word}, {P.length} path facts)"
+      | .dead => .ok []
+      | .next σ' => go cnt σ' P
+      | .fork cnd t f =>
+        match K.dec P cnd with
+        | some true => go cnt t P
+        | some false => go cnt f P
+        | none =>
+          let l := litOf cnd
+          match go cnt t ((l.1, l.2) :: P), go cnt f ((l.1, !l.2) :: P) with
+          | .ok a, .ok b => cap (.ok (a ++ b))
+          | .error e, _ => .error e
+          | _, .error e => .error e
+      | .cases bs =>
+        let rs := bs.filterMap fun (c, σ') =>
+          match K.dec P c with
+          | some false => none
+          | some true => some (go cnt σ' P)
+          | none => let l := litOf c; some (go cnt σ' ((l.1, l.2) :: P))
+        match rs.find? (fun r => match r with | .error _ => true | _ => false) with
+        | some e => e
+        | none => cap (.ok (rs.flatMap fun r => match r with | .ok a => a | _ => []))
+
+/-- Replay only failed explorations. A diagnostic never changes checker acceptance. -/
+def explorationFailure (I : NoCompiler.Rel.Gen.Isa) (K : NoCompiler.Rel.Gen.Cfg Code Dom)
+    (fuel : Nat) (σ : Side) (P : Path) : String :=
+  match exploreWhy I K fuel [] σ P with
+  | .error e => e
+  | .ok _ => s!"failure from {showPc σ.pc} not reproduced during diagnostic replay"
+
 /-- Why the checker on the instruction set `I` rejects, with decider `dec`: the failing pairs of
     path ends, in words. -/
 def explainI (I : NoCompiler.Rel.Gen.Isa) (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom)
@@ -386,12 +465,16 @@ def explainI (I : NoCompiler.Rel.Gen.Isa) (dec : Path → Tm → Option Bool) (c
     if !out.isEmpty then return out
     let en := nm == "entry"
     match NoCompiler.Rel.Gen.sideRun I (NoCompiler.Rel.Gen.cfgL I dec X cL DL en) X.fuel sl σL P with
-    | none => out := out ++ [s!"{nm}: left exploration failed (unsupported instruction, unknown flags, jump out of the function, or fuel)"]
+    | none =>
+      let why := explorationFailure I (Gen.cfgL I dec X cL DL en) X.fuel σL P
+      return [s!"{nm}: left exploration failed: {why}"]
     | some outsL =>
       for oL in outsL do
         if !out.isEmpty then return out
         match NoCompiler.Rel.Gen.sideRun I (NoCompiler.Rel.Gen.cfgR I dec X cR DR en) X.fuel sr σR oL.2 with
-        | none => out := out ++ [s!"{nm}: right exploration failed after left end {showPc oL.1.pc}"]
+        | none =>
+          let why := explorationFailure I (Gen.cfgR I dec X cR DR en) X.fuel σR oL.2
+          return [s!"{nm}: right exploration failed after left end {showPc oL.1.pc}: {why}"]
         | some outsR =>
           for oR0 in outsR do
             if !out.isEmpty then return out
@@ -461,8 +544,8 @@ def inferU (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
     (outs : List Reg) (zone : Nat) (pre : List Tm) (table : Bool := true) : Rel.Cert × Bool := Id.run do
   let (X, ok) := infer cL DL eL cR DR eR outs zone pre table
   if ok then return (X, ok)
-  let lL := loopCands cL DL
-  let lR := loopCands cR DR
+  let lL := loopCands cL DL (some eL)
+  let lR := loopCands cR DR (some eR)
   if lL.isEmpty && lR.isEmpty then return (X, ok)
   let base : Rel.Cert := { outs := outs, zone := zone, pre := pre }
   -- the alignments `infer` tries (k:1 ratios, latches), those whose segment ends can align

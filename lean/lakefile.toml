@@ -129,3 +129,10 @@ name = "Person"
 srcDir = "../benchmarks/optimization/person/lean"
 needs = ["@/personElf"]
 globs = ["Person.+"]
+
+# Stateless AArch64 region proofs for the pinned QuantLib 1.45-dev snapshot
+# (benchmarks/optimization/quantlib/).
+[[lean_lib]]
+name = "QuantLib"
+srcDir = "../benchmarks/optimization/quantlib/lean"
+globs = ["QuantLib.+"]
