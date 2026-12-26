@@ -296,9 +296,13 @@ private theorem shiftRight_add (v : BitVec 32) (a b : Nat) :
   apply BitVec.eq_of_getLsbD_eq; intro i
   simp [BitVec.getLsbD_ushiftRight, Nat.add_comm, Nat.add_left_comm]
 
-/-- Right side runs in 4 `SR` steps from `0x9fe69c` to `0x9fe7a4`. -/
-theorem opt_run_exact (s : State) (hpc : s.pc = 0x9fe69c#64) (hrun : s.status = .Running) :
-    Core.Run SR (InD DR) s
+/-- Right side runs in 4 pure steps from `0x9fe69c` to `0x9fe7a4`. -/
+theorem opt_run_with (S : State → State → Prop) (s : State)
+    (pureStep : ∀ {u : State} {i : Instr}, u.mem = s.mem → u.status = .Running →
+      instrAt sobolOptCode u.pc = some i → i ≠ .system false 0#16 → access i u = .pure →
+      (NoCompiler.ISA.AArch64.exec i u).status = .Running → S u (NoCompiler.ISA.AArch64.exec i u))
+    (hpc : s.pc = 0x9fe69c#64) (hrun : s.status = .Running) :
+    Core.Run S (InD DR) s
       { s with
         pc := 0x9fe7a4#64
         regs := s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom ((s.regs.read 8#5).truncate 32) 32 0)) } := by
@@ -307,19 +311,19 @@ theorem opt_run_exact (s : State) (hpc : s.pc = 0x9fe69c#64) (hrun : s.status = 
   let s2 : State := { s with pc := 0x9fe6a4#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (reverseBits (~~~x))) }
   let s3 : State := { s with pc := 0x9fe7a0#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (reverseBits (~~~x))) }
   let s4 : State := { s with pc := 0x9fe7a4#64, regs := s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom x 32 0)) }
-  have st0 : SR s s1 := by
-    have := step_pure (c := sobolOptCode) (s := s) hrun (hpc ▸ iR_c48) rfl (by rw [exec_mvn]; exact hrun)
+  have st0 : S s s1 := by
+    have := pureStep (u := s) rfl hrun (hpc ▸ iR_c48) (by decide) rfl (by rw [exec_mvn]; exact hrun)
     rw [exec_mvn, hpc] at this; exact this
-  have st1 : SR s1 s2 := by
-    have := step_pure (c := sobolOptCode) (s := s1) hrun iR_c4c rfl (by rw [exec_rbit]; exact hrun)
+  have st1 : S s1 s2 := by
+    have := pureStep (u := s1) rfl hrun iR_c4c (by decide) rfl (by rw [exec_rbit]; exact hrun)
     rw [exec_rbit] at this
     simpa [s1, s2, read_write_eq, reg_write_overwrite, trunc_zext32] using this
-  have st2 : SR s2 s3 := by
-    have := step_pure (c := sobolOptCode) (s := s2) hrun iR_c50 rfl (by rw [exec_b]; exact hrun)
+  have st2 : S s2 s3 := by
+    have := pureStep (u := s2) rfl hrun iR_c50 (by decide) rfl (by rw [exec_b]; exact hrun)
     rw [exec_b] at this
     exact this
-  have st3 : SR s3 s4 := by
-    have := step_pure (c := sobolOptCode) (s := s3) hrun iR_d4c rfl (by rw [exec_clz]; exact hrun)
+  have st3 : S s3 s4 := by
+    have := pureStep (u := s3) rfl hrun iR_d4c (by decide) rfl (by rw [exec_clz]; exact hrun)
     rw [exec_clz] at this
     have hclz : BitVec.zeroExtend 64 (BitVec.truncate 32 (BitVec.ofNat 64 (countLeadingZeros (reverseBits (~~~x))))) =
         BitVec.ofNat 64 (trailingOnesFrom x 32 0) := by
@@ -338,6 +342,14 @@ theorem opt_run_exact (s : State) (hpc : s.pc = 0x9fe69c#64) (hrun : s.status = 
     (.step ⟨by dsimp only [s2]; decide, hrun⟩ st2
     (.step ⟨by dsimp only [s3]; decide, hrun⟩ st3
       (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x9fe7a4#64; decide))))))
+
+/-- Right side runs in 4 `SR` steps from `0x9fe69c` to `0x9fe7a4`. -/
+theorem opt_run_exact (s : State) (hpc : s.pc = 0x9fe69c#64) (hrun : s.status = .Running) :
+    Core.Run SR (InD DR) s
+      { s with
+        pc := 0x9fe7a4#64
+        regs := s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom ((s.regs.read 8#5).truncate 32) 32 0)) } :=
+  opt_run_with SR s (fun _ live hi _ pure running => step_pure live hi pure running) hpc hrun
 
 /-- Left loop induction on `Core.Run SL (InD DL)` from `0x9fe794` to `0x9fe7a4`. -/
 private theorem orig_loop_run (x : BitVec 32) :
@@ -505,8 +517,9 @@ theorem detR : Core.Det SR (InD DR) := by
 def Pre (s : State) : Prop := s.pc = 0x9fe69c#64 ∧ s.status = .Running
 
 /-- Core run-matching theorem directly on `NoCompiler.ISA.AArch64.Step`. -/
-theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL) s f) :
-    ∃ g, Core.Run SR (InD DR) s g ∧ FullObs s f g := by
+theorem sobol_match_shape (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL) s f) :
+    ∃ g, Core.Run SR (InD DR) s g ∧ FullObs s f g ∧
+      f = { s with pc := 0x9fe7a4#64, regs := f.regs } := by
   obtain ⟨hpc, hrun⟩ := hpre
   have runR := opt_run_exact s hpc hrun
   let x := (s.regs.read 8#5).truncate 32
@@ -532,6 +545,7 @@ theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL
           | done _ =>
             have hto : trailingOnesFrom x 32 0 = 0 := by unfold trailingOnesFrom; rw [hx0]; rfl
             rw [hto]
+            refine ⟨?_, rfl⟩
             refine ⟨⟨by rfl, rfl, fun _ _ => rfl, fun _ _ => rfl⟩, rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl⟩
     · simp only [hx0, ↓reduceIte] at r1
       cases r1 with
@@ -547,6 +561,7 @@ theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL
         have hto : trailingOnesFrom x 32 0 = trailingOnesFrom x 31 1 := by
           unfold trailingOnesFrom; rw [hx0]; rfl
         rw [hf, hto]
+        refine ⟨?_, rfl⟩
         have hreg : ∀ i : BitVec 5, i ≠ 8#5 → i ≠ 10#5 →
             (((s0.regs.write 10#5 r10).write 8#5 r8).write 9#5 (BitVec.ofNat 64 (trailingOnesFrom x 31 1))).read i =
             (s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom x 31 1))).read i := by
@@ -560,6 +575,11 @@ theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL
           List.mem_cons, List.not_mem_nil, or_false] at hr
         rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
           (unfold NoCompiler.ISA.AArch64.reg; split <;> first | rfl | (apply hreg <;> decide))
+
+theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL) s f) :
+    ∃ g, Core.Run SR (InD DR) s g ∧ FullObs s f g := by
+  obtain ⟨g, run, obs, _⟩ := sobol_match_shape s f hpre runL
+  exact ⟨g, run, obs⟩
 
 /-- **Standard NoCompiler Region Contract** for `SobolRsg::nextInt32Sequence`. -/
 def sobolContract : Core.RegionContract State where

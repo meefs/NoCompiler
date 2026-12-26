@@ -111,10 +111,10 @@ private theorem read8_write64_outside (m : Memory) (a b v : Word)
     (m.write64 a v).read8 b = m.read8 b := by
   unfold Memory.write64
   dsimp only
-  rw [Steps.read8_write8_ne _ (hne 7 (by omega)), Steps.read8_write8_ne _ (hne 6 (by omega)),
-      Steps.read8_write8_ne _ (hne 5 (by omega)), Steps.read8_write8_ne _ (hne 4 (by omega)),
-      Steps.read8_write8_ne _ (hne 3 (by omega)), Steps.read8_write8_ne _ (hne 2 (by omega)),
-      Steps.read8_write8_ne _ (hne 1 (by omega)), Steps.read8_write8_ne _ (hne 0 (by omega))]
+  rw [read8_write8_ne _ (hne 7 (by omega)), read8_write8_ne _ (hne 6 (by omega)),
+      read8_write8_ne _ (hne 5 (by omega)), read8_write8_ne _ (hne 4 (by omega)),
+      read8_write8_ne _ (hne 3 (by omega)), read8_write8_ne _ (hne 2 (by omega)),
+      read8_write8_ne _ (hne 1 (by omega)), read8_write8_ne _ (hne 0 (by omega))]
 
 private theorem memZ_write64_in_zone {Z : Word → Prop} (m : Memory) (a v : Word)
     (hz : ∀ k < 8, Z (a + BitVec.ofNat 64 k)) :
@@ -320,12 +320,6 @@ theorem steps_prologue {D : Dom} {c : Code} {Z : Word → Prop} {s : State} {pc 
         sp := s.sp - 560#64
         regs := s.regs.write 29#5 (s.sp - 64#64)
         mem := writePrologue s.sp s.regs s.mem } := by
-  obtain ⟨w0, hf0, hd0⟩ := Option.bind_eq_some_iff.mp hi0
-  obtain ⟨w1, hf1, hd1⟩ := Option.bind_eq_some_iff.mp hi1
-  obtain ⟨w2, hf2, hd2⟩ := Option.bind_eq_some_iff.mp hi2
-  obtain ⟨w3, hf3, hd3⟩ := Option.bind_eq_some_iff.mp hi3
-  obtain ⟨w4, hf4, hd4⟩ := Option.bind_eq_some_iff.mp hi4
-  obtain ⟨w5, hf5, hd5⟩ := Option.bind_eq_some_iff.mp hi5
   obtain ⟨ha0, ha1, ha2, ha3, ha4, ha5, ha6, ha7, _, _⟩ := sp_arith s.sp
   have hpc8  : pc + 4#64  + 4#64 = pc + 8#64  := by bv_omega
   have hpc12 : pc + 8#64  + 4#64 = pc + 12#64 := by bv_omega
@@ -353,32 +347,32 @@ theorem steps_prologue {D : Dom} {c : Code} {Z : Word → Prop} {s : State} {pc 
   let s5 : State := { s with pc := pc + 20#64, sp := s.sp - 64#64, regs := s.regs.write 29#5 (s.sp - 64#64), mem := m4 }
   let s6 : State := { s with pc := pc + 24#64, sp := s.sp - 560#64, regs := s.regs.write 29#5 (s.sp - 64#64), mem := m4 }
   have st0 : HwS s s1 := by
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hl (hpc ▸ hf0) hd0) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hl hi0 hpc) (by intro h; cases h)
     rw [exec_stp64_sp_pre s (by decide) (by decide) (-64#64) hal0 (by rw [ha0]; exact hs.wr0) (by rw [ha0, ha1]; exact hs.wr8)] at this
     simpa only [s1, m1, ha0, ha1, State.advancePC, hpc] using this
   have st1 : HwS s1 s2 := by
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hl1 hf1 hd1) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hl1 hi1) (by intro h; cases h)
     rw [exec_str64_sp s1 (by decide) 16#64 (by simp [s1, State.spAligned, hal1])
       (by simpa only [s1, ha2] using canWrite_write64 (canWrite_write64 hs.wr16))] at this
     simpa only [s1, s2, m2, ha2, hpc8, State.advancePC, State.setMem] using this
   have st2 : HwS s2 s3 := by
-    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_loaded hl2 hf2 hd2) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hl2 hi2) (by intro h; cases h)
     rw [exec_stp64_sp_off s2 (by decide) (by decide) 32#64 (by simp [s2, State.spAligned, hal1])
       (by simpa only [s2, ha3] using canWrite_write64 (canWrite_write64 (canWrite_write64 hs.wr32)))
       (by simpa only [s2, ha3, ha4] using canWrite_write64 (canWrite_write64 (canWrite_write64 hs.wr40)))] at this
     simpa only [s2, s3, m3, ha3, ha4, hpc12, State.advancePC, State.setMem] using this
   have st3 : HwS s3 s4 := by
-    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_loaded hl3 hf3 hd3) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_instrAt hl3 hi3) (by intro h; cases h)
     rw [exec_stp64_sp_off s3 (by decide) (by decide) 48#64 (by simp [s3, State.spAligned, hal1])
       (by simpa only [s3, ha5] using canWrite_write64 (canWrite_write64 (canWrite_write64 (canWrite_write64 (canWrite_write64 hs.wr48)))))
       (by simpa only [s3, ha5, ha6] using canWrite_write64 (canWrite_write64 (canWrite_write64 (canWrite_write64 (canWrite_write64 hs.wr56)))))] at this
     simpa only [s3, s4, m4, ha5, ha6, hpc16, State.advancePC, State.setMem] using this
   have st4 : HwS s4 s5 := by
-    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_loaded hl4 hf4 hd4) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hl4 hi4) (by intro h; cases h)
     rw [exec_mov_to_sp_reg s4 (by decide)] at this
     simpa only [s4, s5, hpc20, State.advancePC, setR] using this
   have st5 : HwS s5 s6 := by
-    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_loaded hl4 hf5 hd5) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_instrAt hl4 hi5) (by intro h; cases h)
     rw [exec_sub_sp_imm s5 496#12] at this
     simpa only [s5, s6, ha7, hpc24, State.advancePC] using this
   have hD0 : D.mem s.pc := by rw [hpc]; simpa using hD 0 (by omega)
@@ -649,15 +643,13 @@ private theorem opt_cold_exit_75c {Z : Word → Prop} {sp0 : Word} {rf0 : RegFil
   have hl1 : cacheOptCode.LoadedA r1.mem := loadedA_writePrologue hl hs
   have h9c : (cacheOptCode.fetch 0x1f0009c#64).bind Arm64.decode = some (.logicalShift .W64 .ORR (.gpr 19#5) .xzr (.gpr 0#5) .LSL 0) := by rfl
   have ha0 : (cacheOptCode.fetch 0x1f000a0#64).bind Arm64.decode = some (.b (0xd2d64c#64 - 0x1f000a0#64)) := by rfl
-  obtain ⟨w9c, hf9c, hd9c⟩ := Option.bind_eq_some_iff.mp h9c
-  obtain ⟨wa0, hfa0, hda0⟩ := Option.bind_eq_some_iff.mp ha0
   have st1 : HwS r1 r2 := by
-    have := hwStep_of_fetch (s := r1) hrun (fetchMem_of_loaded hl1 hf9c hd9c) (by intro h; cases h)
+    have := hwStep_of_fetch (s := r1) hrun (fetchMem_of_instrAt hl1 h9c) (by intro h; cases h)
     rw [exec_mov64 r1 (by decide) (by decide)] at this
     simpa [r1, r2, State.advancePC, setR, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 29#5),
       hregs 0#5 (by decide) (by decide) (by decide)] using this
   have st2 : HwS r2 r3 :=
-    hwStep_b_to (s := r2) (target := 0xd2d64c#64) hrun (fetchMem_of_loaded hl1 hfa0 hda0)
+    hwStep_b_to (s := r2) (target := 0xd2d64c#64) hrun (fetchMem_of_instrAt hl1 ha0)
   exact Core.Steps.trans stP
     (.step ⟨memDR_of 0x1f0009c#64 rfl (by decide), hrun⟩ st1
     (.step ⟨memDR_of 0x1f000a0#64 rfl (by decide), hrun⟩ st2 (.refl _)))
@@ -725,41 +717,6 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
   have hR078 : (cacheOptCode.fetch 0x1f00078#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 9#5) (.Offset (.gpr 0#5) 16#64)) := by rfl
   have hR07c : (cacheOptCode.fetch 0x1f0007c#64).bind Arm64.decode = some (.addSubShift .W64 .ADD (.gpr 0#5) (.gpr 9#5) (.gpr 8#5) .LSL 3) := by rfl
   have hR080 : (cacheOptCode.fetch 0x1f00080#64).bind Arm64.decode = some (.ret (.gpr 30#5)) := by rfl
-  obtain ⟨_, hfL70c, hdL70c⟩ := Option.bind_eq_some_iff.mp hL70c
-  obtain ⟨_, hfL710, hdL710⟩ := Option.bind_eq_some_iff.mp hL710
-  obtain ⟨_, hfL714, hdL714⟩ := Option.bind_eq_some_iff.mp hL714
-  obtain ⟨_, hfL718, hdL718⟩ := Option.bind_eq_some_iff.mp hL718
-  obtain ⟨_, hfL71c, hdL71c⟩ := Option.bind_eq_some_iff.mp hL71c
-  obtain ⟨_, hfL720, hdL720⟩ := Option.bind_eq_some_iff.mp hL720
-  obtain ⟨_, hfL724, hdL724⟩ := Option.bind_eq_some_iff.mp hL724
-  obtain ⟨_, hfL728, hdL728⟩ := Option.bind_eq_some_iff.mp hL728
-  obtain ⟨_, hfL72c, hdL72c⟩ := Option.bind_eq_some_iff.mp hL72c
-  obtain ⟨_, hfL730, hdL730⟩ := Option.bind_eq_some_iff.mp hL730
-  obtain ⟨_, hfL734, hdL734⟩ := Option.bind_eq_some_iff.mp hL734
-  obtain ⟨_, hfL738, hdL738⟩ := Option.bind_eq_some_iff.mp hL738
-  obtain ⟨_, hfL73c, hdL73c⟩ := Option.bind_eq_some_iff.mp hL73c
-  obtain ⟨_, hfL740, hdL740⟩ := Option.bind_eq_some_iff.mp hL740
-  obtain ⟨_, hfL744, hdL744⟩ := Option.bind_eq_some_iff.mp hL744
-  obtain ⟨_, hfL748, hdL748⟩ := Option.bind_eq_some_iff.mp hL748
-  obtain ⟨_, hfL74c, hdL74c⟩ := Option.bind_eq_some_iff.mp hL74c
-  obtain ⟨_, hfL750, hdL750⟩ := Option.bind_eq_some_iff.mp hL750
-  obtain ⟨_, hfL754, hdL754⟩ := Option.bind_eq_some_iff.mp hL754
-  obtain ⟨_, hfL758, hdL758⟩ := Option.bind_eq_some_iff.mp hL758
-  obtain ⟨_, hfR048, hdR048⟩ := Option.bind_eq_some_iff.mp hR048
-  obtain ⟨_, hfR04c, hdR04c⟩ := Option.bind_eq_some_iff.mp hR04c
-  obtain ⟨_, hfR050, hdR050⟩ := Option.bind_eq_some_iff.mp hR050
-  obtain ⟨_, hfR054, hdR054⟩ := Option.bind_eq_some_iff.mp hR054
-  obtain ⟨_, hfR058, hdR058⟩ := Option.bind_eq_some_iff.mp hR058
-  obtain ⟨_, hfR05c, hdR05c⟩ := Option.bind_eq_some_iff.mp hR05c
-  obtain ⟨_, hfR060, hdR060⟩ := Option.bind_eq_some_iff.mp hR060
-  obtain ⟨_, hfR064, hdR064⟩ := Option.bind_eq_some_iff.mp hR064
-  obtain ⟨_, hfR068, hdR068⟩ := Option.bind_eq_some_iff.mp hR068
-  obtain ⟨_, hfR06c, hdR06c⟩ := Option.bind_eq_some_iff.mp hR06c
-  obtain ⟨_, hfR070, hdR070⟩ := Option.bind_eq_some_iff.mp hR070
-  obtain ⟨_, hfR074, hdR074⟩ := Option.bind_eq_some_iff.mp hR074
-  obtain ⟨_, hfR078, hdR078⟩ := Option.bind_eq_some_iff.mp hR078
-  obtain ⟨_, hfR07c, hdR07c⟩ := Option.bind_eq_some_iff.mp hR07c
-  obtain ⟨_, hfR080, hdR080⟩ := Option.bind_eq_some_iff.mp hR080
   -- Step 1: `ldr x10, [obj]; cmp x8, x10; b.ne` -> reaches `(0xd2d610, 0x1f0005c)` with updated `MidRel`!
   have hv0Eq : l.mem.read64 (obj + 0#64) = r.mem.read64 (obj + 0#64) := midRel_read64_eq hm hm.memOkL.disj0
   let v0 := l.mem.read64 (obj + 0#64)
@@ -772,21 +729,21 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
     let r1a : State := { r with pc := 0x1f0004c#64, regs := r.regs.write 10#5 v0 }
     let r1b : State := { r with pc := 0x1f00050#64, regs := r.regs.write 10#5 v0, pstate := ps1 }
     have stL0 : HwS l l1a := by
-      have := hwStep_of_fetch (s := l) hm.liveL (fetchMem_of_loaded hm.loadL (hpcL ▸ hfL70c) hdL70c) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l) hm.liveL (fetchMem_of_instrAt_pc hm.loadL hL70c hpcL) (by intro h; cases h)
       rw [exec_ldr64_off l (by decide) (by decide) 0#64 (by simpa [hm.x19L] using hm.memOkL.rd0)] at this
       simpa [l1a, v0, obj, hm.x19L, hpcL, State.advancePC, setR] using this
     have stL1 : HwS l1a l1b := by
-      have := hwStep_of_fetch (s := l1a) hm.liveL (fetchMem_of_loaded hm.loadL hfL710 hdL710) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l1a) hm.liveL (fetchMem_of_instrAt hm.loadL hL710) (by intro h; cases h)
       rw [exec_cmp_reg l1a (by decide) (by decide)] at this
       simpa [l1a, l1b, ps1, State.advancePC, State.setPState, read_write_eq,
         read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 10#5)] using this
     have stR0 : HwS r r1a := by
       have hr0 : r.regs.read 0#5 = obj := hm.regsR 0#5 (by decide) (by decide) (by decide)
-      have := hwStep_of_fetch (s := r) hm.liveR (fetchMem_of_loaded hm.loadRO (hpcR ▸ hfR048) hdR048) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r) hm.liveR (fetchMem_of_instrAt_pc hm.loadRO hR048 hpcR) (by intro h; cases h)
       rw [exec_ldr64_off r (by decide) (by decide) 0#64 (by simpa [hr0] using hm.memOkR.rd0)] at this
       simpa [r1a, v0, hv0Eq, obj, hr0, hpcR, State.advancePC, setR] using this
     have stR1 : HwS r1a r1b := by
-      have := hwStep_of_fetch (s := r1a) hm.liveR (fetchMem_of_loaded hm.loadRO hfR04c hdR04c) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r1a) hm.liveR (fetchMem_of_instrAt hm.loadRO hR04c) (by intro h; cases h)
       rw [exec_cmp_reg r1a (by decide) (by decide)] at this
       simpa [r1a, r1b, ps1, State.advancePC, State.setPState, read_write_eq,
         read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 10#5), hm.x8Eq] using this
@@ -799,29 +756,29 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
       let r1d : State := { r with pc := 0x1f00058#64, regs := r1a.regs.write 8#5 0#64, pstate := ps1 }
       let r1e : State := { r with pc := 0x1f0005c#64, regs := r1a.regs.write 8#5 0#64, pstate := ps1, mem := r.mem.write64 (obj + 8#64) 0#64 }
       have stL2 : HwS l1b l1c := by
-        have := hwStep_of_fetch (s := l1b) hm.liveL (fetchMem_of_loaded hm.loadL hfL714 hdL714) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l1b) hm.liveL (fetchMem_of_instrAt hm.loadL hL714) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [l1b, l1c, hc, State.advancePC] using this
       have stL3 : HwS l1c l1d := by
-        have := hwStep_of_fetch (s := l1c) hm.liveL (fetchMem_of_loaded hm.loadL hfL718 hdL718) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l1c) hm.liveL (fetchMem_of_instrAt hm.loadL hL718) (by intro h; cases h)
         rw [exec_movz64_reg l1c (by decide)] at this; simpa [l1c, l1d, l1b, State.advancePC, setR] using this
       have stL4 : HwS l1d l1e := by
         have h19 : l1d.regs.read 19#5 = obj := by
           simp [l1d, l1a, obj, rf0, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 8#5),
             read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 10#5), hm.x19L]
-        have := hwStep_of_fetch (s := l1d) hm.liveL (fetchMem_of_loaded hm.loadL hfL71c hdL71c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l1d) hm.liveL (fetchMem_of_instrAt hm.loadL hL71c) (by intro h; cases h)
         rw [exec_str64_xzr_off l1d (by decide) 8#64 (by simpa [l1d, h19] using hm.memOkL.wr8)] at this
         simpa [l1d, l1e, h19, State.advancePC, State.setMem] using this
       have stR2 : HwS r1b r1c := by
-        have := hwStep_of_fetch (s := r1b) hm.liveR (fetchMem_of_loaded hm.loadRO hfR050 hdR050) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r1b) hm.liveR (fetchMem_of_instrAt hm.loadRO hR050) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [r1b, r1c, hc, State.advancePC] using this
       have stR3 : HwS r1c r1d := by
-        have := hwStep_of_fetch (s := r1c) hm.liveR (fetchMem_of_loaded hm.loadRO hfR054 hdR054) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r1c) hm.liveR (fetchMem_of_instrAt hm.loadRO hR054) (by intro h; cases h)
         rw [exec_movz64_reg r1c (by decide)] at this; simpa [r1c, r1d, r1a, State.advancePC, setR] using this
       have stR4 : HwS r1d r1e := by
         have h0 : r1d.regs.read 0#5 = obj := by
           simp [r1d, r1a, obj, rf0, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5),
             read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 10#5), hm.regsR 0#5 (by decide) (by decide) (by decide)]
-        have := hwStep_of_fetch (s := r1d) hm.liveR (fetchMem_of_loaded hm.loadRO hfR058 hdR058) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r1d) hm.liveR (fetchMem_of_instrAt hm.loadRO hR058) (by intro h; cases h)
         rw [exec_str64_xzr_off r1d (by decide) 8#64 (by simpa [r1d, h0] using hm.memOkR.wr8)] at this
         simpa [r1d, r1e, h0, State.advancePC, State.setMem] using this
       refine ⟨l1e, r1e,
@@ -860,10 +817,10 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
       let l1c : State := { l1b with pc := 0xd2d610#64 }
       let r1c : State := { r1b with pc := 0x1f0005c#64 }
       have stL2 : HwS l1b l1c := by
-        have := hwStep_of_fetch (s := l1b) hm.liveL (fetchMem_of_loaded hm.loadL hfL714 hdL714) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l1b) hm.liveL (fetchMem_of_instrAt hm.loadL hL714) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [l1b, l1c, hc, State.setPC] using this
       have stR2 : HwS r1b r1c := by
-        have := hwStep_of_fetch (s := r1b) hm.liveR (fetchMem_of_loaded hm.loadRO hfR050 hdR050) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r1b) hm.liveR (fetchMem_of_instrAt hm.loadRO hR050) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [r1b, r1c, hc, State.setPC] using this
       refine ⟨l1c, r1c,
         .step ⟨memDL_of 0xd2d5fc#64 hpcL (by decide), hm.liveL⟩ stL0
@@ -902,21 +859,21 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
   have hrdT2R : r2.mem.canRead (r2.regs.read 9#5 + (r2.regs.read 8#5 <<< 3)) 8 = true := by
     rw [← hm2.x9Eq, hm2.x9Times, midRel_times_eq hm2]; exact (hm2.memOkR.rdTimes (r2.regs.read 8#5)).1
   have stL2a : HwS l2 l3a := by
-    have := hwStep_of_fetch (s := l2) hm2.liveL (fetchMem_of_loaded hm2.loadL (hpcL2 ▸ hfL720) hdL720) (by intro h; cases h)
+    have := hwStep_of_fetch (s := l2) hm2.liveL (fetchMem_of_instrAt_pc hm2.loadL hL720 hpcL2) (by intro h; cases h)
     rw [exec_ldr_d_reg_lsl3 l2 2#5 (by decide) (by decide) hrdT2L] at this
     simpa [l3a, d2_1, hpcL2, State.advancePC, setD] using this
   have stL2b : HwS l3a l3b := by
-    have := hwStep_of_fetch (s := l3a) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL724 hdL724) (by intro h; cases h)
+    have := hwStep_of_fetch (s := l3a) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL724) (by intro h; cases h)
     rw [exec_fcmp_reg64 l3a 2#5 0#5] at this
     have h2 : l3a.readVReg64 2#5 = d2_1 := by show (setD l2 2#5 d2_1).readVReg64 2#5 = d2_1; rw [readVReg64_setD_eq]
     have h0 : l3a.readVReg64 0#5 = l2.readVReg64 0#5 := by show (setD l2 2#5 d2_1).readVReg64 0#5 = _; rw [readVReg64_setD_ne _ (by decide)]
     simpa [l3a, l3b, ps2, f2, h2, h0, State.advancePC, State.setPState, State.orFpsr] using this
   have stR2a : HwS r2 r3a := by
-    have := hwStep_of_fetch (s := r2) hm2.liveR (fetchMem_of_loaded hm2.loadRO (hpcR2 ▸ hfR05c) hdR05c) (by intro h; cases h)
+    have := hwStep_of_fetch (s := r2) hm2.liveR (fetchMem_of_instrAt_pc hm2.loadRO hR05c hpcR2) (by intro h; cases h)
     rw [exec_ldr_d_reg_lsl3 r2 2#5 (by decide) (by decide) hrdT2R] at this
     simpa [r3a, d2_1, hd2_1_eq, hpcR2, State.advancePC, setD] using this
   have stR2b : HwS r3a r3b := by
-    have := hwStep_of_fetch (s := r3a) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR060 hdR060) (by intro h; cases h)
+    have := hwStep_of_fetch (s := r3a) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR060) (by intro h; cases h)
     rw [exec_fcmp_reg64 r3a 2#5 0#5] at this
     have h2 : r3a.readVReg64 2#5 = d2_1 := by show (setD r2 2#5 d2_1).readVReg64 2#5 = d2_1; rw [readVReg64_setD_eq]
     have h0 : r3a.readVReg64 0#5 = l2.readVReg64 0#5 := by
@@ -928,10 +885,10 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
     let l3c : State := { l2 with pc := 0xd2d61c#64, vregs := l2.vregs.write 2#5 (d2_1.zeroExtend 128), pstate := ps2, fpsr := f2 }
     let r3c : State := { r2 with pc := 0x1f00068#64, vregs := r2.vregs.write 2#5 (d2_1.zeroExtend 128), pstate := ps2, fpsr := f2 }
     have stL2c : HwS l3b l3c := by
-      have := hwStep_of_fetch (s := l3b) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL728 hdL728) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l3b) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL728) (by intro h; cases h)
       rw [exec_bCond] at this; simpa [l3b, l3c, hc2, State.advancePC] using this
     have stR2c : HwS r3b r3c := by
-      have := hwStep_of_fetch (s := r3b) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR064 hdR064) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r3b) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR064) (by intro h; cases h)
       rw [exec_bCond] at this; simpa [r3b, r3c, hc2, State.advancePC] using this
     have hv64Eq : l2.mem.read64 (obj + 64#64) = r2.mem.read64 (obj + 64#64) := midRel_read64_eq hm2 hm2.memOkL.disj64
     let v64 := l2.mem.read64 (obj + 64#64)
@@ -948,17 +905,17 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
     let r4b : State := { r2 with pc := 0x1f00070#64, regs := r2.regs.write 9#5 v64, vregs := r2.vregs.write 2#5 (d2_2.zeroExtend 128), pstate := ps2, fpsr := f2 }
     let r4c : State := { r2 with pc := 0x1f00074#64, regs := r2.regs.write 9#5 v64, vregs := r2.vregs.write 2#5 (d2_2.zeroExtend 128), pstate := ps3, fpsr := f3 }
     have stL3a : HwS l3c l4a := by
-      have := hwStep_of_fetch (s := l3c) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL72c hdL72c) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l3c) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL72c) (by intro h; cases h)
       rw [exec_ldr64_off l3c (by decide) (by decide) 64#64 (by simpa [l3c, l3b, l3a, hm2.x19L] using hm2.memOkL.rd64)] at this
       simpa [l3c, l3b, l3a, l4a, v64, obj, hm2.x19L, State.advancePC, setR] using this
     have stL3b : HwS l4a l4b := by
-      have := hwStep_of_fetch (s := l4a) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL730 hdL730) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l4a) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL730) (by intro h; cases h)
       rw [exec_ldr_d_reg_lsl3 l4a 2#5 (by decide) (by decide)
         (by simpa [l4a, l3c, l3b, l3a, v64, read_write_eq, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)] using (hm2.memOkL.rdVals (l2.regs.read 8#5)).1)] at this
       simpa [l4a, l4b, l3c, l3b, l3a, d2_2, v64, State.advancePC, setD, vreg_write_same,
         read_write_eq, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)] using this
     have stL3c : HwS l4b l4c := by
-      have := hwStep_of_fetch (s := l4b) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL734 hdL734) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l4b) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL734) (by intro h; cases h)
       rw [exec_fcmp_reg64 l4b 2#5 1#5] at this
       have h2 : l4b.readVReg64 2#5 = d2_2 := by show (setD l4a 2#5 d2_2).readVReg64 2#5 = d2_2; rw [readVReg64_setD_eq]
       have h1 : l4b.readVReg64 1#5 = l2.readVReg64 1#5 := by
@@ -966,17 +923,17 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
       simpa [l4b, l4c, l4a, l3c, l3b, l3a, ps3, f3, h2, h1, State.advancePC, State.setPState, State.orFpsr] using this
     have stR3a : HwS r3c r4a := by
       have h0 : r3c.regs.read 0#5 = obj := by simpa [r3c] using hm2.regsR 0#5 (by decide) (by decide) (by decide)
-      have := hwStep_of_fetch (s := r3c) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR068 hdR068) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r3c) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR068) (by intro h; cases h)
       rw [exec_ldr64_off r3c (by decide) (by decide) 64#64 (by simpa [r3c, h0] using hm2.memOkR.rd64)] at this
       simpa [r3c, r4a, v64, hv64Eq, obj, h0, State.advancePC, setR] using this
     have stR3b : HwS r4a r4b := by
-      have := hwStep_of_fetch (s := r4a) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR06c hdR06c) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r4a) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR06c) (by intro h; cases h)
       rw [exec_ldr_d_reg_lsl3 r4a 2#5 (by decide) (by decide)
         (by simpa [r4a, r3c, r3b, r3a, v64, hv64Eq, read_write_eq, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)] using (hm2.memOkR.rdVals (r2.regs.read 8#5)).1)] at this
       simpa [r4a, r4b, r3c, r3b, r3a, d2_2, hd2_2_eq, v64, State.advancePC, setD, vreg_write_same,
         read_write_eq, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)] using this
     have stR3c : HwS r4b r4c := by
-      have := hwStep_of_fetch (s := r4b) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR070 hdR070) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r4b) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR070) (by intro h; cases h)
       rw [exec_fcmp_reg64 r4b 2#5 1#5] at this
       have h2 : r4b.readVReg64 2#5 = d2_2 := by show (setD r4a 2#5 d2_2).readVReg64 2#5 = d2_2; rw [readVReg64_setD_eq]
       have h1 : r4b.readVReg64 1#5 = l2.readVReg64 1#5 := by
@@ -1028,50 +985,50 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
       let l5h : State := { l2 with pc := 0xd2d648#64, sp := sp0, regs := rf5h, vregs := vr4, pstate := ps3, fpsr := f3 }
       let l5i : State := { l2 with pc := rf0.read 30#5, sp := sp0, regs := rf5h, vregs := vr4, pstate := ps3, fpsr := f3 }
       have stL4a : HwS l4c l5a := by
-        have := hwStep_of_fetch (s := l4c) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL738 hdL738) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l4c) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL738) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [l4c, l5a, hc3, State.advancePC] using this
       have stL4b : HwS l5a l5b := by
         have h19 : l5a.regs.read 19#5 = obj := by simp [l5a, obj, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), hm2.x19L]
-        have := hwStep_of_fetch (s := l5a) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL73c hdL73c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5a) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL73c) (by intro h; cases h)
         rw [exec_ldr64_off l5a (by decide) (by decide) 16#64 (by simpa [l5a, h19] using hm2.memOkL.rd16)] at this
         simpa [l5a, l5b, rf5b, v16, obj, h19, State.advancePC, setR] using this
       have stL4c : HwS l5b l5c := by
-        have := hwStep_of_fetch (s := l5b) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL740 hdL740) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5b) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL740) (by intro h; cases h)
         rw [exec_add_shift l5b (by decide) (by decide) (by decide) 3] at this
         simpa [l5b, l5c, rf5c, rf5b, retVal, State.advancePC, setR, read_write_eq,
           read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)] using this
       have stL4d : HwS l5c l5d := by
-        have := hwStep_of_fetch (s := l5c) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL744 hdL744) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5c) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL744) (by intro h; cases h)
         rw [exec_add_sp_imm l5c 496#12] at this
         have hsp5c : l5c.sp + (496#12).zeroExtend 64 = sp0 - 64#64 := by
           show l2.sp + (496#12).zeroExtend 64 = sp0 - 64#64; rw [hm2.spL, ha8]
         rw [hsp5c] at this
         simpa [l5c, l5d, State.advancePC] using this
       have stL4e : HwS l5d l5e := by
-        have := hwStep_of_fetch (s := l5d) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL748 hdL748) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5d) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL748) (by intro h; cases h)
         rw [exec_ldp64_sp l5d (by decide) (by decide) 48#64 (by simp [l5d, State.spAligned, hal64])
           (by simpa only [l5d, ha5] using hm2.memOkL.stack.rd48)
           (by simpa only [l5d, ha5, ha6] using hm2.memOkL.stack.rd56)] at this
         simpa [l5d, l5e, rf5e, ha5, ha6, hsp48, hsp56, State.advancePC, setR] using this
       have stL4f : HwS l5e l5f := by
-        have := hwStep_of_fetch (s := l5e) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL74c hdL74c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5e) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL74c) (by intro h; cases h)
         rw [exec_ldp64_sp l5e (by decide) (by decide) 32#64 (by simp [l5e, State.spAligned, hal64])
           (by simpa only [l5e, ha3] using hm2.memOkL.stack.rd32)
           (by simpa only [l5e, ha3, ha4] using hm2.memOkL.stack.rd40)] at this
         simpa [l5e, l5f, rf5f, ha3, ha4, hsp32, hsp40, State.advancePC, setR] using this
       have stL4g : HwS l5f l5g := by
-        have := hwStep_of_fetch (s := l5f) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL750 hdL750) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5f) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL750) (by intro h; cases h)
         rw [exec_ldr64_sp l5f (by decide) 16#64 (by simp [l5f, State.spAligned, hal64])
           (by simpa [l5f, ha2] using hm2.memOkL.stack.rd16)] at this
         simpa [l5f, l5g, rf5g, ha2, hsp16, State.advancePC, setR] using this
       have stL4h : HwS l5g l5h := by
-        have := hwStep_of_fetch (s := l5g) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL754 hdL754) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5g) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL754) (by intro h; cases h)
         rw [exec_ldp64_sp_post l5g (by decide) (by decide) 64#64 (by simp [l5g, State.spAligned, hal64])
           (by simpa [l5g] using hm2.memOkL.stack.rd0)
           (by simpa [l5g, ha1] using hm2.memOkL.stack.rd8)] at this
         simpa [l5g, l5h, rf5h, ha1, ha9, hsp0, hsp8, State.advancePC, setR] using this
       have stL4i : HwS l5h l5i := by
-        have := hwStep_of_fetch (s := l5h) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL758 hdL758) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5h) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL758) (by intro h; cases h)
         rw [exec_ret] at this; simpa [l5h, l5i, rf5h, State.setPC] using this
       have stLall : Core.Steps HwS (InD DL) l2 l5i :=
         .step ⟨memDL_of 0xd2d610#64 hpcL2 (by decide), hm2.liveL⟩ stL2a
@@ -1098,15 +1055,15 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
       let r5c : State := { r2 with pc := 0x1f00080#64, regs := rfR5b.write 0#5 retVal, vregs := vrR4, pstate := ps3, fpsr := f3 }
       let r5d : State := { r2 with pc := rf0.read 30#5, regs := rfR5b.write 0#5 retVal, vregs := vrR4, pstate := ps3, fpsr := f3 }
       have stR4a : HwS r4c r5a := by
-        have := hwStep_of_fetch (s := r4c) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR074 hdR074) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r4c) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR074) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [r4c, r5a, hc3, State.advancePC] using this
       have stR4b : HwS r5a r5b := by
         have h0 : r5a.regs.read 0#5 = obj := by simp [r5a, obj, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 9#5), hm2.regsR 0#5 (by decide) (by decide) (by decide)]
-        have := hwStep_of_fetch (s := r5a) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR078 hdR078) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r5a) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR078) (by intro h; cases h)
         rw [exec_ldr64_off r5a (by decide) (by decide) 16#64 (by simpa [r5a, h0] using hm2.memOkR.rd16)] at this
         simpa [r5a, r5b, rfR5b, v16, hv16Eq, obj, h0, State.advancePC, setR] using this
       have stR4c : HwS r5b r5c := by
-        have := hwStep_of_fetch (s := r5b) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR07c hdR07c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r5b) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR07c) (by intro h; cases h)
         rw [exec_add_shift r5b (by decide) (by decide) (by decide) 3] at this
         simpa [r5b, r5c, rfR5b, retVal, hm2.x8Eq, State.advancePC, setR, read_write_eq,
           read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)] using this
@@ -1114,7 +1071,7 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
         have h30 : r5c.regs.read 30#5 = rf0.read 30#5 := by
           simp [r5c, rfR5b, read_write_ne _ (by decide : (30#5 : BitVec 5) ≠ 0#5),
             read_write_ne _ (by decide : (30#5 : BitVec 5) ≠ 9#5), hm2.regsR 30#5 (by decide) (by decide) (by decide)]
-        have := hwStep_of_fetch (s := r5c) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR080 hdR080) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r5c) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR080) (by intro h; cases h)
         rw [exec_ret] at this; simpa [r5c, r5d, h30, State.setPC] using this
       have stRall : Core.Steps HwS (InD DR) r2 r5d :=
         .step ⟨memDR_of 0x1f0005c#64 hpcR2 (by decide), hm2.liveR⟩ stR2a
@@ -1163,10 +1120,10 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
       let l5a : State := { l4c with pc := 0xd2d64c#64 }
       let r5a : State := { r4c with pc := 0x1f00084#64 }
       have stL4a : HwS l4c l5a := by
-        have := hwStep_of_fetch (s := l4c) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL738 hdL738) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l4c) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL738) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [l4c, l5a, hc3, State.setPC] using this
       have stR4a : HwS r4c r5a := by
-        have := hwStep_of_fetch (s := r4c) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR074 hdR074) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r4c) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR074) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [r4c, r5a, hc3, State.setPC] using this
       have stLall : Core.Steps HwS (InD DL) l2 l5a :=
         .step ⟨memDL_of 0xd2d610#64 hpcL2 (by decide), hm2.liveL⟩ stL2a
@@ -1208,10 +1165,10 @@ theorem match_post_loop {Z : Word → Prop} {l0 r0 l r f : State}
     let l3c : State := { l3b with pc := 0xd2d64c#64 }
     let r3c : State := { r3b with pc := 0x1f00084#64 }
     have stL2c : HwS l3b l3c := by
-      have := hwStep_of_fetch (s := l3b) hm2.liveL (fetchMem_of_loaded hm2.loadL hfL728 hdL728) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l3b) hm2.liveL (fetchMem_of_instrAt hm2.loadL hL728) (by intro h; cases h)
       rw [exec_bCond] at this; simpa [l3b, l3c, hc2, State.setPC] using this
     have stR2c : HwS r3b r3c := by
-      have := hwStep_of_fetch (s := r3b) hm2.liveR (fetchMem_of_loaded hm2.loadRO hfR064 hdR064) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r3b) hm2.liveR (fetchMem_of_instrAt hm2.loadRO hR064) (by intro h; cases h)
       rw [exec_bCond] at this; simpa [r3b, r3c, hc2, State.setPC] using this
     have stLall : Core.Steps HwS (InD DL) l2 l3c :=
       .step ⟨memDL_of 0xd2d610#64 hpcL2 (by decide), hm2.liveL⟩ stL2a
@@ -1261,22 +1218,6 @@ theorem match_loop {Z : Word → Prop} {l0 r0 : State} (hretOut : ¬ DR.mem (l0.
     have hR03c : (cacheOptCode.fetch 0x1f0003c#64).bind Arm64.decode = some (.str .X64 (.gpr 8#5) (.Offset (.gpr 0#5) 8#64)) := by rfl
     have hR040 : (cacheOptCode.fetch 0x1f00040#64).bind Arm64.decode = some (.bCond .NE (-24#64)) := by rfl
     have hR044 : (cacheOptCode.fetch 0x1f00044#64).bind Arm64.decode = some (.logicalShift .W64 .ORR (.gpr 8#5) .xzr (.gpr 10#5) .LSL 0) := by rfl
-    obtain ⟨_, hfL6ec, hdL6ec⟩ := Option.bind_eq_some_iff.mp hL6ec
-    obtain ⟨_, hfL6f0, hdL6f0⟩ := Option.bind_eq_some_iff.mp hL6f0
-    obtain ⟨_, hfL6f4, hdL6f4⟩ := Option.bind_eq_some_iff.mp hL6f4
-    obtain ⟨_, hfL6f8, hdL6f8⟩ := Option.bind_eq_some_iff.mp hL6f8
-    obtain ⟨_, hfL6fc, hdL6fc⟩ := Option.bind_eq_some_iff.mp hL6fc
-    obtain ⟨_, hfL700, hdL700⟩ := Option.bind_eq_some_iff.mp hL700
-    obtain ⟨_, hfL704, hdL704⟩ := Option.bind_eq_some_iff.mp hL704
-    obtain ⟨_, hfL708, hdL708⟩ := Option.bind_eq_some_iff.mp hL708
-    obtain ⟨_, hfR028, hdR028⟩ := Option.bind_eq_some_iff.mp hR028
-    obtain ⟨_, hfR02c, hdR02c⟩ := Option.bind_eq_some_iff.mp hR02c
-    obtain ⟨_, hfR030, hdR030⟩ := Option.bind_eq_some_iff.mp hR030
-    obtain ⟨_, hfR034, hdR034⟩ := Option.bind_eq_some_iff.mp hR034
-    obtain ⟨_, hfR038, hdR038⟩ := Option.bind_eq_some_iff.mp hR038
-    obtain ⟨_, hfR03c, hdR03c⟩ := Option.bind_eq_some_iff.mp hR03c
-    obtain ⟨_, hfR040, hdR040⟩ := Option.bind_eq_some_iff.mp hR040
-    obtain ⟨_, hfR044, hdR044⟩ := Option.bind_eq_some_iff.mp hR044
     have hd2Eq : l.mem.read64 (l.regs.read 9#5 + (l.regs.read 8#5 <<< 3)) =
         r.mem.read64 (r.regs.read 9#5 + (r.regs.read 8#5 <<< 3)) := by
       rw [← hm.x8Eq]; exact midRel_times_at_eq hm (l.regs.read 8#5)
@@ -1292,21 +1233,21 @@ theorem match_loop {Z : Word → Prop} {l0 r0 : State} (hretOut : ¬ DR.mem (l0.
     have hrdR : r.mem.canRead (r.regs.read 9#5 + (r.regs.read 8#5 <<< 3)) 8 = true := by
       rw [← hm.x9Eq, hm.x9Times, midRel_times_eq hm]; exact (hm.memOkR.rdTimes (r.regs.read 8#5)).1
     have stL0 : HwS l l1 := by
-      have := hwStep_of_fetch (s := l) hm.liveL (fetchMem_of_loaded hm.loadL (hpcL ▸ hfL6ec) hdL6ec) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l) hm.liveL (fetchMem_of_instrAt_pc hm.loadL hL6ec hpcL) (by intro h; cases h)
       rw [exec_ldr_d_reg_lsl3 l 2#5 (by decide) (by decide) hrdL] at this
       simpa [l1, d2, hpcL, State.advancePC, setD] using this
     have stL1 : HwS l1 l2 := by
-      have := hwStep_of_fetch (s := l1) hm.liveL (fetchMem_of_loaded hm.loadL hfL6f0 hdL6f0) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l1) hm.liveL (fetchMem_of_instrAt hm.loadL hL6f0) (by intro h; cases h)
       rw [exec_fcmp_reg64 l1 2#5 0#5] at this
       have h2 : l1.readVReg64 2#5 = d2 := by show (setD l 2#5 d2).readVReg64 2#5 = d2; rw [readVReg64_setD_eq]
       have h0 : l1.readVReg64 0#5 = l.readVReg64 0#5 := by show (setD l 2#5 d2).readVReg64 0#5 = _; rw [readVReg64_setD_ne _ (by decide)]
       simpa [l1, l2, ps1, f1, h2, h0, State.advancePC, State.setPState, State.orFpsr] using this
     have stR0 : HwS r r1 := by
-      have := hwStep_of_fetch (s := r) hm.liveR (fetchMem_of_loaded hm.loadRO (hpcR ▸ hfR028) hdR028) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r) hm.liveR (fetchMem_of_instrAt_pc hm.loadRO hR028 hpcR) (by intro h; cases h)
       rw [exec_ldr_d_reg_lsl3 r 2#5 (by decide) (by decide) hrdR] at this
       simpa [r1, d2, hd2Eq, hpcR, State.advancePC, setD] using this
     have stR1 : HwS r1 r2 := by
-      have := hwStep_of_fetch (s := r1) hm.liveR (fetchMem_of_loaded hm.loadRO hfR02c hdR02c) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r1) hm.liveR (fetchMem_of_instrAt hm.loadRO hR02c) (by intro h; cases h)
       rw [exec_fcmp_reg64 r1 2#5 0#5] at this
       have h2 : r1.readVReg64 2#5 = d2 := by show (setD r 2#5 d2).readVReg64 2#5 = d2; rw [readVReg64_setD_eq]
       have h0 : r1.readVReg64 0#5 = l.readVReg64 0#5 := by
@@ -1326,38 +1267,38 @@ theorem match_loop {Z : Word → Prop} {l0 r0 : State} (hretOut : ¬ DR.mem (l0.
       let r5 : State := { r with pc := 0x1f0003c#64, regs := r.regs.write 8#5 x8', vregs := r1.vregs, pstate := ps2, fpsr := f1 }
       let r6 : State := { r with pc := 0x1f00040#64, regs := r.regs.write 8#5 x8', vregs := r1.vregs, pstate := ps2, fpsr := f1, mem := r.mem.write64 (obj + 8#64) x8' }
       have stL2 : HwS l2 l3 := by
-        have := hwStep_of_fetch (s := l2) hm.liveL (fetchMem_of_loaded hm.loadL hfL6f4 hdL6f4) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l2) hm.liveL (fetchMem_of_instrAt hm.loadL hL6f4) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [l2, l3, hc1, State.advancePC] using this
       have stL3 : HwS l3 l4 := by
-        have := hwStep_of_fetch (s := l3) hm.liveL (fetchMem_of_loaded hm.loadL hfL6f8 hdL6f8) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l3) hm.liveL (fetchMem_of_instrAt hm.loadL hL6f8) (by intro h; cases h)
         rw [exec_add_imm64 l3 (by decide) (by decide) 1#12] at this
         simpa [l3, l4, l2, l1, x8', State.advancePC, setR] using this
       have stL4 : HwS l4 l5 := by
-        have := hwStep_of_fetch (s := l4) hm.liveL (fetchMem_of_loaded hm.loadL hfL6fc hdL6fc) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l4) hm.liveL (fetchMem_of_instrAt hm.loadL hL6fc) (by intro h; cases h)
         rw [exec_cmp_reg l4 (by decide) (by decide)] at this
         simpa [l4, l5, ps2, State.advancePC, State.setPState, read_write_eq,
           read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 8#5)] using this
       have stL5 : HwS l5 l6 := by
         have h19 : l5.regs.read 19#5 = obj := by simp [l5, obj, rf0, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 8#5), hm.x19L]
-        have := hwStep_of_fetch (s := l5) hm.liveL (fetchMem_of_loaded hm.loadL hfL700 hdL700) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5) hm.liveL (fetchMem_of_instrAt hm.loadL hL700) (by intro h; cases h)
         rw [exec_str64_off l5 (by decide) (by decide) 8#64 (by simpa [l5, h19] using hm.memOkL.wr8)] at this
         simpa [l5, l6, h19, State.advancePC, State.setMem] using this
       have stR2 : HwS r2 r3 := by
-        have := hwStep_of_fetch (s := r2) hm.liveR (fetchMem_of_loaded hm.loadRO hfR030 hdR030) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r2) hm.liveR (fetchMem_of_instrAt hm.loadRO hR030) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [r2, r3, hc1, State.advancePC] using this
       have stR3 : HwS r3 r4 := by
-        have := hwStep_of_fetch (s := r3) hm.liveR (fetchMem_of_loaded hm.loadRO hfR034 hdR034) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r3) hm.liveR (fetchMem_of_instrAt hm.loadRO hR034) (by intro h; cases h)
         rw [exec_add_imm64 r3 (by decide) (by decide) 1#12] at this
         simpa [r3, r4, x8', hm.x8Eq, State.advancePC, setR] using this
       have stR4 : HwS r4 r5 := by
-        have := hwStep_of_fetch (s := r4) hm.liveR (fetchMem_of_loaded hm.loadRO hfR038 hdR038) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r4) hm.liveR (fetchMem_of_instrAt hm.loadRO hR038) (by intro h; cases h)
         rw [exec_cmp_reg r4 (by decide) (by decide)] at this
         simpa [r4, r5, ps2, hm.x10Eq, State.advancePC, State.setPState, read_write_eq,
           read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 8#5)] using this
       have stR5 : HwS r5 r6 := by
         have h0 : r5.regs.read 0#5 = obj := by
           simp [r5, obj, rf0, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5), hm.regsR 0#5 (by decide) (by decide) (by decide)]
-        have := hwStep_of_fetch (s := r5) hm.liveR (fetchMem_of_loaded hm.loadRO hfR03c hdR03c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r5) hm.liveR (fetchMem_of_instrAt hm.loadRO hR03c) (by intro h; cases h)
         rw [exec_str64_off r5 (by decide) (by decide) 8#64 (by simpa [r5, h0] using hm.memOkR.wr8)] at this
         simpa [r5, r6, h0, State.advancePC, State.setMem] using this
       have hl6L : cacheOrigCode.LoadedA l6.mem := loadedA_write64 hm.loadL hm.memOkL.wr8
@@ -1373,17 +1314,17 @@ theorem match_loop {Z : Word → Prop} {l0 r0 : State} (hretOut : ¬ DR.mem (l0.
         let r7 : State := { r6 with pc := 0x1f00044#64 }
         let r8 : State := { r7 with pc := 0x1f00048#64, regs := r.regs.write 8#5 (r.regs.read 10#5) }
         have stL6 : HwS l6 l7 := by
-          have := hwStep_of_fetch (s := l6) hm.liveL (fetchMem_of_loaded hl6L hfL704 hdL704) (by intro h; cases h)
+          have := hwStep_of_fetch (s := l6) hm.liveL (fetchMem_of_instrAt hl6L hL704) (by intro h; cases h)
           rw [exec_bCond] at this; simpa [l6, l7, hc2, State.advancePC] using this
         have stL7 : HwS l7 l8 := by
-          have := hwStep_of_fetch (s := l7) hm.liveL (fetchMem_of_loaded hl6L hfL708 hdL708) (by intro h; cases h)
+          have := hwStep_of_fetch (s := l7) hm.liveL (fetchMem_of_instrAt hl6L hL708) (by intro h; cases h)
           rw [exec_mov64 l7 (by decide) (by decide)] at this
           simpa [l7, l8, l6, l5, l4, State.advancePC, setR, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 8#5), reg_write_same] using this
         have stR6 : HwS r6 r7 := by
-          have := hwStep_of_fetch (s := r6) hm.liveR (fetchMem_of_loaded hl6R hfR040 hdR040) (by intro h; cases h)
+          have := hwStep_of_fetch (s := r6) hm.liveR (fetchMem_of_instrAt hl6R hR040) (by intro h; cases h)
           rw [exec_bCond] at this; simpa [r6, r7, hc2, State.advancePC] using this
         have stR7 : HwS r7 r8 := by
-          have := hwStep_of_fetch (s := r7) hm.liveR (fetchMem_of_loaded hl6R hfR044 hdR044) (by intro h; cases h)
+          have := hwStep_of_fetch (s := r7) hm.liveR (fetchMem_of_instrAt hl6R hR044) (by intro h; cases h)
           rw [exec_mov64 r7 (by decide) (by decide)] at this
           simpa [r7, r8, r6, r5, r4, State.advancePC, setR, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 8#5), reg_write_same] using this
         have stLall : Core.Steps HwS (InD DL) l l8 :=
@@ -1426,10 +1367,10 @@ theorem match_loop {Z : Word → Prop} {l0 r0 : State} (hretOut : ¬ DR.mem (l0.
         let l7 : State := { l6 with pc := 0xd2d5dc#64 }
         let r7 : State := { r6 with pc := 0x1f00028#64 }
         have stL6 : HwS l6 l7 :=
-          hwStep_bCond_to (s := l6) (target := 0xd2d5dc#64) hm.liveL (fetchMem_of_loaded hl6L hfL704 hdL704)
+          hwStep_bCond_to (s := l6) (target := 0xd2d5dc#64) hm.liveL (fetchMem_of_instrAt hl6L hL704)
             (by simpa [l6] using hc2) (by show (0xd2d5f4#64 : Word) + (-24#64) = 0xd2d5dc#64; decide)
         have stR6 : HwS r6 r7 :=
-          hwStep_bCond_to (s := r6) (target := 0x1f00028#64) hm.liveR (fetchMem_of_loaded hl6R hfR040 hdR040)
+          hwStep_bCond_to (s := r6) (target := 0x1f00028#64) hm.liveR (fetchMem_of_instrAt hl6R hR040)
             (by simpa [r6] using hc2) (by show (0x1f00040#64 : Word) + (-24#64) = 0x1f00028#64; decide)
         obtain ⟨m1, hlt1, rN1⟩ := runN_drop_step (hwStep_det Arm64.noSyscalls (InD DL)) stL0 runLN ⟨memDL_of 0xd2d5dc#64 hpcL (by decide), hm.liveL⟩
         have stRestL : Core.Steps HwS (InD DL) l1 l7 :=
@@ -1469,10 +1410,10 @@ theorem match_loop {Z : Word → Prop} {l0 r0 : State} (hretOut : ¬ DR.mem (l0.
       let l3 : State := { l2 with pc := 0xd2d5fc#64 }
       let r3 : State := { r2 with pc := 0x1f00048#64 }
       have stL2 : HwS l2 l3 := by
-        have := hwStep_of_fetch (s := l2) hm.liveL (fetchMem_of_loaded hm.loadL hfL6f4 hdL6f4) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l2) hm.liveL (fetchMem_of_instrAt hm.loadL hL6f4) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [l2, l3, hc1, State.setPC] using this
       have stR2 : HwS r2 r3 := by
-        have := hwStep_of_fetch (s := r2) hm.liveR (fetchMem_of_loaded hm.loadRO hfR030 hdR030) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r2) hm.liveR (fetchMem_of_instrAt hm.loadRO hR030) (by intro h; cases h)
         rw [exec_bCond] at this; simpa [r2, r3, hc1, State.setPC] using this
       have stLall : Core.Steps HwS (InD DL) l l3 :=
         .step ⟨memDL_of 0xd2d5dc#64 hpcL (by decide), hm.liveL⟩ stL0
@@ -1570,15 +1511,13 @@ private theorem opt_cold_exit_8a8_1 {Z : Word → Prop} {sp0 : Word} {rf0 : RegF
              regs := (r.regs.write 29#5 (sp0 - 64#64)).write 19#5 (rf0.read 0#5),
              mem := writePrologue sp0 rf0 r.mem }
   have hl1 : cacheOptCode.LoadedA r1.mem := loadedA_writePrologue hl hs
-  obtain ⟨_, hfbc, hdbc⟩ := Option.bind_eq_some_iff.mp dec_R0bc
-  obtain ⟨_, hfc0, hdc0⟩ := Option.bind_eq_some_iff.mp dec_R0c0
   have st1 : HwS r1 r2 := by
-    have := hwStep_of_fetch (s := r1) hrun (fetchMem_of_loaded hl1 hfbc hdbc) (by intro h; cases h)
+    have := hwStep_of_fetch (s := r1) hrun (fetchMem_of_instrAt hl1 dec_R0bc) (by intro h; cases h)
     rw [exec_mov64 r1 (by decide) (by decide)] at this
     simpa [r1, r2, State.advancePC, setR, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 29#5),
       hregs 0#5 (by decide)] using this
   have st2 : HwS r2 r3 :=
-    hwStep_b_to (s := r2) (target := 0xd2d798#64) hrun (fetchMem_of_loaded hl1 hfc0 hdc0)
+    hwStep_b_to (s := r2) (target := 0xd2d798#64) hrun (fetchMem_of_instrAt hl1 dec_R0c0)
   exact Core.Steps.trans stP
     (.step ⟨memDR_of 0x1f000bc#64 rfl (by decide), hrun⟩ st1
     (.step ⟨memDR_of 0x1f000c0#64 rfl (by decide), hrun⟩ st2 (.refl _)))
@@ -1611,9 +1550,8 @@ private theorem opt_cold_exit_8a8_0 {Z : Word → Prop} {sp0 : Word} {rf0 : RegF
     { r with pc := 0xd2d798#64, sp := sp0 - 560#64,
              regs := r.regs.write 29#5 (sp0 - 64#64), mem := writePrologue sp0 rf0 r.mem }
   have hl1 : cacheOptCode.LoadedA r1.mem := loadedA_writePrologue hl hs
-  obtain ⟨_, hfdc, hddc⟩ := Option.bind_eq_some_iff.mp dec_R0dc
   have st1 : HwS r1 r2 :=
-    hwStep_b_to (s := r1) (target := 0xd2d798#64) hrun (fetchMem_of_loaded hl1 hfdc hddc)
+    hwStep_b_to (s := r1) (target := 0xd2d798#64) hrun (fetchMem_of_instrAt hl1 dec_R0dc)
   exact Core.Steps.trans stP (.step ⟨memDR_of 0x1f000dc#64 rfl (by decide), hrun⟩ st1 (.refl _))
 
 /-- **Core Run-Matching Theorem** for `PathIndependentCache<double>::get` directly on `HwS`:
@@ -1633,31 +1571,9 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
   have hmOkLP : CacheMemOk Z sp0 obj lP.mem := cacheMemOk_writePrologue he.memOkL
   have hmemInvP : MemZ Z lP.mem (writePrologue sp0 rf0 r.mem) := memZ_writePrologue_cong sp0 rf0 he.memZ
   have runLP := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) stLP runL
-  obtain ⟨_, hfRb, hdRb⟩ := Option.bind_eq_some_iff.mp dec_Rb
   let r0 : State := { r with pc := 0x1f00000#64 }
   have stRb : HwS r r0 :=
-    hwStep_b_to (s := r) (target := 0x1f00000#64) he.liveR (by rw [he.pcR]; exact fetchMem_of_loaded he.loadRH hfRb hdRb)
-  obtain ⟨_, hfL6c0, hdL6c0⟩ := Option.bind_eq_some_iff.mp dec_L6c0
-  obtain ⟨_, hfL6c4, hdL6c4⟩ := Option.bind_eq_some_iff.mp dec_L6c4
-  obtain ⟨_, hfL6c8, hdL6c8⟩ := Option.bind_eq_some_iff.mp dec_L6c8
-  obtain ⟨_, hfL6cc, hdL6cc⟩ := Option.bind_eq_some_iff.mp dec_L6cc
-  obtain ⟨_, hfL6d0, hdL6d0⟩ := Option.bind_eq_some_iff.mp dec_L6d0
-  obtain ⟨_, hfL6d4, hdL6d4⟩ := Option.bind_eq_some_iff.mp dec_L6d4
-  obtain ⟨_, hfL6d8, hdL6d8⟩ := Option.bind_eq_some_iff.mp dec_L6d8
-  obtain ⟨_, hfL6dc, hdL6dc⟩ := Option.bind_eq_some_iff.mp dec_L6dc
-  obtain ⟨_, hfL6e0, hdL6e0⟩ := Option.bind_eq_some_iff.mp dec_L6e0
-  obtain ⟨_, hfL6e4, hdL6e4⟩ := Option.bind_eq_some_iff.mp dec_L6e4
-  obtain ⟨_, hfL6e8, hdL6e8⟩ := Option.bind_eq_some_iff.mp dec_L6e8
-  obtain ⟨_, hfR000, hdR000⟩ := Option.bind_eq_some_iff.mp dec_R000
-  obtain ⟨_, hfR004, hdR004⟩ := Option.bind_eq_some_iff.mp dec_R004
-  obtain ⟨_, hfR008, hdR008⟩ := Option.bind_eq_some_iff.mp dec_R008
-  obtain ⟨_, hfR00c, hdR00c⟩ := Option.bind_eq_some_iff.mp dec_R00c
-  obtain ⟨_, hfR010, hdR010⟩ := Option.bind_eq_some_iff.mp dec_R010
-  obtain ⟨_, hfR014, hdR014⟩ := Option.bind_eq_some_iff.mp dec_R014
-  obtain ⟨_, hfR018, hdR018⟩ := Option.bind_eq_some_iff.mp dec_R018
-  obtain ⟨_, hfR01c, hdR01c⟩ := Option.bind_eq_some_iff.mp dec_R01c
-  obtain ⟨_, hfR020, hdR020⟩ := Option.bind_eq_some_iff.mp dec_R020
-  obtain ⟨_, hfR024, hdR024⟩ := Option.bind_eq_some_iff.mp dec_R024
+    hwStep_b_to (s := r) (target := 0x1f00000#64) he.liveR (by rw [he.pcR]; exact fetchMem_of_instrAt he.loadRH dec_Rb)
   -- Check byte 88 (`initialized_`)
   have hb88Eq : lP.mem.read8 (obj + 88#64) = r.mem.read8 (obj + 88#64) :=
     (hmemInvP (obj + 88#64) he.memOkL.disj88.1).trans
@@ -1667,12 +1583,12 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
   let r1 : State := { r with pc := 0x1f00004#64, regs := rf0.write 8#5 b88 }
   have stL0 : HwS lP l1 := by
     have h0 : lP.regs.read 0#5 = obj := by simp [lP, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 29#5), obj]
-    have := hwStep_of_fetch (s := lP) he.liveL (fetchMem_of_loaded hlP hfL6c0 hdL6c0) (by intro h; cases h)
+    have := hwStep_of_fetch (s := lP) he.liveL (fetchMem_of_instrAt hlP dec_L6c0) (by intro h; cases h)
     rw [exec_ldrb_off lP (by decide) (by decide) 88#64 (by simpa [h0] using hmOkLP.rd88)] at this
     simpa [l1, lP, b88, h0, State.advancePC, setR] using this
   have stR0 : HwS r0 r1 := by
     have h0 : r0.regs.read 0#5 = obj := by simp [r0, ← he.regsEq, obj, rf0]
-    have := hwStep_of_fetch (s := r0) he.liveR (fetchMem_of_loaded he.loadRO hfR000 hdR000) (by intro h; cases h)
+    have := hwStep_of_fetch (s := r0) he.liveR (fetchMem_of_instrAt he.loadRO dec_R000) (by intro h; cases h)
     rw [exec_ldrb_off r0 (by decide) (by decide) 88#64 (by simpa [r0, h0, ← he.regsEq, ← he.spEq] using he.memOkR.rd88)] at this
     simpa [r1, r0, b88, hb88Eq, h0, ← he.regsEq, rf0, State.advancePC, setR] using this
   cases hcbz : (b88.truncate 32 == 0#32)
@@ -1689,28 +1605,28 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
     let r2 : State := { r with pc := 0x1f00008#64, regs := rf0.write 8#5 b88 }
     let r3 : State := { r with pc := 0x1f0000c#64, regs := rf0.write 8#5 b89 }
     have stL1 : HwS l1 l2 := by
-      have := hwStep_of_fetch (s := l1) he.liveL (fetchMem_of_loaded hlP hfL6c4 hdL6c4) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l1) he.liveL (fetchMem_of_instrAt hlP dec_L6c4) (by intro h; cases h)
       rw [exec_cbz32 l1 false (by decide)] at this; simpa [l1, l2, hcbz, State.advancePC] using this
     have stL2 : HwS l2 l3 := by
       have h0 : l2.regs.read 0#5 = obj := by
         simp [l2, lP, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5),
           read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 29#5), obj]
-      have := hwStep_of_fetch (s := l2) he.liveL (fetchMem_of_loaded hlP hfL6c8 hdL6c8) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l2) he.liveL (fetchMem_of_instrAt hlP dec_L6c8) (by intro h; cases h)
       rw [exec_mov64 l2 (by decide) (by decide)] at this; simpa [l2, l3, rfL3, h0, State.advancePC, setR] using this
     have stL3 : HwS l3 l4 := by
       have h0 : l3.regs.read 0#5 = obj := by
         simp [l3, rfL3, lP, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 19#5),
           read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5),
           read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 29#5), obj]
-      have := hwStep_of_fetch (s := l3) he.liveL (fetchMem_of_loaded hlP hfL6cc hdL6cc) (by intro h; cases h)
+      have := hwStep_of_fetch (s := l3) he.liveL (fetchMem_of_instrAt hlP dec_L6cc) (by intro h; cases h)
       rw [exec_ldrb_off l3 (by decide) (by decide) 89#64 (by simpa [l3, h0] using hmOkLP.rd89)] at this
       simpa [l3, l4, rfL4, b89, h0, State.advancePC, setR] using this
     have stR1 : HwS r1 r2 := by
-      have := hwStep_of_fetch (s := r1) he.liveR (fetchMem_of_loaded he.loadRO hfR004 hdR004) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r1) he.liveR (fetchMem_of_instrAt he.loadRO dec_R004) (by intro h; cases h)
       rw [exec_cbz32 r1 false (by decide)] at this; simpa [r1, r2, hcbz, State.advancePC] using this
     have stR2 : HwS r2 r3 := by
       have h0 : r2.regs.read 0#5 = obj := by simp [r2, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5), obj]
-      have := hwStep_of_fetch (s := r2) he.liveR (fetchMem_of_loaded he.loadRO hfR008 hdR008) (by intro h; cases h)
+      have := hwStep_of_fetch (s := r2) he.liveR (fetchMem_of_instrAt he.loadRO dec_R008) (by intro h; cases h)
       rw [exec_ldrb_off r2 (by decide) (by decide) 89#64 (by simpa [r2, h0, ← he.regsEq, ← he.spEq] using he.memOkR.rd89)] at this
       simpa [r2, r3, b89, hb89Eq, h0, State.advancePC, setR, reg_write_same] using this
     cases hcbnz : (b89.truncate 32 != 0#32)
@@ -1747,11 +1663,11 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
       let r8  : State := { r with pc := 0x1f00020#64, regs := rfR6.write 10#5 v10 }
       let r9  : State := { r with pc := 0x1f00024#64, regs := rfR6.write 10#5 v10, pstate := ps0 }
       have stL4 : HwS l4 l5 := by
-        have := hwStep_of_fetch (s := l4) he.liveL (fetchMem_of_loaded hlP hfL6d0 hdL6d0) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l4) he.liveL (fetchMem_of_instrAt hlP dec_L6d0) (by intro h; cases h)
         rw [exec_cbz32 l4 true (by decide)] at this; simpa [l4, l5, rfL4, hcbnz, State.advancePC] using this
       have stL5 : HwS l5 l6 := by
         have h19 : l5.regs.read 19#5 = obj := by simp [l5, rfL4, rfL3, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 8#5)]
-        have := hwStep_of_fetch (s := l5) he.liveL (fetchMem_of_loaded hlP hfL6d4 hdL6d4) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l5) he.liveL (fetchMem_of_instrAt hlP dec_L6d4) (by intro h; cases h)
         rw [exec_ldp64_off l5 (by decide) (by decide) (by decide) 40#64
           (by simpa [l5, h19] using hmOkLP.rd40)
           (by simpa [l5, h19, h40_8] using hmOkLP.rd48)] at this
@@ -1761,29 +1677,29 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
           simp [l6, rfL6, rfL4, rfL3, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 10#5),
             read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5),
             read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 8#5)]
-        have := hwStep_of_fetch (s := l6) he.liveL (fetchMem_of_loaded hlP hfL6d8 hdL6d8) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l6) he.liveL (fetchMem_of_instrAt hlP dec_L6d8) (by intro h; cases h)
         rw [exec_ldr64_off l6 (by decide) (by decide) 8#64 (by simpa [l6, h19] using hmOkLP.rd8)] at this
         simpa [l6, l7, rfL7, v8, h19, State.advancePC, setR] using this
       have stL7 : HwS l7 l8 := by
-        have := hwStep_of_fetch (s := l7) he.liveL (fetchMem_of_loaded hlP hfL6dc hdL6dc) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l7) he.liveL (fetchMem_of_instrAt hlP dec_L6dc) (by intro h; cases h)
         rw [exec_sub_shift0 l7 (by decide) (by decide) (by decide)] at this
         simpa [l7, l8, rfL7, rfL6, State.advancePC, setR, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 8#5),
           read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 8#5), read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 10#5)] using this
       have stL8 : HwS l8 l9 := by
-        have := hwStep_of_fetch (s := l8) he.liveL (fetchMem_of_loaded hlP hfL6e0 hdL6e0) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l8) he.liveL (fetchMem_of_instrAt hlP dec_L6e0) (by intro h; cases h)
         rw [exec_asr3_64 l8 (by decide) (by decide)] at this
         simpa [l8, l9, v10, State.advancePC, setR, reg_write_same] using this
       have stL9 : HwS l9 l10 := by
-        have := hwStep_of_fetch (s := l9) he.liveL (fetchMem_of_loaded hlP hfL6e4 hdL6e4) (by intro h; cases h)
+        have := hwStep_of_fetch (s := l9) he.liveL (fetchMem_of_instrAt hlP dec_L6e4) (by intro h; cases h)
         rw [exec_cmp_reg l9 (by decide) (by decide)] at this
         simpa [l9, l10, rfL7, ps0, State.advancePC, State.setPState, read_write_eq,
           read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 10#5)] using this
       have stR3 : HwS r3 r4 := by
-        have := hwStep_of_fetch (s := r3) he.liveR (fetchMem_of_loaded he.loadRO hfR00c hdR00c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r3) he.liveR (fetchMem_of_instrAt he.loadRO dec_R00c) (by intro h; cases h)
         rw [exec_cbz32 r3 true (by decide)] at this; simpa [r3, r4, hcbnz, State.advancePC] using this
       have stR4 : HwS r4 r5 := by
         have h0 : r4.regs.read 0#5 = obj := by simp [r4, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5), obj]
-        have := hwStep_of_fetch (s := r4) he.liveR (fetchMem_of_loaded he.loadRO hfR010 hdR010) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r4) he.liveR (fetchMem_of_instrAt he.loadRO dec_R010) (by intro h; cases h)
         rw [exec_ldp64_off r4 (by decide) (by decide) (by decide) 40#64
           (by simpa [r4, h0, ← he.regsEq, ← he.spEq] using he.memOkR.rd40)
           (by simpa [r4, h0, h40_8, ← he.regsEq, ← he.spEq] using he.memOkR.rd48)] at this
@@ -1793,21 +1709,21 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
           simp [r5, rfR5, read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 10#5),
             read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 9#5),
             read_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 8#5), obj]
-        have := hwStep_of_fetch (s := r5) he.liveR (fetchMem_of_loaded he.loadRO hfR014 hdR014) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r5) he.liveR (fetchMem_of_instrAt he.loadRO dec_R014) (by intro h; cases h)
         rw [exec_ldr64_off r5 (by decide) (by decide) 8#64
           (by simpa [r5, h0, ← he.regsEq, ← he.spEq] using he.memOkR.rd8)] at this
         simpa [r5, r6, rfR6, v8, hv8Eq, h0, State.advancePC, setR] using this
       have stR6 : HwS r6 r7 := by
-        have := hwStep_of_fetch (s := r6) he.liveR (fetchMem_of_loaded he.loadRO hfR018 hdR018) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r6) he.liveR (fetchMem_of_instrAt he.loadRO dec_R018) (by intro h; cases h)
         rw [exec_sub_shift0 r6 (by decide) (by decide) (by decide)] at this
         simpa [r6, r7, rfR6, rfR5, State.advancePC, setR, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 8#5),
           read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 8#5), read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 10#5)] using this
       have stR7 : HwS r7 r8 := by
-        have := hwStep_of_fetch (s := r7) he.liveR (fetchMem_of_loaded he.loadRO hfR01c hdR01c) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r7) he.liveR (fetchMem_of_instrAt he.loadRO dec_R01c) (by intro h; cases h)
         rw [exec_asr3_64 r7 (by decide) (by decide)] at this
         simpa [r7, r8, v10, State.advancePC, setR, reg_write_same] using this
       have stR8 : HwS r8 r9 := by
-        have := hwStep_of_fetch (s := r8) he.liveR (fetchMem_of_loaded he.loadRO hfR020 hdR020) (by intro h; cases h)
+        have := hwStep_of_fetch (s := r8) he.liveR (fetchMem_of_instrAt he.loadRO dec_R020) (by intro h; cases h)
         rw [exec_cmp_reg r8 (by decide) (by decide)] at this
         simpa [r8, r9, rfR6, ps0, State.advancePC, State.setPState, read_write_eq,
           read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 10#5)] using this
@@ -1857,10 +1773,10 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
         let l11 : State := { l10 with pc := 0xd2d5dc#64 }
         let r10 : State := { r9 with pc := 0x1f00028#64 }
         have stL10 : HwS l10 l11 := by
-          have := hwStep_of_fetch (s := l10) he.liveL (fetchMem_of_loaded hlP hfL6e8 hdL6e8) (by intro h; cases h)
+          have := hwStep_of_fetch (s := l10) he.liveL (fetchMem_of_instrAt hlP dec_L6e8) (by intro h; cases h)
           rw [exec_bCond] at this; simpa [l10, l11, hhs, State.advancePC] using this
         have stR9 : HwS r9 r10 := by
-          have := hwStep_of_fetch (s := r9) he.liveR (fetchMem_of_loaded he.loadRO hfR024 hdR024) (by intro h; cases h)
+          have := hwStep_of_fetch (s := r9) he.liveR (fetchMem_of_instrAt he.loadRO dec_R024) (by intro h; cases h)
           rw [exec_bCond] at this; simpa [r9, r10, hhs, State.advancePC] using this
         have runL11 := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL))
           (Core.Steps.trans stLPre (.step ⟨memDL_of 0xd2d5d8#64 rfl (by decide), he.liveL⟩ stL10 (.refl _))) runLP
@@ -1873,10 +1789,10 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
         let l11 : State := { l10 with pc := 0xd2d5fc#64 }
         let r10 : State := { r9 with pc := 0x1f00048#64 }
         have stL10 : HwS l10 l11 := by
-          have := hwStep_of_fetch (s := l10) he.liveL (fetchMem_of_loaded hlP hfL6e8 hdL6e8) (by intro h; cases h)
+          have := hwStep_of_fetch (s := l10) he.liveL (fetchMem_of_instrAt hlP dec_L6e8) (by intro h; cases h)
           rw [exec_bCond] at this; simpa [l10, l11, hhs, State.setPC] using this
         have stR9 : HwS r9 r10 := by
-          have := hwStep_of_fetch (s := r9) he.liveR (fetchMem_of_loaded he.loadRO hfR024 hdR024) (by intro h; cases h)
+          have := hwStep_of_fetch (s := r9) he.liveR (fetchMem_of_instrAt he.loadRO dec_R024) (by intro h; cases h)
           rw [exec_bCond] at this; simpa [r9, r10, hhs, State.setPC] using this
         have runL11 := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL))
           (Core.Steps.trans stLPre (.step ⟨memDL_of 0xd2d5d8#64 rfl (by decide), he.liveL⟩ stL10 (.refl _))) runLP
@@ -1888,9 +1804,9 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
       let l5 : State := { l4 with pc := 0xd2d798#64 }
       let r4 : State := { r3 with pc := 0x1f000a4#64 }
       have stL4 : HwS l4 l5 :=
-        hwStep_cbz32_to (s := l4) (target := 0xd2d798#64) (by decide) he.liveL (fetchMem_of_loaded hlP hfL6d0 hdL6d0) (by simpa [l4, rfL4] using hcbnz)
+        hwStep_cbz32_to (s := l4) (target := 0xd2d798#64) (by decide) he.liveL (fetchMem_of_instrAt hlP dec_L6d0) (by simpa [l4, rfL4] using hcbnz)
       have stR3 : HwS r3 r4 :=
-        hwStep_cbz32_to (s := r3) (target := 0x1f000a4#64) (by decide) he.liveR (fetchMem_of_loaded he.loadRO hfR00c hdR00c) (by simpa [r3] using hcbnz)
+        hwStep_cbz32_to (s := r3) (target := 0x1f000a4#64) (by decide) he.liveR (fetchMem_of_instrAt he.loadRO dec_R00c) (by simpa [r3] using hcbnz)
       have stLall : Core.Steps HwS (InD DL) lP l5 :=
         .step ⟨memDL_of 0xd2d5b0#64 rfl (by decide), he.liveL⟩ stL0
         (.step ⟨memDL_of 0xd2d5b4#64 rfl (by decide), he.liveL⟩ stL1
@@ -1921,9 +1837,9 @@ theorem cache_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r
     let l2 : State := { l1 with pc := 0xd2d798#64 }
     let r2 : State := { r1 with pc := 0x1f000c4#64 }
     have stL1 : HwS l1 l2 :=
-      hwStep_cbz32_to (s := l1) (target := 0xd2d798#64) (by decide) he.liveL (fetchMem_of_loaded hlP hfL6c4 hdL6c4) (by simpa [l1] using hcbz)
+      hwStep_cbz32_to (s := l1) (target := 0xd2d798#64) (by decide) he.liveL (fetchMem_of_instrAt hlP dec_L6c4) (by simpa [l1] using hcbz)
     have stR1 : HwS r1 r2 :=
-      hwStep_cbz32_to (s := r1) (target := 0x1f000c4#64) (by decide) he.liveR (fetchMem_of_loaded he.loadRO hfR004 hdR004) (by simpa [r1] using hcbz)
+      hwStep_cbz32_to (s := r1) (target := 0x1f000c4#64) (by decide) he.liveR (fetchMem_of_instrAt he.loadRO dec_R004) (by simpa [r1] using hcbz)
     have stLall : Core.Steps HwS (InD DL) lP l2 :=
       .step ⟨memDL_of 0xd2d5b0#64 rfl (by decide), he.liveL⟩ stL0
       (.step ⟨memDL_of 0xd2d5b4#64 rfl (by decide), he.liveL⟩ stL1 (.refl _))

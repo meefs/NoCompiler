@@ -214,6 +214,22 @@ theorem placedSegment_decode_ok :
 
 end QuantLib.Code
 '''
+    # Shared epilogues are checked on both sides, including the solver result store.
+    tails = []
+    for name, start, end in [
+        ("sobolJoin", 0x9fe7a4, 0x9fe7b0),
+        ("multReturn", 0xa3afac, 0xa3afc0),
+        ("tripleReturn", 0xa3b57c, 0xa3b59c),
+        ("nineReturn", 0xa35be0, 0xa35bf8),
+        ("solverReturn", 0xa3bd74, 0xa3bd9c),
+    ]:
+        words = read_words(orig_bytes, orig_loads, start, end)
+        if words != read_words(patched_bytes, patched_loads, start, end):
+            raise ValueError(f"continuation mismatch at {start:#x}")
+        tails.append(fmt_code(name, start, words, "Shared function continuation"))
+    context = "import NoCompiler.ISA.AArch64.Model.Machine\n\nnamespace QuantLib.Code\nopen NoCompiler\n\n"
+    context += "\n\n".join(tails) + "\n\nend QuantLib.Code\n"
+    out_path.with_name("ContextCode.lean").write_text(context)
     out_path.write_text(lean_src)
     print(f"Wrote {out_path} ({len(lean_src)} bytes)")
 

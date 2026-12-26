@@ -38,6 +38,9 @@ NoCompiler's standard AArch64 semantics (`NoCompiler.ISA.AArch64.HwStep` / `HwS`
 -/
 namespace QuantLib.ThomasDirectEquiv
 
+-- These records need no generated SizeOf instances in the audited modules.
+set_option genSizeOf false
+
 open NoCompiler NoCompiler.Core NoCompiler.ISA.AArch64 Arm64
 open QuantLib.Code QuantLib.IEEE QuantLib.Guards QuantLib.Thomas QuantLib.Steps
 
@@ -216,56 +219,6 @@ private theorem elem8_same_disjoint {a : Word} {n : Nat}
   have hlen : (BitVec.ofNat 64 (8 * n)).toNat = 8 * n := by
     simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn]
   exact sameArray_elem8_ne hwrap hne (by rw [hlen]; omega) (by rw [hlen]; omega) hx hy
-
-/-- Permission equality outside code zone `Z`. -/
-def PermEqZ (Z : Word → Prop) (m1 m2 : Memory) : Prop :=
-  ∀ a, ¬ Z a → m1.perm a = m2.perm a ∧ m1.isLazyFree a = m2.isLazyFree a
-
-private theorem permEqZ_canRead {Z : Word → Prop} {m1 m2 : Memory} (hp : PermEqZ Z m1 m2)
-    {a : Word} {k : Nat} (hz : ∀ i < k, ¬ Z (a + BitVec.ofNat 64 i)) :
-    m1.canRead a k = m2.canRead a k := by
-  have hallP : ∀ (p : Option Arm64.Perm → Bool) (b : Word) (n : Nat),
-      (∀ i < n, ¬ Z (b + BitVec.ofNat 64 i)) → m1.allPerm p b n = m2.allPerm p b n := by
-    intro p b n; induction n generalizing b with
-    | zero => intro _; rfl
-    | succ n ih =>
-      intro hz'
-      have h0 : m1.perm b = m2.perm b := (hp b (by simpa using hz' 0 (by omega))).1
-      have hrest := ih (b + 1#64) (fun i hi => by
-        have ha : b + 1#64 + BitVec.ofNat 64 i = b + BitVec.ofNat 64 (i + 1) := by
-          rw [BitVec.add_assoc]; congr 1; apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-        rw [ha]; exact hz' (i + 1) (by omega))
-      simp [Memory.allPerm, h0, hrest]
-  have hallL : ∀ (b : Word) (n : Nat),
-      (∀ i < n, ¬ Z (b + BitVec.ofNat 64 i)) → m1.allNoLazyFree b n = m2.allNoLazyFree b n := by
-    intro b n; induction n generalizing b with
-    | zero => intro _; rfl
-    | succ n ih =>
-      intro hz'
-      have h0 : m1.isLazyFree b = m2.isLazyFree b := (hp b (by simpa using hz' 0 (by omega))).2
-      have hrest := ih (b + 1#64) (fun i hi => by
-        have ha : b + 1#64 + BitVec.ofNat 64 i = b + BitVec.ofNat 64 (i + 1) := by
-          rw [BitVec.add_assoc]; congr 1; apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-        rw [ha]; exact hz' (i + 1) (by omega))
-      simp [Memory.allNoLazyFree, h0, hrest]
-  unfold Memory.canRead; rw [hallP _ a k hz, hallL a k hz]
-
-private theorem permEqZ_canWrite {Z : Word → Prop} {m1 m2 : Memory} (hp : PermEqZ Z m1 m2)
-    {a : Word} {k : Nat} (hz : ∀ i < k, ¬ Z (a + BitVec.ofNat 64 i)) :
-    m1.canWrite a k = m2.canWrite a k := by
-  have hallP : ∀ (p : Option Arm64.Perm → Bool) (b : Word) (n : Nat),
-      (∀ i < n, ¬ Z (b + BitVec.ofNat 64 i)) → m1.allPerm p b n = m2.allPerm p b n := by
-    intro p b n; induction n generalizing b with
-    | zero => intro _; rfl
-    | succ n ih =>
-      intro hz'
-      have h0 : m1.perm b = m2.perm b := (hp b (by simpa using hz' 0 (by omega))).1
-      have hrest := ih (b + 1#64) (fun i hi => by
-        have ha : b + 1#64 + BitVec.ofNat 64 i = b + BitVec.ofNat 64 (i + 1) := by
-          rw [BitVec.add_assoc]; congr 1; apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-        rw [ha]; exact hz' (i + 1) (by omega))
-      simp [Memory.allPerm, h0, hrest]
-  unfold Memory.canWrite; exact hallP _ a k hz
 
 private theorem permEqZ_write64 {Z : Word → Prop} {m1 m2 : Memory} (hp : PermEqZ Z m1 m2)
     (a v1 v2 : Word) : PermEqZ Z (m1.write64 a v1) (m2.write64 a v2) := by
@@ -763,34 +716,29 @@ private theorem orig_fwd_p1 {Z : Word → Prop} {c : Code} {D : Dom}
   let s4 : State := { s with pc := 0xa3bcd4#64, regs := r2, vregs := v4, fpsr := f4 }
   let s5 : State := { s with pc := 0xa3bcd8#64, regs := r2, vregs := v4, fpsr := f4, mem := m1 }
   have st0 : HwS s s1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie9c
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload dc.ie9c hpc) (by intro h; cases h)
     rw [exec_ldr_d_reg_lsl3 s 3#5 (by decide) (by decide) (by rw [h27, h10, hsh_im1]; exact hfm.rdU (i - 1) (by omega))] at this
     simpa only [s1, v1, h27, h10, hsh_im1, huP, hpc, State.advancePC, setD, show (0xa3bcc4#64 : Word) + 4#64 = 0xa3bcc8#64 by decide] using this
   have st1 : HwS s1 s2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iea0
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hload dc.iea0) (by intro h; cases h)
     rw [exec_lsl3_64 s1 (by decide) (by decide)] at this
     simpa only [s2, s1, r2, h13, hsh_i, State.advancePC, setR, show (0xa3bcc8#64 : Word) + 4#64 = 0xa3bccc#64 by decide] using this
   have st2 : HwS s2 s3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iea4
-    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hload dc.iea4) (by intro h; cases h)
     rw [exec_fmul64 s2 3#5 3#5 9#5] at this
     have hr3 : s2.readVReg64 3#5 = uP := by simp only [State.readVReg64, State.readVReg128, s2, v1, vread64_write_eq]
     have hr9 : s2.readVReg64 9#5 = a := by simp only [State.readVReg64, State.readVReg128, s2, v1, vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 3#5)]; exact ha
     rw [hr3, hr9] at this; simpa only [s3, s2, v3, f3, t1, State.advancePC, State.orFpsr, setD, show (0xa3bccc#64 : Word) + 4#64 = 0xa3bcd0#64 by decide] using this
   have st3 : HwS s3 s4 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iea8
-    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_instrAt hload dc.iea8) (by intro h; cases h)
     rw [exec_fmul64 s3 1#5 1#5 3#5] at this
     have hr1 : s3.readVReg64 1#5 = beta := by simp only [State.readVReg64, State.readVReg128, s3, v3, v1, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 3#5)]; exact hbeta
     have hr3 : s3.readVReg64 3#5 = t1 := by simp only [State.readVReg64, State.readVReg128, s3, v3, vread64_write_eq]
     rw [hr1, hr3] at this; simpa only [s4, s3, v4, f4, tv, State.advancePC, State.orFpsr, setD, show (0xa3bcd0#64 : Word) + 4#64 = 0xa3bcd4#64 by decide] using this
   have st4 : HwS s4 s5 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ieac
     have hcw : s4.mem.canWrite (s4.regs.read 8#5 + s4.regs.read 12#5) 8 = true := by
       simp only [s4, r2, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 12#5), read_write_eq, h8]; exact hfm.wrTmp i hi1 hi
-    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hload dc.ieac) (by intro h; cases h)
     rw [exec_str_d_reg s4 1#5 (by decide) (by decide) hcw] at this
     have ha4 : s4.regs.read 8#5 + s4.regs.read 12#5 = p.tmp + off8 i := by
       simp [s4, r2, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 12#5), h8]
@@ -815,30 +763,26 @@ private theorem orig_fwd_p1 {Z : Word → Prop} {c : Code} {D : Dom}
   let s9 : State := { s with pc := 0xa3bce8#64, regs := r2, vregs := v9, fpsr := f9, mem := m1 }
   let s10 : State := { s with pc := 0xa3bcec#64, regs := r2, vregs := v9, pstate := evalFpCmp64 false denom 0#64, fpsr := f10, mem := m1 }
   have st5 : HwS s5 s6 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ieb0
     have ha5 : s5.regs.read 26#5 + s5.regs.read 12#5 = p.d + off8 i := by
       simp [s5, r2, read_write_ne _ (by decide : (26#5 : BitVec 5) ≠ 12#5), h26]
-    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_loaded hload5 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_instrAt hload5 dc.ieb0) (by intro h; cases h)
     rw [exec_ldr_d_reg s5 4#5 (by decide) (by decide) (by rw [ha5]; exact hfm5.rdD i hi)] at this
     rw [ha5] at this; simpa only [s6, s5, v6, hdC1, State.advancePC, setD, show (0xa3bcd8#64 : Word) + 4#64 = 0xa3bcdc#64 by decide] using this
   have st6 : HwS s6 s7 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ieb4
     have ha6 : s6.regs.read 25#5 + s6.regs.read 12#5 = p.l + off8 i := by
       simp [s6, r2, read_write_ne _ (by decide : (25#5 : BitVec 5) ≠ 12#5), h25]
-    have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_loaded hload5 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_instrAt hload5 dc.ieb4) (by intro h; cases h)
     rw [exec_ldr_d_reg s6 3#5 (by decide) (by decide) (by rw [ha6]; exact hfm5.rdL i hi)] at this
     rw [ha6] at this; simpa only [s7, s6, v7, hlC1, State.advancePC, setD, show (0xa3bcdc#64 : Word) + 4#64 = 0xa3bce0#64 by decide] using this
   have st7 : HwS s7 s8 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ieb8
-    have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_loaded hload5 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_instrAt hload5 dc.ieb8) (by intro h; cases h)
     rw [exec_fmsub64 s7 1#5 1#5 3#5 4#5] at this
     have hr1 : s7.readVReg64 1#5 = tv := by simp only [State.readVReg64, State.readVReg128, s7, v7, v6, v4, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 3#5), vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 4#5), vread64_write_eq]
     have hr3 : s7.readVReg64 3#5 = lC := by simp only [State.readVReg64, State.readVReg128, s7, v7, vread64_write_eq]
     have hr4 : s7.readVReg64 4#5 = dC := by simp only [State.readVReg64, State.readVReg128, s7, v7, v6, vread64_write_ne _ (by decide : (4#5 : BitVec 5) ≠ 3#5), vread64_write_eq]
     rw [hr1, hr3, hr4] at this; simpa only [s8, s7, v8, f8, sub, State.advancePC, State.orFpsr, setD, show (0xa3bce0#64 : Word) + 4#64 = 0xa3bce4#64 by decide] using this
   have st8 : HwS s8 s9 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iebc
-    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_loaded hload5 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_instrAt hload5 dc.iebc) (by intro h; cases h)
     rw [exec_fmadd64 s8 1#5 9#5 1#5 8#5] at this
     have hr1 : s8.readVReg64 1#5 = sub := by simp only [State.readVReg64, State.readVReg128, s8, v8, vread64_write_eq]
     have hr9 : s8.readVReg64 9#5 = a := by simp only [State.readVReg64, State.readVReg128, s8, v8, v7, v6, v4, v3, v1, vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 1#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 3#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 4#5)]; exact ha
@@ -846,8 +790,7 @@ private theorem orig_fwd_p1 {Z : Word → Prop} {c : Code} {D : Dom}
     rw [hr1, hr9, hr8] at this
     simpa only [s9, s8, v9, f9, denom, fpFma64_eq_fp3Op, State.advancePC, State.orFpsr, setD, show (0xa3bce4#64 : Word) + 4#64 = 0xa3bce8#64 by decide] using this
   have st9 : HwS s9 s10 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iec0
-    have := hwStep_of_fetch (s := s9) hrun (fetchMem_of_loaded hload5 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s9) hrun (fetchMem_of_instrAt hload5 dc.iec0) (by intro h; cases h)
     rw [exec_fcmp_zero64 s9 1#5] at this
     have hr1 : s9.readVReg64 1#5 = denom := by simp only [State.readVReg64, State.readVReg128, s9, v9, vread64_write_eq]
     rw [hr1] at this; simpa only [s10, s9, f10, State.advancePC, State.setPState, State.orFpsr, show (0xa3bce8#64 : Word) + 4#64 = 0xa3bcec#64 by decide] using this
@@ -917,55 +860,47 @@ private theorem orig_fwd_p2 {Z : Word → Prop} {c : Code} {D : Dom}
   let u6 : State := { sA with pc := 0xa3bd04#64, regs := r6, vregs := v5, fpsr := f5 }
   let u7 : State := { sA with pc := 0xa3bd08#64, regs := r7, vregs := v5, fpsr := f5 }
   let u8 : State := { sA with pc := 0xa3bd0c#64, regs := r8, vregs := v5, fpsr := f5 }
-  obtain ⟨_, hfEc4, hdEc4⟩ := Option.bind_eq_some_iff.mp dc.iec4
-  have t0 : HwS sA u1 := hwStep_bCond_fall (s := sA) hrunA (fetchMem_of_loaded hloadA (hpcA ▸ hfEc4) hdEc4)
+  have t0 : HwS sA u1 := hwStep_bCond_fall (s := sA) hrunA (fetchMem_of_instrAt_pc hloadA dc.iec4 hpcA)
     (by rw [hpsA]; exact hz) (by rw [hpcA]; decide)
   have t1 : HwS u1 u2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iec8
-    have := hwStep_of_fetch (s := u1) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u1) hrunA (fetchMem_of_instrAt hloadA dc.iec8) (by intro h; cases h)
     rw [exec_fdiv64 u1 1#5 0#5 1#5] at this
     have h0 : u1.readVReg64 0#5 = one64 := hv0
     have h1 : u1.readVReg64 1#5 = denom := hv1
     rw [h0, h1] at this
     simpa only [u2, u1, v2, f2, beta', State.advancePC, State.orFpsr, setD, show (0xa3bcf0#64 : Word) + 4#64 = 0xa3bcf4#64 by decide] using this
   have t2 : HwS u2 u3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iecc
     have ha : u2.regs.read 9#5 + u2.regs.read 12#5 = p.r + off8 i := by simp [u2, h9, h12]
-    have := hwStep_of_fetch (s := u2) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u2) hrunA (fetchMem_of_instrAt hloadA dc.iecc) (by intro h; cases h)
     rw [exec_ldr_d_reg u2 4#5 (by decide) (by decide) (by rw [ha]; exact hfm1.rdR i hi)] at this
     rw [ha] at this
     simpa only [u3, u2, v3, hrC, State.advancePC, setD, show (0xa3bcf4#64 : Word) + 4#64 = 0xa3bcf8#64 by decide] using this
   have t3 : HwS u3 u4 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ied0
     have ha : u3.regs.read 19#5 + (u3.regs.read 10#5 <<< 3) = p.res + off8 (i - 1) := by
       simp [u3, h19, h10, ofNat_shl3 (i - 1) (by omega)]
-    have := hwStep_of_fetch (s := u3) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u3) hrunA (fetchMem_of_instrAt hloadA dc.ied0) (by intro h; cases h)
     rw [exec_ldr_d_reg_lsl3 u3 5#5 (by decide) (by decide) (by rw [ha]; exact hfm1.rdRes (i - 1) (by omega))] at this
     rw [ha] at this
     simpa only [u4, u3, v4, hprevR, State.advancePC, setD, show (0xa3bcf8#64 : Word) + 4#64 = 0xa3bcfc#64 by decide] using this
   have t4 : HwS u4 u5 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ied4
-    have := hwStep_of_fetch (s := u4) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u4) hrunA (fetchMem_of_instrAt hloadA dc.ied4) (by intro h; cases h)
     rw [exec_fmul64 u4 3#5 3#5 2#5] at this
     have hr3 : u4.readVReg64 3#5 = lC := by simp only [State.readVReg64, State.readVReg128, u4, v4, v3, v2, vread64_write_ne _ (by decide : (3#5 : BitVec 5) ≠ 5#5), vread64_write_ne _ (by decide : (3#5 : BitVec 5) ≠ 4#5), vread64_write_ne _ (by decide : (3#5 : BitVec 5) ≠ 1#5)]; exact hv3
     have hr2 : u4.readVReg64 2#5 = fpNeg fpFormat64 a := by simp only [State.readVReg64, State.readVReg128, u4, v4, v3, v2, vread64_write_ne _ (by decide : (2#5 : BitVec 5) ≠ 5#5), vread64_write_ne _ (by decide : (2#5 : BitVec 5) ≠ 4#5), vread64_write_ne _ (by decide : (2#5 : BitVec 5) ≠ 1#5)]; exact hv2
     rw [hr3, hr2] at this; simpa only [u5, u4, v5, f5, nl, State.advancePC, State.orFpsr, setD, show (0xa3bcfc#64 : Word) + 4#64 = 0xa3bd00#64 by decide] using this
   have t5 : HwS u5 u6 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ied8
-    have := hwStep_of_fetch (s := u5) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u5) hrunA (fetchMem_of_instrAt hloadA dc.ied8) (by intro h; cases h)
     rw [exec_mov64 u5 (by decide) (by decide)] at this
     have hr13 : u5.regs.read 13#5 = BitVec.ofNat 64 i := h13
     rw [hr13] at this; simpa only [u6, u5, r6, State.advancePC, setR, show (0xa3bd00#64 : Word) + 4#64 = 0xa3bd04#64 by decide] using this
   have t6 : HwS u6 u7 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iedc
-    have := hwStep_of_fetch (s := u6) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u6) hrunA (fetchMem_of_instrAt hloadA dc.iedc) (by intro h; cases h)
     rw [exec_add_imm32 u6 (by decide) (by decide) 1#12] at this
     have hr11 : u6.regs.read 11#5 = BitVec.ofNat 64 i := by simp [u6, r6]
     rw [hr11, show (1#12 : BitVec 12).zeroExtend 32 = 1#32 by decide, w32_add1_ofNat i (by omega)] at this
     simpa only [u7, u6, r7, State.advancePC, setR, show (0xa3bd04#64 : Word) + 4#64 = 0xa3bd08#64 by decide] using this
   have t7 : HwS u7 u8 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iee0
-    have := hwStep_of_fetch (s := u7) hrunA (fetchMem_of_loaded hloadA hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u7) hrunA (fetchMem_of_instrAt hloadA dc.iee0) (by intro h; cases h)
     rw [exec_mov64 u7 (by decide) (by decide)] at this
     have hr11 : u7.regs.read 11#5 = BitVec.ofNat 64 i := by simp [u7, r7, r6, read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 13#5)]
     rw [hr11] at this; simpa only [u8, u7, r8, State.advancePC, setR, show (0xa3bd08#64 : Word) + 4#64 = 0xa3bd0c#64 by decide] using this
@@ -1029,13 +964,11 @@ private theorem orig_fwd_p3 {Z : Word → Prop} {c : Code} {D : Dom}
   let w3 : State := { sB with pc := 0xa3bd18#64, pstate := psCmp, vregs := wv3, fpsr := wf3 }
   let w4 : State := { sB with pc := 0xa3bd1c#64, pstate := psCmp, vregs := wv3, fpsr := wf3, mem := m2 }
   have t0 : HwS sB w1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iee4
-    have := hwStep_of_fetch (s := sB) hrunB (fetchMem_of_loaded hloadB (hpcB ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := sB) hrunB (fetchMem_of_instrAt_pc hloadB dc.iee4 hpcB) (by intro h; cases h)
     rw [exec_cmp_reg sB (by decide) (by decide), h24, h13] at this
     simpa only [w1, psCmp, hpcB, State.advancePC, State.setPState, show (0xa3bd0c#64 : Word) + 4#64 = 0xa3bd10#64 by decide] using this
   have t1 : HwS w1 w2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iee8
-    have := hwStep_of_fetch (s := w1) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := w1) hrunB (fetchMem_of_instrAt hloadB dc.iee8) (by intro h; cases h)
     rw [exec_fmadd64 w1 3#5 3#5 5#5 4#5] at this
     have h3 : w1.readVReg64 3#5 = nl := hv3
     have h5 : w1.readVReg64 5#5 = prevR := hv5
@@ -1043,16 +976,14 @@ private theorem orig_fwd_p3 {Z : Word → Prop} {c : Code} {D : Dom}
     rw [h3, h5, h4] at this
     simpa only [w2, w1, wv2, wf2, rhs, fpFma64_eq_fp3Op, State.advancePC, State.orFpsr, setD, show (0xa3bd10#64 : Word) + 4#64 = 0xa3bd14#64 by decide] using this
   have t2 : HwS w2 w3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ieec
-    have := hwStep_of_fetch (s := w2) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := w2) hrunB (fetchMem_of_instrAt hloadB dc.ieec) (by intro h; cases h)
     rw [exec_fmul64 w2 3#5 1#5 3#5] at this
     have hr1 : w2.readVReg64 1#5 = beta' := by simp only [State.readVReg64, State.readVReg128, w2, wv2, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 3#5)]; exact hv1
     have hr3 : w2.readVReg64 3#5 = rhs := by simp only [State.readVReg64, State.readVReg128, w2, wv2, vread64_write_eq]
     rw [hr1, hr3] at this; simpa only [w3, w2, wv3, wf3, res', State.advancePC, State.orFpsr, setD, show (0xa3bd14#64 : Word) + 4#64 = 0xa3bd18#64 by decide] using this
   have t3 : HwS w3 w4 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ief0
     have ha : w3.regs.read 19#5 + w3.regs.read 12#5 = p.res + off8 i := by simp [w3, h19, h12]
-    have := hwStep_of_fetch (s := w3) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := w3) hrunB (fetchMem_of_instrAt hloadB dc.ief0) (by intro h; cases h)
     rw [exec_str_d_reg w3 3#5 (by decide) (by decide) (by rw [ha]; exact hfm1.wrRes i hi)] at this
     have hr3 : w3.readVReg64 3#5 = res' := by simp only [State.readVReg64, State.readVReg128, w3, wv3, vread64_write_eq]
     rw [ha, hr3] at this
@@ -1070,7 +1001,6 @@ private theorem orig_fwd_p3 {Z : Word → Prop} {c : Code} {D : Dom}
       simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : i + 1 < 2 ^ 64), Nat.mod_eq_of_lt (by omega : n < 2 ^ 64)]; omega
     · rw [decide_eq_false hlt, decide_eq_false]; rw [BitVec.lt_def]
       simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : i + 1 < 2 ^ 64), Nat.mod_eq_of_lt (by omega : n < 2 ^ 64)]; omega
-  obtain ⟨_, hfEf4, hdEf4⟩ := Option.bind_eq_some_iff.mp dc.ief4
   have hvW4 : w4.readVReg64 0#5 = one64 ∧ w4.readVReg64 1#5 = beta' ∧
       w4.readVReg64 2#5 = fpNeg fpFormat64 a ∧ w4.readVReg64 8#5 = b ∧ w4.readVReg64 9#5 = a :=
     ⟨by simp only [State.readVReg64, State.readVReg128, w4, wv3, wv2, vread64_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 3#5)]; exact hv0,
@@ -1081,12 +1011,12 @@ private theorem orig_fwd_p3 {Z : Word → Prop} {c : Code} {D : Dom}
   by_cases hlt : i + 1 < n
   · have hc : ConditionHolds .HI psCmp = true := by rw [hhiCond]; simp [hlt]
     let w5 : State := { w4 with pc := 0xa3bcc4#64 }
-    have t4 : HwS w4 w5 := hwStep_bCond_to (s := w4) hrunB (fetchMem_of_loaded hload4 hfEf4 hdEf4) hc (by show (0xa3bd1c#64 : Word) + (0xa3bcc4#64 - 0xa3bd1c#64) = 0xa3bcc4#64; decide)
+    have t4 : HwS w4 w5 := hwStep_bCond_to (s := w4) hrunB (fetchMem_of_instrAt hload4 dc.ief4) hc (by show (0xa3bd1c#64 : Word) + (0xa3bcc4#64 - 0xa3bd1c#64) = 0xa3bcc4#64; decide)
     exact ⟨w5, Core.Steps.trans hS4 (.step ⟨hD 0xa3bd1c#64 (by decide) (by decide), hrunB⟩ t4 (.refl _)),
       by simp [w5, hlt], hrunB, rfl, rfl, rfl, hvW4.1, hvW4.2.1, hvW4.2.2.1, hvW4.2.2.2.1, hvW4.2.2.2.2⟩
   · have hc : ConditionHolds .HI psCmp = false := by rw [hhiCond]; simp [hlt]
     let w5 : State := { w4 with pc := 0xa3bd20#64 }
-    have t4 : HwS w4 w5 := hwStep_bCond_fall (s := w4) hrunB (fetchMem_of_loaded hload4 hfEf4 hdEf4) hc (by show (0xa3bd1c#64 : Word) + 4#64 = 0xa3bd20#64; decide)
+    have t4 : HwS w4 w5 := hwStep_bCond_fall (s := w4) hrunB (fetchMem_of_instrAt hload4 dc.ief4) hc (by show (0xa3bd1c#64 : Word) + 4#64 = 0xa3bd20#64; decide)
     exact ⟨w5, Core.Steps.trans hS4 (.step ⟨hD 0xa3bd1c#64 (by decide) (by decide), hrunB⟩ t4 (.refl _)),
       by simp [w5, hlt], hrunB, rfl, rfl, rfl, hvW4.1, hvW4.2.1, hvW4.2.2.1, hvW4.2.2.2.1, hvW4.2.2.2.2⟩
 
@@ -1156,9 +1086,8 @@ private theorem orig_direct_fwd_step {Z : Word → Prop} {c : Code} {D : Dom}
       fun j h19' h30' => (by rw [hreg']; exact (hregB.2.2.2.2.2 j h19' h30').trans (hregA.2 j (by intro h; subst h; simp at h19'))),
       hv0', hv1', hv2', hv8', hv9'⟩
   · rw [thomasFwdStep_none hz]; dsimp only
-    obtain ⟨_, hfEc4, hdEc4⟩ := Option.bind_eq_some_iff.mp dc.iec4
     let sEx : State := { sA with pc := 0xa3bee4#64 }
-    have tEx : HwS sA sEx := hwStep_bCond_to (s := sA) hrunA (fetchMem_of_loaded hloadA (hpcA ▸ hfEc4) hdEc4)
+    have tEx : HwS sA sEx := hwStep_bCond_to (s := sA) hrunA (fetchMem_of_instrAt_pc hloadA dc.iec4 hpcA)
       (by rw [hpsA]; exact hz) (by rw [hpcA]; decide)
     exact ⟨sEx, Core.Steps.trans hSA (.step ⟨hpcA ▸ hD 0xa3bcec#64 (by decide) (by decide), hrunA⟩ tEx (.refl _)), rfl, hrunA⟩
 
@@ -1338,39 +1267,34 @@ private theorem orig_direct_bwd_loop {Z : Word → Prop} {c : Code} {D : Dom}
     let s7 : State := { s with pc := 0xa3bd50#64, regs := r4, vregs := v7, pstate := psSub, fpsr := f7 }
     let s8 : State := { s with pc := 0xa3bd54#64, regs := r4, vregs := v7, pstate := psSub, fpsr := f7, mem := m' }
     have t0 : HwS s s1 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if0c
-      have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload dc.if0c hpc) (by intro h; cases h)
       rw [exec_lsl3_64 s (by decide) (by decide)] at this
       simpa only [s1, r1, h9, hsh, hpc, State.advancePC, setR, show (0xa3bd34#64 : Word) + 4#64 = 0xa3bd38#64 by decide] using this
     have t1 : HwS s1 s2 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if10
-      have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hload dc.if10) (by intro h; cases h)
       rw [exec_sub_imm64_s s1 (by decide) (by decide) 1#12] at this
       have hr9 : s1.regs.read 9#5 = BitVec.ofNat 64 (k + 1) := by simp [s1, r1, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 10#5), h9]
       rw [hr9, show (1#12 : BitVec 12).zeroExtend 64 = 1#64 by decide, hsub1] at this
       simpa only [s2, s1, r2, psSub, State.advancePC, State.setPState, setR, show (0xa3bd38#64 : Word) + 4#64 = 0xa3bd3c#64 by decide] using this
     have t2 : HwS s2 s3 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if14
-      have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hload dc.if14) (by intro h; cases h)
       rw [exec_add_reg0 s2 (by decide) (by decide) (by decide)] at this
       have hr8 : s2.regs.read 8#5 = p.tmp := by simp [s2, r2, r1, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 10#5), h8]
       have hr10 : s2.regs.read 10#5 = off := by simp [s2, r2, r1, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 9#5)]
       rw [hr8, hr10] at this; simpa only [s3, s2, r3, State.advancePC, setR, show (0xa3bd3c#64 : Word) + 4#64 = 0xa3bd40#64 by decide] using this
     have t3 : HwS s3 s4 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if18
-      have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_instrAt hload dc.if18) (by intro h; cases h)
       rw [exec_add_reg0 s3 (by decide) (by decide) (by decide)] at this
       have hr19 : s3.regs.read 19#5 = p.res := by simp [s3, r3, r2, r1, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 11#5), read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 10#5), h19]
       have hr10 : s3.regs.read 10#5 = off := by simp [s3, r3, r2, r1, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 11#5), read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 9#5)]
       rw [hr19, hr10] at this; simpa only [s4, s3, r4, State.advancePC, setR, show (0xa3bd40#64 : Word) + 4#64 = 0xa3bd44#64 by decide] using this
     have t4 : HwS s4 s5 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if1c
       have hr10 : s4.regs.read 10#5 = p.res + off := by simp [s4, r4]
       have hcr1 : s4.mem.canRead (s4.regs.read 10#5 + 0#64) 8 = true := by rw [hr10]; simpa [s4] using hfm.rdRes (k + 1) (by omega)
       have hcr2 : s4.mem.canRead (s4.regs.read 10#5 + 0#64 + 8#64) 8 = true := by
         rw [hr10, BitVec.add_zero, show p.res + off + 8#64 = p.res + off8 (k + 2) from (addr_off8_succ p.res (k + 1)).symm]
         exact hfm.rdRes (k + 2) (by omega)
-      have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hload dc.if1c) (by intro h; cases h)
       rw [exec_ldp_d_off s4 2#5 1#5 (by decide) 0#64 hcr1 hcr2, hr10, BitVec.add_zero] at this
       have hv1 : s.mem.read64 (p.res + off) = vCur := hmat.resEq (k + 1) (by omega)
       have hv2 : s.mem.read64 (p.res + off + 8#64) = vNext := by
@@ -1378,25 +1302,22 @@ private theorem orig_direct_bwd_loop {Z : Word → Prop} {c : Code} {D : Dom}
         exact hmat.resEq (k + 2) (by omega)
       simpa only [s5, s4, v5, hv1, hv2, State.advancePC, setD, show (0xa3bd44#64 : Word) + 4#64 = 0xa3bd48#64 by decide] using this
     have t5 : HwS s5 s6 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if20
       have hr11 : s5.regs.read 11#5 = p.tmp + off := by simp [s5, r4, r3, read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 10#5)]
       have ha : s5.regs.read 11#5 + 8#64 = p.tmp + off8 (k + 2) := by rw [hr11, ← addr_off8_succ]
-      have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_instrAt hload dc.if20) (by intro h; cases h)
       rw [exec_ldr_d_off s5 0#5 (by decide) 8#64 (by rw [ha]; exact hfm.rdTmp (k + 2) (by omega) (by omega)), ha] at this
       have hvt : s.mem.read64 (p.tmp + off8 (k + 2)) = vTmp := hmat.tmpEq (k + 2) (by omega) (by omega)
       simpa only [s6, s5, v6, hvt, State.advancePC, setD, show (0xa3bd48#64 : Word) + 4#64 = 0xa3bd4c#64 by decide] using this
     have t6 : HwS s6 s7 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if24
-      have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_instrAt hload dc.if24) (by intro h; cases h)
       rw [exec_fmsub64 s6 0#5 0#5 1#5 2#5] at this
       have h0 : s6.readVReg64 0#5 = vTmp := by simp [State.readVReg64, State.readVReg128, s6, v6, vread64_write_eq]
       have h1 : s6.readVReg64 1#5 = vNext := by simp [State.readVReg64, State.readVReg128, s6, v6, v5, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 0#5), vread64_write_eq]
       have h2 : s6.readVReg64 2#5 = vCur := by simp [State.readVReg64, State.readVReg128, s6, v6, v5, vread64_write_ne _ (by decide : (2#5 : BitVec 5) ≠ 0#5), vread64_write_ne _ (by decide : (2#5 : BitVec 5) ≠ 1#5), vread64_write_eq]
       rw [h0, h1, h2] at this; simpa only [s7, s6, v7, f7, vNew, thomasBwdStep, State.advancePC, State.orFpsr, setD, show (0xa3bd4c#64 : Word) + 4#64 = 0xa3bd50#64 by decide] using this
     have t7 : HwS s7 s8 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if28
       have hr10 : s7.regs.read 10#5 = p.res + off := by simp [s7, r4]
-      have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_instrAt hload dc.if28) (by intro h; cases h)
       rw [exec_str_d_off s7 0#5 (by decide) 0#64 (by rw [hr10, BitVec.add_zero]; exact hfm.wrRes (k + 1) (by omega)), hr10, BitVec.add_zero] at this
       have h0 : s7.readVReg64 0#5 = vNew := by simp [State.readVReg64, State.readVReg128, s7, v7, vread64_write_eq]
       rw [h0] at this; simpa only [s8, s7, m', State.advancePC, State.setMem, show (0xa3bd50#64 : Word) + 4#64 = 0xa3bd54#64 by decide] using this
@@ -1433,12 +1354,11 @@ private theorem orig_direct_bwd_loop {Z : Word → Prop} {c : Code} {D : Dom}
       simp [State.readVReg64, State.readVReg128, s8, v7, v6, v5, vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 0#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 1#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 2#5)]
     have h8_8 : s8.regs.read 8#5 = p.tmp := by
       simp [s8, r4, r3, r2, r1, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 10#5), read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 11#5), read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5), h8]
-    obtain ⟨_, hfF2c, hdF2c⟩ := Option.bind_eq_some_iff.mp dc.if2c
     cases k with
     | zero =>
       have hne : ConditionHolds .NE psSub = false := by rw [condNE_sub_eq]; decide
       let s9 : State := { s8 with pc := 0xa3bd58#64 }
-      have t8 : HwS s8 s9 := hwStep_bCond_fall (s := s8) hrun (fetchMem_of_loaded hload8 hfF2c hdF2c) hne (by show (0xa3bd54#64 : Word) + 4#64 = 0xa3bd58#64; decide)
+      have t8 : HwS s8 s9 := hwStep_bCond_fall (s := s8) hrun (fetchMem_of_instrAt hload8 dc.if2c) hne (by show (0xa3bd54#64 : Word) + 4#64 = 0xa3bd58#64; decide)
       refine ⟨s9, Core.Steps.trans hS8 (.step ⟨hD 0xa3bd54#64 (by decide) (by decide), hrun⟩ t8 (.refl _)),
         rfl, hrun, rfl, hload8, hfm8, ?_, h8_8, hreg8, hv8_8, hv8_9⟩
       simpa only [bwdSweep, id_eq, Nat.add_sub_cancel, vNew, vTmp, vNext, vCur] using hmat8
@@ -1448,7 +1368,7 @@ private theorem orig_direct_bwd_loop {Z : Word → Prop} {c : Code} {D : Dom}
         intro heq; have ht := congrArg BitVec.toNat heq
         simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : k' + 2 < 2 ^ 64)] at ht
       let s9 : State := { s8 with pc := 0xa3bd34#64 }
-      have t8 : HwS s8 s9 := hwStep_bCond_to (s := s8) hrun (fetchMem_of_loaded hload8 hfF2c hdF2c) hne (by show (0xa3bd54#64 : Word) + (0xa3bd34#64 - 0xa3bd54#64) = 0xa3bd34#64; decide)
+      have t8 : HwS s8 s9 := hwStep_bCond_to (s := s8) hrun (fetchMem_of_instrAt hload8 dc.if2c) hne (by show (0xa3bd54#64 : Word) + (0xa3bd34#64 - 0xa3bd54#64) = 0xa3bd34#64; decide)
       have h9_9 : s9.regs.read 9#5 = BitVec.ofNat 64 (k' + 1) := by
         simp [s9, s8, r4, r3, r2, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 10#5), read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 11#5)]
       obtain ⟨sEnd, hSEnd, hpcEnd, hrunEnd, hspEnd, hloadEnd, hfmEnd, hmatEnd, h8End, hregEnd, hd8End, hd9End⟩ :=
@@ -1508,48 +1428,40 @@ private theorem orig_direct_prologue {Z : Word → Prop} {c : Code} {D : Dom}
   let u11 : State := { s2 with pc := 0xa3bcbc#64, regs := r11, vregs := v10, pstate := psN1, fpsr := f7, mem := m1 }
   let u12 : State := { s2 with pc := 0xa3bcc0#64, regs := r12, vregs := v10, pstate := psN1, fpsr := f7, mem := m1 }
   let u13 : State := { s2 with pc := 0xa3bcc4#64, regs := r13, vregs := v10, pstate := psN1, fpsr := f7, mem := m1 }
-  obtain ⟨_, hfE68, hdE68⟩ := Option.bind_eq_some_iff.mp dc.ie68
-  have p0 : HwS s2 u1 := hwStep_bCond_fall (s := s2) hrun (fetchMem_of_loaded hload (hpc2 ▸ hfE68) hdE68) (by rw [hps2]; exact hz0) (by rw [hpc2]; decide)
+  have p0 : HwS s2 u1 := hwStep_bCond_fall (s := s2) hrun (fetchMem_of_instrAt_pc hload dc.ie68 hpc2) (by rw [hps2]; exact hz0) (by rw [hpc2]; decide)
   have p1 : HwS u1 u2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie6c
-    have := hwStep_of_fetch (s := u1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u1) hrun (fetchMem_of_instrAt hload dc.ie6c) (by intro h; cases h)
     rw [exec_fmov_one64 u1 0#5] at this; simpa only [u2, u1, v2, one64, State.advancePC, setD, show (0xa3bc94#64 : Word) + 4#64 = 0xa3bc98#64 by decide] using this
   have p2 : HwS u2 u3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie70
-    have := hwStep_of_fetch (s := u2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u2) hrun (fetchMem_of_instrAt hload dc.ie70) (by intro h; cases h)
     rw [exec_ldr64_off u2 (by decide) (by decide) 0#64 (by simp only [u2, h23, BitVec.add_zero]; exact hfm.rdPtrR)] at this
     simpa only [u3, u2, r3, h23, BitVec.add_zero, hfm.valPtrR, State.advancePC, setR, show (0xa3bc98#64 : Word) + 4#64 = 0xa3bc9c#64 by decide] using this
   have p3 : HwS u3 u4 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie74
-    have := hwStep_of_fetch (s := u3) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u3) hrun (fetchMem_of_instrAt hload dc.ie74) (by intro h; cases h)
     rw [exec_cmp_imm64 u3 (by decide) 1#12] at this
     have h24_3 : u3.regs.read 24#5 = BitVec.ofNat 64 n := by simp [u3, r3, read_write_ne _ (by decide : (24#5 : BitVec 5) ≠ 9#5), h24]
     rw [h24_3, show (1#12 : BitVec 12).zeroExtend 64 = 1#64 by decide] at this
     simpa only [u4, u3, psN1, State.advancePC, State.setPState, show (0xa3bc9c#64 : Word) + 4#64 = 0xa3bca0#64 by decide] using this
   have p4 : HwS u4 u5 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie78
-    have := hwStep_of_fetch (s := u4) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u4) hrun (fetchMem_of_instrAt hload dc.ie78) (by intro h; cases h)
     rw [exec_fdiv64 u4 1#5 0#5 1#5] at this
     have h0_4 : u4.readVReg64 0#5 = one64 := by simp only [State.readVReg64, State.readVReg128, u4, v2, vread64_write_eq]
     have h1_4 : u4.readVReg64 1#5 = denom0 := by simp only [State.readVReg64, State.readVReg128, u4, v2, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 0#5)]; exact hv1
     rw [h0_4, h1_4] at this; simpa only [u5, u4, v5, f5, beta0, State.advancePC, State.orFpsr, setD, show (0xa3bca0#64 : Word) + 4#64 = 0xa3bca4#64 by decide] using this
   have p5 : HwS u5 u6 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie7c
     have hr9 : u5.regs.read 9#5 = p.r := by simp [u5, r3]
-    have := hwStep_of_fetch (s := u5) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u5) hrun (fetchMem_of_instrAt hload dc.ie7c) (by intro h; cases h)
     rw [exec_ldr_d_off u5 2#5 (by decide) 0#64 (by rw [hr9, BitVec.add_zero]; simpa [off8] using hfm.rdR 0 (by omega)), hr9, BitVec.add_zero] at this
     simpa only [u6, u5, v6, hr0, State.advancePC, setD, show (0xa3bca4#64 : Word) + 4#64 = 0xa3bca8#64 by decide] using this
   have p6 : HwS u6 u7 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie80
-    have := hwStep_of_fetch (s := u6) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u6) hrun (fetchMem_of_instrAt hload dc.ie80) (by intro h; cases h)
     rw [exec_fmul64 u6 2#5 1#5 2#5] at this
     have h1_6 : u6.readVReg64 1#5 = beta0 := by simp only [State.readVReg64, State.readVReg128, u6, v6, v5, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 2#5), vread64_write_eq]
     have h2_6 : u6.readVReg64 2#5 = r0 := by simp only [State.readVReg64, State.readVReg128, u6, v6, vread64_write_eq]
     rw [h1_6, h2_6] at this; simpa only [u7, u6, v7, f7, res0, State.advancePC, State.orFpsr, setD, show (0xa3bca8#64 : Word) + 4#64 = 0xa3bcac#64 by decide] using this
   have p7 : HwS u7 u8 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie84
     have hr19 : u7.regs.read 19#5 = p.res := by simp [u7, r3, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), h19]
-    have := hwStep_of_fetch (s := u7) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u7) hrun (fetchMem_of_instrAt hload dc.ie84) (by intro h; cases h)
     rw [exec_str_d_off u7 2#5 (by decide) 0#64 (by rw [hr19, BitVec.add_zero]; simpa [off8] using hfm.wrRes 0 (by omega)), hr19, BitVec.add_zero] at this
     have h2_7 : u7.readVReg64 2#5 = res0 := by simp only [State.readVReg64, State.readVReg128, u7, v7, vread64_write_eq]
     rw [h2_7] at this; simpa only [u8, u7, m1, State.advancePC, State.setMem, show (0xa3bcac#64 : Word) + 4#64 = 0xa3bcb0#64 by decide] using this
@@ -1560,30 +1472,25 @@ private theorem orig_direct_prologue {Z : Word → Prop} {c : Code} {D : Dom}
     rw [condLS_sub_eq, decide_eq_false_iff_not, BitVec.le_def]
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : n < 2 ^ 64)]; omega
   have p8 : HwS u8 u9 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie88
-    exact hwStep_bCond_fall (s := u8) hrun (fetchMem_of_loaded hload8 hf hd) hlsF (by show (0xa3bcb0#64 : Word) + 4#64 = 0xa3bcb4#64; decide)
+    exact hwStep_bCond_fall (s := u8) hrun (fetchMem_of_instrAt hload8 dc.ie88) hlsF (by show (0xa3bcb0#64 : Word) + 4#64 = 0xa3bcb4#64; decide)
   have p9 : HwS u9 u10 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie8c
-    have := hwStep_of_fetch (s := u9) hrun (fetchMem_of_loaded hload8 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u9) hrun (fetchMem_of_instrAt hload8 dc.ie8c) (by intro h; cases h)
     rw [exec_fneg64 u9 2#5 9#5] at this
     have h9_9 : u9.readVReg64 9#5 = a := by simp only [State.readVReg64, State.readVReg128, u9, v7, v6, v5, v2, vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 2#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 1#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 0#5)]; exact hv9
     rw [h9_9] at this
     simpa only [u10, u9, v10, negA, State.advancePC, setD, show (0xa3bcb4#64 : Word) + 4#64 = 0xa3bcb8#64 by decide] using this
   have p10 : HwS u10 u11 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie90
-    have := hwStep_of_fetch (s := u10) hrun (fetchMem_of_loaded hload8 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u10) hrun (fetchMem_of_instrAt hload8 dc.ie90) (by intro h; cases h)
     rw [exec_movz64_reg u10 (by decide)] at this
     simpa only [u11, u10, r11, State.advancePC, setR, show (0xa3bcb8#64 : Word) + 4#64 = 0xa3bcbc#64 by decide] using this
   have p11 : HwS u11 u12 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie94
     have hr22 : u11.regs.read 22#5 = x22 := by simp [u11, r11, r3, read_write_ne _ (by decide : (22#5 : BitVec 5) ≠ 10#5), read_write_ne _ (by decide : (22#5 : BitVec 5) ≠ 9#5), h22]
-    have := hwStep_of_fetch (s := u11) hrun (fetchMem_of_loaded hload8 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u11) hrun (fetchMem_of_instrAt hload8 dc.ie94) (by intro h; cases h)
     rw [exec_ldr64_off u11 (by decide) (by decide) 64#64 (by rw [hr22]; exact hfm8.rdPtrTmp), hr22] at this
     have hvt : m1.read64 (x22 + 64#64) = p.tmp := hfm8.valPtrTmp
     simpa only [u12, u11, r12, hvt, State.advancePC, setR, show (0xa3bcbc#64 : Word) + 4#64 = 0xa3bcc0#64 by decide] using this
   have p12 : HwS u12 u13 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie98
-    have := hwStep_of_fetch (s := u12) hrun (fetchMem_of_loaded hload8 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := u12) hrun (fetchMem_of_instrAt hload8 dc.ie98) (by intro h; cases h)
     rw [exec_movz_imm32 u12 (by decide) 1#16] at this
     simpa only [u13, u12, r13, show ((1#16 : BitVec 16).zeroExtend 32).zeroExtend 64 = 1#64 by decide, State.advancePC, setR, show (0xa3bcc0#64 : Word) + 4#64 = 0xa3bcc4#64 by decide] using this
   exact ⟨u13,
@@ -1645,13 +1552,11 @@ private theorem orig_direct_run {Z : Word → Prop} {c : Code} {D : Dom}
   let s1 : State := { s with pc := 0xa3bc8c#64, vregs := s.vregs.write 1#5 (denom0.zeroExtend 128), fpsr := s.fpsr ||| evalFp3OpFlags64 false false a d0 b }
   let s2 : State := { s1 with pc := 0xa3bc90#64, pstate := ps0, fpsr := s1.fpsr ||| evalFpCmpFlags64 false denom0 0#64 }
   have t0 : HwS s s1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie60
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload dc.ie60 hpc) (by intro h; cases h)
     rw [exec_fmadd64 s 1#5 9#5 0#5 8#5] at this
     simpa only [s1, denom0, a, b, d0, hd0, fpFma64_eq_fp3Op, hpc, State.advancePC, State.orFpsr, setD, show (0xa3bc88#64 : Word) + 4#64 = 0xa3bc8c#64 by decide] using this
   have t1 : HwS s1 s2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ie64
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hload dc.ie64) (by intro h; cases h)
     rw [exec_fcmp_zero64 s1 1#5] at this
     have hr1 : s1.readVReg64 1#5 = denom0 := by simp only [State.readVReg64, State.readVReg128, s1, vread64_write_eq]
     rw [hr1] at this; simpa only [s2, s1, ps0, State.advancePC, State.setPState, State.orFpsr, show (0xa3bc8c#64 : Word) + 4#64 = 0xa3bc90#64 by decide] using this
@@ -1664,7 +1569,6 @@ private theorem orig_direct_run {Z : Word → Prop} {c : Code} {D : Dom}
   have haA : (arrOfMem a b p s.mem).a = a := rfl
   have hbA : (arrOfMem a b p s.mem).b = b := rfl
   rw [hd0A, hr0A, haA, hbA]
-  obtain ⟨_, hfE68, hdE68⟩ := Option.bind_eq_some_iff.mp dc.ie68
   cases hz0 : ps0.z
   · rw [thomasInit_some hz0]; dsimp only
     let beta0 := fpDiv64 one64 denom0
@@ -1713,8 +1617,7 @@ private theorem orig_direct_run {Z : Word → Prop} {c : Code} {D : Dom}
       let sF1 : State := { sF with pc := 0xa3bd24#64, regs := sF.regs.write 9#5 (BitVec.ofNat 64 (n - 2)), pstate := psNm2 }
       let sF2 : State := { sF1 with pc := 0xa3bd34#64 }
       have tf0 : HwS sF sF1 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.ief8
-        have := hwStep_of_fetch (s := sF) hrunF (fetchMem_of_loaded hloadF (hpcF ▸ hf) hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := sF) hrunF (fetchMem_of_instrAt_pc hloadF dc.ief8 hpcF) (by intro h; cases h)
         rw [exec_sub_imm64_s sF (by decide) (by decide) 2#12, h24F, show (2#12 : BitVec 12).zeroExtend 64 = 2#64 by decide, hsub2] at this
         simpa only [sF1, psNm2, hpcF, State.advancePC, State.setPState, setR, show (0xa3bd20#64 : Word) + 4#64 = 0xa3bd24#64 by decide] using this
       have hne2 : ConditionHolds .NE psNm2 = true := by
@@ -1722,8 +1625,7 @@ private theorem orig_direct_run {Z : Word → Prop} {c : Code} {D : Dom}
         intro heq; have ht := congrArg BitVec.toNat heq
         simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : n < 2 ^ 64)] at ht; omega
       have tf1 : HwS sF1 sF2 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.iefc
-        exact hwStep_bCond_to (s := sF1) hrunF (fetchMem_of_loaded hloadF hf hd) hne2 (by show (0xa3bd24#64 : Word) + (0xa3bd34#64 - 0xa3bd24#64) = 0xa3bd34#64; decide)
+        exact hwStep_bCond_to (s := sF1) hrunF (fetchMem_of_instrAt hloadF dc.iefc) hne2 (by show (0xa3bd24#64 : Word) + (0xa3bd34#64 - 0xa3bd24#64) = 0xa3bd34#64; decide)
       -- Backward loop for n - 2 iterations
       obtain ⟨sB, hSB, hpcB, hrunB, hspB, hloadB, hfmB, hmatB, h8B, hregB, hd8B, hd9B⟩ :=
         orig_direct_bwd_loop dc hD hn32 hg (n - 2) sF2 resF (by omega) (by omega) rfl hrunF hloadF hfmF hmatF
@@ -1752,49 +1654,42 @@ private theorem orig_direct_run {Z : Word → Prop} {c : Code} {D : Dom}
       have h19B : sB.regs.read 19#5 = p.res := by
         rw [hregB 19#5 (by decide) (by decide)]; simp [sF2, sF1, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), h19F]
       have te0 : HwS sB e1 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if30
-        have := hwStep_of_fetch (s := sB) hrunB (fetchMem_of_loaded hloadB (hpcB ▸ hf) hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := sB) hrunB (fetchMem_of_instrAt_pc hloadB dc.if30 hpcB) (by intro h; cases h)
         rw [exec_add_imm64 sB (by decide) (by decide) 8#12, h19B, show (8#12 : BitVec 12).zeroExtend 64 = 8#64 by decide] at this
         simpa only [e1, er1, hpcB, State.advancePC, setR, show (0xa3bd58#64 : Word) + 4#64 = 0xa3bd5c#64 by decide] using this
       have te1 : HwS e1 e2 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if34
-        have := hwStep_of_fetch (s := e1) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := e1) hrunB (fetchMem_of_instrAt hloadB dc.if34) (by intro h; cases h)
         rw [exec_mov64 e1 (by decide) (by decide)] at this
         have hr19 : e1.regs.read 19#5 = p.res := by simp [e1, er1, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), h19B]
         rw [hr19] at this; simpa only [e2, e1, er2, State.advancePC, setR, show (0xa3bd5c#64 : Word) + 4#64 = 0xa3bd60#64 by decide] using this
       have te2 : HwS e2 e3 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if38
         have hr8 : e2.regs.read 8#5 = p.tmp := by simp [e2, er2, er1, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 20#5), read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5), h8B]
-        have := hwStep_of_fetch (s := e2) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := e2) hrunB (fetchMem_of_instrAt hloadB dc.if38) (by intro h; cases h)
         rw [exec_ldr_d_off e2 0#5 (by decide) 8#64 (by rw [hr8]; simpa [off8] using hfmB.rdTmp 1 (by omega) (by omega)), hr8] at this
         have hvt : sB.mem.read64 (p.tmp + 8#64) = vTmp1 := by simpa [off8] using hmatB.tmpEq 1 (by omega) (by omega)
         simpa only [e3, e2, ev3, hvt, State.advancePC, setD, show (0xa3bd60#64 : Word) + 4#64 = 0xa3bd64#64 by decide] using this
       have te3 : HwS e3 e4 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if3c
         have hr9 : e3.regs.read 9#5 = p.res + 8#64 := by simp [e3, er2, er1, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 20#5)]
-        have := hwStep_of_fetch (s := e3) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := e3) hrunB (fetchMem_of_instrAt hloadB dc.if3c) (by intro h; cases h)
         rw [exec_ldr_d_off e3 1#5 (by decide) 0#64 (by rw [hr9, BitVec.add_zero]; simpa [off8] using hfmB.rdRes 1 (by omega)), hr9, BitVec.add_zero] at this
         have hvr : sB.mem.read64 (p.res + 8#64) = vRes1 := by simpa [off8] using hmatB.resEq 1 (by omega)
         simpa only [e4, e3, ev4, hvr, State.advancePC, setD, show (0xa3bd64#64 : Word) + 4#64 = 0xa3bd68#64 by decide] using this
       have te4 : HwS e4 e5 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if40
         have hr19 : e4.regs.read 19#5 = p.res := by simp [e4, er2, er1, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 20#5), read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), h19B]
-        have := hwStep_of_fetch (s := e4) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := e4) hrunB (fetchMem_of_instrAt hloadB dc.if40) (by intro h; cases h)
         rw [exec_ldr_d_off e4 2#5 (by decide) 0#64 (by rw [hr19, BitVec.add_zero]; simpa [off8] using hfmB.rdRes 0 (by omega)), hr19, BitVec.add_zero] at this
         have hvr : sB.mem.read64 p.res = vRes0 := by simpa [off8] using hmatB.resEq 0 (by omega)
         simpa only [e5, e4, ev5, hvr, State.advancePC, setD, show (0xa3bd68#64 : Word) + 4#64 = 0xa3bd6c#64 by decide] using this
       have te5 : HwS e5 e6 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if44
-        have := hwStep_of_fetch (s := e5) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := e5) hrunB (fetchMem_of_instrAt hloadB dc.if44) (by intro h; cases h)
         rw [exec_fmsub64 e5 0#5 0#5 1#5 2#5] at this
         have h0 : e5.readVReg64 0#5 = vTmp1 := by simp [State.readVReg64, State.readVReg128, e5, ev5, ev4, ev3, vread64_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 2#5), vread64_write_ne _ (by decide : (0#5 : BitVec 5) ≠ 1#5), vread64_write_eq]
         have h1 : e5.readVReg64 1#5 = vRes1 := by simp [State.readVReg64, State.readVReg128, e5, ev5, ev4, vread64_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 2#5), vread64_write_eq]
         have h2 : e5.readVReg64 2#5 = vRes0 := by simp [State.readVReg64, State.readVReg128, e5, ev5, vread64_write_eq]
         rw [h0, h1, h2] at this; simpa only [e6, e5, ev6, ef6, vFin0, thomasBwdStep, State.advancePC, State.orFpsr, setD, show (0xa3bd6c#64 : Word) + 4#64 = 0xa3bd70#64 by decide] using this
       have te6 : HwS e6 e7 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp dc.if48
         have hr19 : e6.regs.read 19#5 = p.res := by simp [e6, er2, er1, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 20#5), read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5), h19B]
-        have := hwStep_of_fetch (s := e6) hrunB (fetchMem_of_loaded hloadB hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := e6) hrunB (fetchMem_of_instrAt hloadB dc.if48) (by intro h; cases h)
         rw [exec_str_d_off e6 0#5 (by decide) 0#64 (by rw [hr19, BitVec.add_zero]; simpa [off8] using hfmB.wrRes 0 (by omega)), hr19, BitVec.add_zero] at this
         have h0 : e6.readVReg64 0#5 = vFin0 := by simp [State.readVReg64, State.readVReg128, e6, ev6, vread64_write_eq]
         rw [h0] at this; simpa only [e7, e6, mFin, State.advancePC, State.setMem, show (0xa3bd70#64 : Word) + 4#64 = 0xa3bd74#64 by decide] using this
@@ -1836,7 +1731,7 @@ private theorem orig_direct_run {Z : Word → Prop} {c : Code} {D : Dom}
         by simp only [State.readVReg64, State.readVReg128, e7, ev6, ev5, ev4, ev3, vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 0#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 2#5), vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 1#5)]; exact hd9B.trans hd9F⟩
   · rw [thomasInit_none hz0]; dsimp only
     let sEx : State := { s2 with pc := 0xa3bdb0#64 }
-    have tEx : HwS s2 sEx := hwStep_bCond_to (s := s2) hrun (fetchMem_of_loaded hload hfE68 hdE68) hz0 (by show (0xa3bc90#64 : Word) + (0xa3bdb0#64 - 0xa3bc90#64) = 0xa3bdb0#64; decide)
+    have tEx : HwS s2 sEx := hwStep_bCond_to (s := s2) hrun (fetchMem_of_instrAt hload dc.ie68) hz0 (by show (0xa3bc90#64 : Word) + (0xa3bdb0#64 - 0xa3bc90#64) = 0xa3bdb0#64; decide)
     exact ⟨sEx, Core.Steps.trans hS2 (.step ⟨hD 0xa3bc90#64 (by decide) (by decide), hrun⟩ tEx (.refl _)), .inl rfl, hrun⟩
 
 /-- **Fallback Overwrite Exactness Theorem (`orig_direct_overwrites_scratch`)**:
@@ -1872,13 +1767,11 @@ theorem orig_direct_overwrites_scratch {Z : Word → Prop} {x22 x23 : Word} {p :
   let rB : State := { rA with pc := 0xa3bc88#64 }
   have h26R : rFb.regs.read 26#5 = p.d := (hregs 26#5 (by decide) (by decide) (by decide)).symm.trans h26L
   have stA : HwS rFb rA := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hfe8c
-    have := hwStep_of_fetch (s := rFb) hrunR (fetchMem_of_loaded hloadRO (hpcR ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := rFb) hrunR (fetchMem_of_instrAt_pc hloadRO hfe8c hpcR) (by intro h; cases h)
     rw [exec_ldr_d_off rFb 0#5 (by decide) 0#64 (by rw [h26R, BitVec.add_zero]; simpa [off8] using hfmR.rdD 0 (by omega)), h26R, BitVec.add_zero] at this
     simpa only [rA, hpcR, State.advancePC, setD, show (0x1f00e8c#64 : Word) + 4#64 = 0x1f00e90#64 by decide] using this
   have stB : HwS rA rB := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hfe90
-    exact hwStep_b_to (s := rA) hrunR (fetchMem_of_loaded hloadRO hf hd)
+    exact hwStep_b_to (s := rA) hrunR (fetchMem_of_instrAt hloadRO hfe90)
   have hRunL := orig_direct_run origDirect_dec (fun _ h1 h2 => memDL_range h1 h2) hn8 hn32 hg hpcL hrunL hloadL hfmL
     h19L h22L h23L h24L h25L h26L h27L hd0L
   have hRunR := orig_direct_run hookDirect_dec (fun _ h1 h2 => memDR_orig h1 h2) hn8 hn32 hg
@@ -2089,10 +1982,8 @@ private theorem direct_ls_step_exec {Z : Word → Prop} {l l' r : State} {pc : W
     (hnsvc : i ≠ .system false 0#16)
     (hst : HwS l l') :
     l' = NoCompiler.ISA.AArch64.exec i l ∧ HwS r (NoCompiler.ISA.AArch64.exec i r) := by
-  obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp hdecL
-  obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp hdecR
-  have h1 := hwStep_inv_fetch (fetchMem_of_loaded hr.loadL (hpc ▸ hfL) hdL) hnsvc hst
-  have h2 := hwStep_of_fetch hr.liveR (fetchMem_of_loaded hr.loadR ((hr.pcEq ▸ hpc) ▸ hfR) hdR) hnsvc
+  have h1 := hwStep_inv_fetch (fetchMem_of_instrAt_pc hr.loadL hdecL hpc) hnsvc hst
+  have h2 := hwStep_of_fetch hr.liveR (fetchMem_of_instrAt_pc hr.loadR hdecR (hr.pcEq ▸ hpc)) hnsvc
   exact ⟨h1, h2⟩
 
 private theorem read64_memZ {Z : Word → Prop} {m1 m2 : Memory} (hm : MemZ Z m1 m2) {a : Word}
@@ -3284,13 +3175,11 @@ private theorem prewrite_fallback {Z : Word → Prop} {l1 rFb f : State}
   let rA : State := { rFb with pc := 0x1f00e90#64, vregs := rFb.vregs.write 0#5 ((rFb.mem.read64 (rFb.regs.read 26#5)).zeroExtend 128) }
   let rB : State := { rA with pc := 0xa3bc88#64 }
   have stA : HwS rFb rA := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hfe8c
-    have := hwStep_of_fetch (s := rFb) hrunR (fetchMem_of_loaded hloadRO (hpcR ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := rFb) hrunR (fetchMem_of_instrAt_pc hloadRO hfe8c hpcR) (by intro h; cases h)
     rw [exec_ldr_d_off rFb 0#5 (by decide) 0#64 hcrR, BitVec.add_zero] at this
     simpa only [rA, hpcR, State.advancePC, setD, show (0x1f00e8c#64 : Word) + 4#64 = 0x1f00e90#64 by decide] using this
   have stB : HwS rA rB := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hfe90
-    exact hwStep_b_to (s := rA) hrunR (fetchMem_of_loaded hloadRO hf hd)
+    exact hwStep_b_to (s := rA) hrunR (fetchMem_of_instrAt hloadRO hfe90)
   have hRel : DirectLSRel Z l1 rB := {
     pcEq := hpcL, pcLo := by rw [hpcL]; decide, pcHi := by rw [hpcL]; decide, pcAl := by rw [hpcL]; decide
     liveL := hrunL, liveR := hrunR, spEq := hspEq, memZ := hmemZ, perm := hperm
@@ -3519,36 +3408,32 @@ private theorem steps_direct_bnd_check {Z : Word → Prop} {x22 x23 : Word} {p :
   let a2 : State := { s with pc := pc + 8#64, regs := r1, vregs := v1 }
   let a3 : State := { s with pc := pc + 12#64, regs := r1, vregs := v1, pstate := psU, fpsr := f1 }
   have ta0 : HwS s a1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i0
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload bd.i0 hpc) (by intro h; cases h)
     rw [exec_sub_imm64 s (by decide) hoffNe31 8#12, hoff, show (8#12 : BitVec 12).zeroExtend 64 = 8#64 by decide, hsub] at this
     simpa only [a1, r1, hpc, State.advancePC, setR] using this
   have ta1 : HwS a1 a2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i1
     have ha : a1.regs.read 27#5 + a1.regs.read 1#5 = p.u + off8 (m - 1) := by
       simp [a1, r1, read_write_ne _ (by decide : (27#5 : BitVec 5) ≠ 1#5), h27]
-    have := hwStep_of_fetch (s := a1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := a1) hrun (fetchMem_of_instrAt hload bd.i1) (by intro h; cases h)
     rw [exec_ldr_d_reg a1 0#5 (by decide) (by decide) (by rw [ha]; exact hfm.rdU (m - 1) (by omega)), ha] at this
     simpa only [a2, a1, v1, uV, State.advancePC, setD, pc_add_eq] using this
   have ta2 : HwS a2 a3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i2
-    have := hwStep_of_fetch (s := a2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := a2) hrun (fetchMem_of_instrAt hload bd.i2) (by intro h; cases h)
     rw [exec_fcmp_zero64 a2 0#5] at this
     have hv0 : a2.readVReg64 0#5 = uV := by simp only [State.readVReg64, State.readVReg128, a2, v1, vread64_write_eq]
     rw [hv0] at this; simpa only [a3, a2, psU, f1, State.advancePC, State.setPState, State.orFpsr, pc_add_eq] using this
   have hSa3 : Core.Steps HwS (InD DR) s a3 :=
     .step ⟨hpc ▸ hD0, hrun⟩ ta0 (.step ⟨hD 1 (by omega), hrun⟩ ta1 (.step ⟨hD 2 (by omega), hrun⟩ ta2 (.refl _)))
-  obtain ⟨_, hfI3, hdI3⟩ := Option.bind_eq_some_iff.mp bd.i3
   cases huZ : psU.z
   · have hne : ConditionHolds .NE psU = true := by simp [ConditionHolds, huZ]
     let aFb : State := { a3 with pc := 0x1f00e8c#64 }
-    have ta3 : HwS a3 aFb := hwStep_bCond_to (s := a3) hrun (fetchMem_of_loaded hload hfI3 hdI3) hne (by show (pc + 12#64) + (0x1f00e8c#64 - (pc + 12#64)) = 0x1f00e8c#64; exact add_sub_cancel_bv _ _)
+    have ta3 : HwS a3 aFb := hwStep_bCond_to (s := a3) hrun (fetchMem_of_instrAt hload bd.i3) hne (by show (pc + 12#64) + (0x1f00e8c#64 - (pc + 12#64)) = 0x1f00e8c#64; exact add_sub_cancel_bv _ _)
     exact ⟨aFb, Core.Steps.trans hSa3 (.step ⟨hD 3 (by omega), hrun⟩ ta3 (.refl _)), hrun, rfl, rfl,
       fun j h1 _ => by simp [aFb, a3, r1, read_write_ne _ h1],
       fun v hv => by simp [State.readVReg64, State.readVReg128, aFb, a3, v1, vread64_write_ne _ hv], .inl rfl⟩
   · have hne : ConditionHolds .NE psU = false := by simp [ConditionHolds, huZ]
     let a4 : State := { s with pc := pc + 16#64, regs := r1, vregs := v1, pstate := psU, fpsr := f1 }
-    have ta3 : HwS a3 a4 := hwStep_bCond_fall (s := a3) hrun (fetchMem_of_loaded hload hfI3 hdI3) hne (pc_add_eq pc 12 4)
+    have ta3 : HwS a3 a4 := hwStep_bCond_fall (s := a3) hrun (fetchMem_of_instrAt hload bd.i3) hne (pc_add_eq pc 12 4)
     -- Sub-block B: check lower[m] == 0 (3 steps: ldr, fcmp, b.ne)
     let lV := s.mem.read64 (p.l + off8 m)
     let psL := evalFpCmp64 false lV 0#64
@@ -3557,41 +3442,37 @@ private theorem steps_direct_bnd_check {Z : Word → Prop} {x22 x23 : Word} {p :
     let b1 : State := { s with pc := pc + 20#64, regs := r1, vregs := v2, pstate := psU, fpsr := f1 }
     let b2 : State := { s with pc := pc + 24#64, regs := r1, vregs := v2, pstate := psL, fpsr := f2 }
     have tb0 : HwS a4 b1 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i4
       have ha : a4.regs.read 25#5 + a4.regs.read offReg = p.l + off8 m := by
         simp [a4, r1, read_write_ne _ (by decide : (25#5 : BitVec 5) ≠ 1#5), read_write_ne _ hoffNe1, h25, hoff]
-      have := hwStep_of_fetch (s := a4) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := a4) hrun (fetchMem_of_instrAt hload bd.i4) (by intro h; cases h)
       rw [exec_ldr_d_reg a4 0#5 (by decide) hoffNe31 (by rw [ha]; exact hfm.rdL m hmN), ha] at this
       simpa only [b1, a4, a3, v2, lV, State.advancePC, setD, pc_add_eq] using this
     have tb1 : HwS b1 b2 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i5
-      have := hwStep_of_fetch (s := b1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := b1) hrun (fetchMem_of_instrAt hload bd.i5) (by intro h; cases h)
       rw [exec_fcmp_zero64 b1 0#5] at this
       have hv0 : b1.readVReg64 0#5 = lV := by simp only [State.readVReg64, State.readVReg128, b1, v2, vread64_write_eq]
       rw [hv0] at this; simpa only [b2, b1, a4, a3, psL, f2, State.advancePC, State.setPState, State.orFpsr, pc_add_eq] using this
     have hSb2 : Core.Steps HwS (InD DR) s b2 :=
       Core.Steps.trans hSa3 (.step ⟨hD 3 (by omega), hrun⟩ ta3
         (.step ⟨hD 4 (by omega), hrun⟩ tb0 (.step ⟨hD 5 (by omega), hrun⟩ tb1 (.refl _))))
-    obtain ⟨_, hfI6, hdI6⟩ := Option.bind_eq_some_iff.mp bd.i6
     cases hlZ : psL.z
     · have hneL : ConditionHolds .NE psL = true := by simp [ConditionHolds, hlZ]
       let bFb : State := { b2 with pc := 0x1f00e8c#64 }
-      have tb2 : HwS b2 bFb := hwStep_bCond_to (s := b2) hrun (fetchMem_of_loaded hload hfI6 hdI6) hneL (by show (pc + 24#64) + (0x1f00e8c#64 - (pc + 24#64)) = 0x1f00e8c#64; exact add_sub_cancel_bv _ _)
+      have tb2 : HwS b2 bFb := hwStep_bCond_to (s := b2) hrun (fetchMem_of_instrAt hload bd.i6) hneL (by show (pc + 24#64) + (0x1f00e8c#64 - (pc + 24#64)) = 0x1f00e8c#64; exact add_sub_cancel_bv _ _)
       exact ⟨bFb, Core.Steps.trans hSb2 (.step ⟨hD 6 (by omega), hrun⟩ tb2 (.refl _)), hrun, rfl, rfl,
         fun j h1 _ => by simp [bFb, b2, r1, read_write_ne _ h1],
         fun v hv => by simp [State.readVReg64, State.readVReg128, bFb, b2, v2, v1, vread64_write_ne _ hv], .inl rfl⟩
     · have hneL : ConditionHolds .NE psL = false := by simp [ConditionHolds, hlZ]
       let b3 : State := { s with pc := pc + 28#64, regs := r1, vregs := v2, pstate := psL, fpsr := f2 }
-      have tb2 : HwS b2 b3 := hwStep_bCond_fall (s := b2) hrun (fetchMem_of_loaded hload hfI6 hdI6) hneL (pc_add_eq pc 24 4)
+      have tb2 : HwS b2 b3 := hwStep_bCond_fall (s := b2) hrun (fetchMem_of_instrAt hload bd.i6) hneL (pc_add_eq pc 24 4)
       -- Sub-block C: ldr d0, [x26, offReg] + finite + notNegZero
       let dV := s.mem.read64 (p.d + off8 m)
       let v3 := v2.write 0#5 (dV.zeroExtend 128)
       let c1 : State := { s with pc := pc + 32#64, regs := r1, vregs := v3, pstate := psL, fpsr := f2 }
       have tc0 : HwS b3 c1 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i7
         have ha : b3.regs.read 26#5 + b3.regs.read offReg = p.d + off8 m := by
           simp [b3, r1, read_write_ne _ (by decide : (26#5 : BitVec 5) ≠ 1#5), read_write_ne _ hoffNe1, h26, hoff]
-        have := hwStep_of_fetch (s := b3) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := b3) hrun (fetchMem_of_instrAt hload bd.i7) (by intro h; cases h)
         rw [exec_ldr_d_reg b3 0#5 (by decide) hoffNe31 (by rw [ha]; exact hfm.rdD m hmN), ha] at this
         simpa only [c1, b3, v3, dV, State.advancePC, setD, pc_add_eq] using this
       have hSc1 := Core.Steps.trans hSb2 (.step ⟨hD 6 (by omega), hrun⟩ tb2 (.step ⟨hD 7 (by omega), hrun⟩ tc0 (.refl _)))
@@ -3631,11 +3512,10 @@ private theorem steps_direct_bnd_check {Z : Word → Prop} {x22 x23 : Word} {p :
           let v4 := v3.write 0#5 (rV.zeroExtend 128)
           let d1 : State := { s with pc := pc + 64#64, regs := r3, vregs := v4, pstate := ps1, fpsr := f2 }
           have td0 : HwS c3 d1 := by
-            obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp bd.i15
             have hpc3 : c3.pc = pc + 60#64 := pc_add_eq pc 48 12
             have ha : c3.regs.read 9#5 + c3.regs.read offReg = p.r + off8 m := by
               simp [c3, r3, r2, r1, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 2#5), read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 1#5), read_write_ne _ hoffNe2, read_write_ne _ hoffNe1, h9, hoff]
-            have := hwStep_of_fetch (s := c3) hrun (fetchMem_of_loaded hload (hpc3 ▸ hf) hd) (by intro h; cases h)
+            have := hwStep_of_fetch (s := c3) hrun (fetchMem_of_instrAt_pc hload bd.i15 hpc3) (by intro h; cases h)
             rw [exec_ldr_d_reg c3 0#5 (by decide) hoffNe31 (by rw [ha]; exact hfm.rdR m hmN), ha] at this
             simpa only [d1, c3, v4, rV, hpc3, State.advancePC, setD, pc_add_eq] using this
           have hSd1 := Core.Steps.trans hSc3 (.step ⟨by rw [show c3.pc = pc + 60#64 from pc_add_eq pc 48 12]; exact hD 15 (by omega), hrun⟩ td0 (.refl _))
@@ -3734,8 +3614,7 @@ private theorem nc_direct_entry_checks {s : State}
   let ps8 := (AddWithCarry64 x24 (~~~8#64) true).2
   let s1 : State := { s with pc := 0x1f00924#64, pstate := ps8 }
   have t0 : HwS s s1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hd920
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hd920 hpc) (by intro h; cases h)
     rw [exec_cmp_imm64 s (by decide) 8#12, show (8#12 : BitVec 12).zeroExtend 64 = 8#64 by decide] at this
     simpa only [s1, ps8, x24, hpc, State.advancePC, State.setPState, show (0x1f00920#64 : Word) + 4#64 = 0x1f00924#64 by decide] using this
   have hcc8 : ConditionHolds .CC ps8 = decide (x24.toNat < 8) := by
@@ -3749,8 +3628,7 @@ private theorem nc_direct_entry_checks {s : State}
     let psT := { n := (x24 &&& 3#64).msb, z := (x24 &&& 3#64) == 0#64, c := false, v := false : PState }
     let s3 : State := { s with pc := 0x1f0092c#64, pstate := psT }
     have t2 : HwS s2 s3 := by
-      obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hd928
-      have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+      have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hload hd928) (by intro h; cases h)
       rw [exec_tst_imm64 s2 (by decide) 3#64] at this
       simpa only [s3, s2, s1, psT, x24, State.advancePC, State.setPState, show (0x1f00928#64 : Word) + 4#64 = 0x1f0092c#64 by decide] using this
     obtain ⟨_, hf92c, hd92c'⟩ := Option.bind_eq_some_iff.mp hd92c
@@ -3762,8 +3640,7 @@ private theorem nc_direct_entry_checks {s : State}
       -- 930: lsr x0, x24, #32
       let s5 : State := { s3 with pc := 0x1f00934#64, regs := s.regs.write 0#5 (x24 >>> 32) }
       have t4 : HwS s4 s5 := by
-        obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hd930
-        have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+        have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hload hd930) (by intro h; cases h)
         rw [exec_lsr32_64 s4 (by decide) (by decide)] at this
         simpa only [s5, s4, s3, x24, State.advancePC, setR, show (0x1f00930#64 : Word) + 4#64 = 0x1f00934#64 by decide] using this
       obtain ⟨_, hf934, hd934'⟩ := Option.bind_eq_some_iff.mp hd934
@@ -3870,21 +3747,18 @@ private theorem nc_direct_ptrs_and_guards {s : State} {n : Nat}
   let s2 : State := { s with pc := 0x1f00950#64, regs := r2 }
   let s3 : State := { s with pc := 0x1f00954#64, regs := r3 }
   have t0 : HwS s s1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hd948
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hd948 hpc) (by intro h; cases h)
     rw [exec_ldr64_off s (by decide) (by decide) 0#64 (by simpa [BitVec.add_zero] using hcrR), BitVec.add_zero] at this
     simpa only [s1, r1, pR, hpc, State.advancePC, setR, show (0x1f00948#64 : Word) + 4#64 = 0x1f0094c#64 by decide] using this
   have t1 : HwS s1 s2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hd94c
     have h22 : s1.regs.read 22#5 = s.regs.read 22#5 := by simp [s1, r1, read_write_ne _ (by decide : (22#5 : BitVec 5) ≠ 9#5)]
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hload hd94c) (by intro h; cases h)
     rw [exec_ldr64_off s1 (by decide) (by decide) 64#64 (by rw [h22]; exact hcrT), h22] at this
     simpa only [s2, s1, r2, pT, State.advancePC, setR, show (0x1f0094c#64 : Word) + 4#64 = 0x1f00950#64 by decide] using this
   have t2 : HwS s2 s3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hd950
     have h24' : s2.regs.read 24#5 = BitVec.ofNat 64 n := by
       simp [s2, r2, r1, read_write_ne _ (by decide : (24#5 : BitVec 5) ≠ 8#5), read_write_ne _ (by decide : (24#5 : BitVec 5) ≠ 9#5), h24]
-    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hload hd950) (by intro h; cases h)
     rw [exec_lsl3_64 s2 (by decide) (by decide), h24', ofNat_shl3 n (by omega)] at this
     simpa only [s3, s2, r3, State.advancePC, setR, show (0x1f00950#64 : Word) + 4#64 = 0x1f00954#64 by decide] using this
   have hS3 : Core.Steps HwS (InD DR) s s3 :=
@@ -3960,26 +3834,22 @@ private theorem nc_direct_offs_and_bnds {Z : Word → Prop} {x22 x23 : Word} {p 
   let s3 : State := { s with pc := 0x1f00a80#64, regs := r3 }
   let s4 : State := { s with pc := 0x1f00a84#64, regs := r4 }
   have t0 : HwS s s1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hda74
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hda74 hpc) (by intro h; cases h)
     rw [exec_lsr2_64 s (by decide) (by decide), h24, lsr2_eq_div4 (4 * q) hq32, show 4 * q / 4 = q by omega] at this
     simpa only [s1, r1, hpc, State.advancePC, setR, show (0x1f00a74#64 : Word) + 4#64 = 0x1f00a78#64 by decide] using this
   have t1 : HwS s1 s2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hda78
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hload hda78) (by intro h; cases h)
     rw [exec_lsl3_64 s1 (by decide) (by decide), show s1.regs.read 10#5 = BitVec.ofNat 64 q by simp [s1, r1], ofNat_shl3 q (by omega)] at this
     simpa only [s2, s1, r2, off8, State.advancePC, setR, show (0x1f00a78#64 : Word) + 4#64 = 0x1f00a7c#64 by decide] using this
   have t2 : HwS s2 s3 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hda7c
     have h10 : s2.regs.read 10#5 = BitVec.ofNat 64 q := by simp [s2, r2, r1, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 11#5)]
-    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hload hda7c) (by intro h; cases h)
     rw [exec_lsl4_64 s2 (by decide) (by decide), h10, lsl4_eq_off8_2q q (by omega)] at this
     simpa only [s3, s2, r3, State.advancePC, setR, show (0x1f00a7c#64 : Word) + 4#64 = 0x1f00a80#64 by decide] using this
   have t3 : HwS s3 s4 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hda80
     have h12 : s3.regs.read 12#5 = off8 (2 * q) := by simp [s3, r3]
     have h11 : s3.regs.read 11#5 = off8 q := by simp [s3, r3, r2, read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 12#5)]
-    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_instrAt hload hda80) (by intro h; cases h)
     rw [exec_add_shift s3 (d := 13#5) (n := 12#5) (m := 11#5) (by decide) (by decide) (by decide) 0, h12, h11, show off8 q <<< (0 % 64) = off8 q by simp, add_off8_2q_q q] at this
     simpa only [s4, s3, r4, State.advancePC, setR, show (0x1f00a80#64 : Word) + 4#64 = 0x1f00a84#64 by decide] using this
   have hS4 : Core.Steps HwS (InD DR) s s4 :=
@@ -4061,8 +3931,7 @@ private theorem step_ldrD_reg {s : State} {pc next : Word} {t n m : BitVec 5} {a
     (hdec : (solveDirectOptCode.fetch pc).bind Arm64.decode = some (.ldrSimd .D64 t (.RegOffset (.gpr n) (.gpr m) .UXTX 0)))
     (haddr : s.regs.read n + s.regs.read m = addr) (hcr : s.mem.canRead addr 8 = true) (hval : s.mem.read64 addr = val) :
     Core.Steps HwS (InD DR) s { s with pc := next, vregs := s.vregs.write t (val.zeroExtend 128) } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_ldr_d_reg s t hn hm (haddr.symm ▸ hcr), haddr, hval] at hst
   have heq : (setD s t val).advancePC = { s with pc := next, vregs := s.vregs.write t (val.zeroExtend 128) } := by
     simp only [State.advancePC, hpc, hnext]
@@ -4075,8 +3944,7 @@ private theorem step_ldrD_off0 {s : State} {pc next : Word} {t n : BitVec 5} {ad
     (hdec : (solveDirectOptCode.fetch pc).bind Arm64.decode = some (.ldrSimd .D64 t (.Offset (.gpr n) 0#64)))
     (haddr : s.regs.read n = addr) (hcr : s.mem.canRead addr 8 = true) (hval : s.mem.read64 addr = val) :
     Core.Steps HwS (InD DR) s { s with pc := next, vregs := s.vregs.write t (val.zeroExtend 128) } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_ldr_d_off s t hn 0#64 (by simpa [BitVec.add_zero, haddr] using hcr), BitVec.add_zero, haddr, hval] at hst
   have heq : (setD s t val).advancePC = { s with pc := next, vregs := s.vregs.write t (val.zeroExtend 128) } := by
     simp only [State.advancePC, hpc, hnext]
@@ -4089,8 +3957,7 @@ private theorem step_strD_reg {s : State} {pc next : Word} {t n m : BitVec 5} {a
     (hdec : (solveDirectOptCode.fetch pc).bind Arm64.decode = some (.strSimd .D64 t (.RegOffset (.gpr n) (.gpr m) .UXTX 0)))
     (haddr : s.regs.read n + s.regs.read m = addr) (hcw : s.mem.canWrite addr 8 = true) (hval : s.readVReg64 t = val) :
     Core.Steps HwS (InD DR) s { s with pc := next, mem := s.mem.write64 addr val } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_str_d_reg s t hn hm (haddr.symm ▸ hcw), haddr, hval] at hst
   have heq : (s.setMem (s.mem.write64 addr val)).advancePC = { s with pc := next, mem := s.mem.write64 addr val } := by
     simp only [State.advancePC, State.setMem, hpc, hnext]
@@ -4103,8 +3970,7 @@ private theorem step_strD_off0 {s : State} {pc next : Word} {t n : BitVec 5} {ad
     (hdec : (solveDirectOptCode.fetch pc).bind Arm64.decode = some (.strSimd .D64 t (.Offset (.gpr n) 0#64)))
     (haddr : s.regs.read n = addr) (hcw : s.mem.canWrite addr 8 = true) (hval : s.readVReg64 t = val) :
     Core.Steps HwS (InD DR) s { s with pc := next, mem := s.mem.write64 addr val } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_str_d_off s t hn 0#64 (by simpa [BitVec.add_zero, haddr] using hcw), BitVec.add_zero, haddr, hval] at hst
   have heq : (s.setMem (s.mem.write64 addr val)).advancePC = { s with pc := next, mem := s.mem.write64 addr val } := by
     simp only [State.advancePC, State.setMem, hpc, hnext]
@@ -4117,8 +3983,7 @@ private theorem step_fmul64 {s : State} {pc next : Word} {d n m : BitVec 5} {vn 
     (hdec : (solveDirectOptCode.fetch pc).bind Arm64.decode = some (.fpDataProc2 1#2 m 0#4 n d))
     (hvn : s.readVReg64 n = vn) (hvm : s.readVReg64 m = vm) (hres : fpMul64 vn vm = res) :
     ∃ f', Core.Steps HwS (InD DR) s { s with pc := next, vregs := s.vregs.write d (res.zeroExtend 128), fpsr := f' } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_fmul64, hvn, hvm, hres] at hst
   refine ⟨s.fpsr ||| evalFp2OpFlags64 0#4 vn vm, .step ⟨hpc ▸ hD, hrun⟩ ?_ (.refl _)⟩
   simpa only [State.advancePC, State.orFpsr, setD, hpc, hnext] using hst
@@ -4129,8 +3994,7 @@ private theorem step_fdiv64 {s : State} {pc next : Word} {d n m : BitVec 5} {vn 
     (hdec : (solveDirectOptCode.fetch pc).bind Arm64.decode = some (.fpDataProc2 1#2 m 1#4 n d))
     (hvn : s.readVReg64 n = vn) (hvm : s.readVReg64 m = vm) (hres : fpDiv64 vn vm = res) :
     ∃ f', Core.Steps HwS (InD DR) s { s with pc := next, vregs := s.vregs.write d (res.zeroExtend 128), fpsr := f' } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_fdiv64, hvn, hvm, hres] at hst
   refine ⟨s.fpsr ||| evalFp2OpFlags64 1#4 vn vm, .step ⟨hpc ▸ hD, hrun⟩ ?_ (.refl _)⟩
   simpa only [State.advancePC, State.orFpsr, setD, hpc, hnext] using hst
@@ -4142,8 +4006,7 @@ private theorem step_fmadd64 {s : State} {pc next : Word} {d n m a : BitVec 5} {
     (hvn : s.readVReg64 n = vn) (hvm : s.readVReg64 m = vm) (hva : s.readVReg64 a = va)
     (hres : (fp3Op fpFormat64 false false vn vm va).1 = res) :
     ∃ f', Core.Steps HwS (InD DR) s { s with pc := next, vregs := s.vregs.write d (res.zeroExtend 128), fpsr := f' } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_fmadd64, hvn, hvm, hva, fpFma64_eq_fp3Op, hres] at hst
   refine ⟨s.fpsr ||| evalFp3OpFlags64 false false vn vm va, .step ⟨hpc ▸ hD, hrun⟩ ?_ (.refl _)⟩
   simpa only [State.advancePC, State.orFpsr, setD, hpc, hnext] using hst
@@ -4155,8 +4018,7 @@ private theorem step_fmsub64 {s : State} {pc next : Word} {d n m a : BitVec 5} {
     (hvn : s.readVReg64 n = vn) (hvm : s.readVReg64 m = vm) (hva : s.readVReg64 a = va)
     (hres : (fp3Op fpFormat64 false true vn vm va).1 = res) :
     ∃ f', Core.Steps HwS (InD DR) s { s with pc := next, vregs := s.vregs.write d (res.zeroExtend 128), fpsr := f' } := by
-  obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp hdec
-  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+  have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hdec hpc) (by intro h; cases h)
   rw [exec_fmsub64, hvn, hvm, hva] at hst
   have hres' : (fp3Op fpFormat64 false true vn vm va).1 = res := hres
   rw [hres'] at hst
@@ -4172,23 +4034,21 @@ private theorem step_fcmp_beq_fb {s : State} {pc next : Word} {n : BitVec 5} {vn
     (hvn : s.readVReg64 n = vn) :
     ∃ ps' f', Core.Steps HwS (InD DR) s
       { s with pc := if (evalFpCmp64 false vn 0#64).z then 0x1f00e8c#64 else next, pstate := ps', fpsr := f' } := by
-  obtain ⟨_, hf0, hdec0⟩ := Option.bind_eq_some_iff.mp hd0
-  obtain ⟨_, hf1, hdec1⟩ := Option.bind_eq_some_iff.mp hd1
   let ps1 := evalFpCmp64 false vn 0#64
   let f1 := s.fpsr ||| evalFpCmpFlags64 false vn 0#64
   let s1 : State := { s with pc := pc + 4#64, pstate := ps1, fpsr := f1 }
   have t0 : HwS s s1 := by
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf0) hdec0) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload hd0 hpc) (by intro h; cases h)
     rw [exec_fcmp_zero64, hvn] at this
     simpa only [s1, ps1, f1, hpc, State.advancePC, State.setPState, State.orFpsr] using this
   cases hz : ps1.z
   · have hcf : ConditionHolds .EQ ps1 = false := by simp [ConditionHolds, hz]
     let s2 : State := { s with pc := next, pstate := ps1, fpsr := f1 }
-    have t1 : HwS s1 s2 := hwStep_bCond_fall (s := s1) hrun (fetchMem_of_loaded hload hf1 hdec1) hcf (by rw [← hnext, BitVec.add_assoc]; congr 1)
+    have t1 : HwS s1 s2 := hwStep_bCond_fall (s := s1) hrun (fetchMem_of_instrAt hload hd1) hcf (by rw [← hnext, BitVec.add_assoc]; congr 1)
     exact ⟨ps1, f1, by simp only [ps1] at hz; simp only [Bool.false_eq_true, ↓reduceIte]; exact .step ⟨hpc ▸ hD0, hrun⟩ t0 (.step ⟨hD1, hrun⟩ t1 (.refl _))⟩
   · have hct : ConditionHolds .EQ ps1 = true := by simp [ConditionHolds, hz]
     let s2 : State := { s with pc := 0x1f00e8c#64, pstate := ps1, fpsr := f1 }
-    have t1 : HwS s1 s2 := hwStep_bCond_to (s := s1) hrun (fetchMem_of_loaded hload hf1 hdec1) hct (add_sub_cancel_bv _ _)
+    have t1 : HwS s1 s2 := hwStep_bCond_to (s := s1) hrun (fetchMem_of_instrAt hload hd1) hct (add_sub_cancel_bv _ _)
     exact ⟨ps1, f1, by simp only [ps1] at hz; simp only [↓reduceIte]; exact .step ⟨hpc ▸ hD0, hrun⟩ t0 (.step ⟨hD1, hrun⟩ t1 (.refl _))⟩
 
 /-- `0x1f00bc0..0x1f00be0` OR `0x1f00cc4..0x1f00ce4`: 4× zero-pivot check (`d16, d17, d18, d19`). -/
@@ -4279,15 +4139,13 @@ private theorem opt_init_p1 {Z : Word → Prop} {x22 x23 : Word} {p : DirectPtrs
   let v0 := s.vregs.write 0#5 (one64.zeroExtend 128)
   let s1 : State := { s with pc := 0x1f00b9c#64, vregs := v0 }
   have t0 : Core.Steps HwS (InD DR) s s1 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i0
-    have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hload (hpc ▸ hf) hd) (by intro h; cases h)
+    have hst := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hload i0 hpc) (by intro h; cases h)
     rw [exec_fmov_one64] at hst
     exact .step ⟨memDR_of 0x1f00b98#64 hpc (by decide), hrun⟩ (by simpa only [s1, v0, one64, hpc, State.advancePC, setD, show (0x1f00b98#64 : Word) + 4#64 = 0x1f00b9c#64 by decide] using hst) (.refl _)
   let v1 := v0.write 2#5 (negA.zeroExtend 128)
   let s2 : State := { s with pc := 0x1f00ba0#64, vregs := v1 }
   have t1 : Core.Steps HwS (InD DR) s1 s2 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i1
-    have hst := hwStep_of_fetch (s := s1) hrun (fetchMem_of_loaded hload hf hd) (by intro h; cases h)
+    have hst := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hload i1) (by intro h; cases h)
     have h9 : s1.readVReg64 9#5 = a := by simp only [State.readVReg64, State.readVReg128, s1, v0, vread64_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 0#5)]; exact ha
     rw [exec_fneg64, h9] at hst
     exact .step ⟨memDR_of 0x1f00b9c#64 rfl (by decide), hrun⟩ (by simpa only [s2, s1, v1, negA, State.advancePC, setD, show (0x1f00b9c#64 : Word) + 4#64 = 0x1f00ba0#64 by decide] using hst) (.refl _)
@@ -4484,28 +4342,23 @@ private theorem opt_init_p3b {Z : Word → Prop} {x22 x23 : Word} {p : DirectPtr
   let s8 : State := { s with pc := 0x1f00c30#64, mem := m4, regs := r3 }
   let s9 : State := { s with pc := 0x1f00c34#64, mem := m4, regs := r4 }
   have t4 : HwS s4 s5 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i4
-    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_loaded hload4 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hload4 i4) (by intro h; cases h)
     rw [exec_movz64_reg s4 (by decide)] at this
     simpa only [s5, s4, r0, off8, State.advancePC, setR, show (0x1f00c20#64 : Word) + 4#64 = 0x1f00c24#64 by decide] using this
   have t5 : HwS s5 s6 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i5
-    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_loaded hload4 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_instrAt hload4 i5) (by intro h; cases h)
     rw [exec_mov64 s5 (by decide) (by decide), show s5.regs.read 11#5 = off8 q by simp [s5, r0, read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 0#5), h11]] at this
     simpa only [s6, s5, r1, State.advancePC, setR, show (0x1f00c24#64 : Word) + 4#64 = 0x1f00c28#64 by decide] using this
   have t6 : HwS s6 s7 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i6
-    have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_loaded hload4 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_instrAt hload4 i6) (by intro h; cases h)
     rw [exec_mov64 s6 (by decide) (by decide), show s6.regs.read 12#5 = off8 (2 * q) by simp [s6, r1, r0, read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 1#5), read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 0#5), h12]] at this
     simpa only [s7, s6, r2, State.advancePC, setR, show (0x1f00c28#64 : Word) + 4#64 = 0x1f00c2c#64 by decide] using this
   have t7 : HwS s7 s8 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i7
-    have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_loaded hload4 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_instrAt hload4 i7) (by intro h; cases h)
     rw [exec_mov64 s7 (by decide) (by decide), show s7.regs.read 13#5 = off8 (3 * q) by simp [s7, r2, r1, r0, read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 2#5), read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 1#5), read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 0#5), h13]] at this
     simpa only [s8, s7, r3, State.advancePC, setR, show (0x1f00c2c#64 : Word) + 4#64 = 0x1f00c30#64 by decide] using this
   have t8 : HwS s8 s9 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i8
-    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_loaded hload4 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_instrAt hload4 i8) (by intro h; cases h)
     rw [exec_sub_imm64 s8 (by decide) (by decide) 8#12, show (8#12 : BitVec 12).zeroExtend 64 = 8#64 by decide,
       show s8.regs.read 11#5 = off8 q by simp [s8, r3, r2, r1, r0, read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 3#5), read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 2#5), read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 1#5), read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 0#5), h11],
       off8_sub8 (show 1 ≤ q by omega)] at this
@@ -5038,26 +4891,24 @@ private theorem opt_fwd_p3b {Z : Word → Prop} {x22 x23 : Word} {p : DirectPtrs
   let psCmp := (AddWithCarry64 (off8 (k + 1)) (~~~(off8 (q - 1))) true).2
   let s9 : State := { s with pc := 0x1f00d48#64, mem := m4, vregs := v3, pstate := psCmp, fpsr := f3 }
   have t8 : HwS s8 s9 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp i8
-    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_loaded hload4 hf hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_instrAt hload4 i8) (by intro h; cases h)
     rw [exec_cmp_reg s8 (by decide) (by decide), show s8.regs.read 0#5 = off8 (k + 1) from h0, show s8.regs.read 14#5 = off8 (q - 1) from h14] at this
     simpa only [s9, s8, psCmp, State.advancePC, State.setPState, show (0x1f00d44#64 : Word) + 4#64 = 0x1f00d48#64 by decide] using this
   have hcc : ConditionHolds .CC psCmp = decide (k + 1 < q - 1) := by
     rw [condCC_sub_eq]; simp [BitVec.lt_def, off8, BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt (by omega : 8 * (k + 1) < 2 ^ 64), Nat.mod_eq_of_lt (by omega : 8 * (q - 1) < 2 ^ 64)]
-  obtain ⟨_, hf9, hd9⟩ := Option.bind_eq_some_iff.mp i9
   have hS8 := Core.Steps.trans t0 (Core.Steps.trans t1 (Core.Steps.trans t2 (Core.Steps.trans t3 (Core.Steps.trans t4 (Core.Steps.trans t5 (Core.Steps.trans t6 t7))))))
   by_cases hlt : k + 1 < q - 1
   · have hccT : ConditionHolds .CC psCmp = true := by rw [hcc]; simp [hlt]
     let s10 : State := { s with pc := 0x1f00c34#64, mem := m4, vregs := v3, pstate := psCmp, fpsr := f3 }
-    have t9 : HwS s9 s10 := hwStep_bCond_to (s := s9) hrun (fetchMem_of_loaded hload4 hf9 hd9) hccT (by show (0x1f00d48#64 : Word) + (0x1f00c34#64 - 0x1f00d48#64) = 0x1f00c34#64; exact add_sub_cancel_bv _ _)
+    have t9 : HwS s9 s10 := hwStep_bCond_to (s := s9) hrun (fetchMem_of_instrAt hload4 i9) hccT (by show (0x1f00d48#64 : Word) + (0x1f00c34#64 - 0x1f00d48#64) = 0x1f00c34#64; exact add_sub_cancel_bv _ _)
     exact ⟨s10, Core.Steps.trans hS8 (.step ⟨memDR_opt' 0x1f00d44#64, hrun⟩ t8 (.step ⟨memDR_opt' 0x1f00d48#64, hrun⟩ t9 (.refl _))),
       by simp [s10, hlt], hrun, rfl, rfl, rfl,
       fun v h20' h21' h22' h23' => by simp only [State.readVReg64, State.readVReg128, s10, v3, v2, v1, v0, vread64_write_ne _ h23', vread64_write_ne _ h22', vread64_write_ne _ h21', vread64_write_ne _ h20'],
       hv20, hv21, hv22, hv23⟩
   · have hccF : ConditionHolds .CC psCmp = false := by rw [hcc]; simp [hlt]
     let s10 : State := { s with pc := 0x1f00d4c#64, mem := m4, vregs := v3, pstate := psCmp, fpsr := f3 }
-    have t9 : HwS s9 s10 := hwStep_bCond_fall (s := s9) hrun (fetchMem_of_loaded hload4 hf9 hd9) hccF (by show (0x1f00d48#64 : Word) + 4#64 = 0x1f00d4c#64; decide)
+    have t9 : HwS s9 s10 := hwStep_bCond_fall (s := s9) hrun (fetchMem_of_instrAt hload4 i9) hccF (by show (0x1f00d48#64 : Word) + 4#64 = 0x1f00d4c#64; decide)
     exact ⟨s10, Core.Steps.trans hS8 (.step ⟨memDR_opt' 0x1f00d44#64, hrun⟩ t8 (.step ⟨memDR_opt' 0x1f00d48#64, hrun⟩ t9 (.refl _))),
       by simp [s10, hlt], hrun, rfl, rfl, rfl,
       fun v h20' h21' h22' h23' => by simp only [State.readVReg64, State.readVReg128, s10, v3, v2, v1, v0, vread64_write_ne _ h23', vread64_write_ne _ h22', vread64_write_ne _ h21', vread64_write_ne _ h20'],
@@ -6417,13 +6268,11 @@ private theorem opt_post_bwd_and_exit {s : State} {v1 v2 v3 : Word}
   let s4 : State := { s3 with pc := 0x1f00e88#64, regs := s3.regs.write 20#5 (s.regs.read 19#5) }
   let s5 : State := { s4 with pc := 0xa3bd74#64 }
   have t4 : HwS s3 s4 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp ie84
-    have := hwStep_of_fetch (s := s3) hr3 (fetchMem_of_loaded (hm13 ▸ hload) (pc3 ▸ hf) hd) (by intro h; cases h)
+    have := hwStep_of_fetch (s := s3) hr3 (fetchMem_of_instrAt_pc (hm13 ▸ hload) ie84 pc3) (by intro h; cases h)
     rw [exec_mov64 s3 (by decide) (by decide), hk13 19#5 (by decide)] at this
     simpa only [s4, pc3, State.advancePC, setR, show (0x1f00e84#64 : Word) + 4#64 = 0x1f00e88#64 by decide] using this
   have t5 : HwS s4 s5 := by
-    obtain ⟨_, hf, hd⟩ := Option.bind_eq_some_iff.mp ie88
-    exact hwStep_b_to (s := s4) hr3 (fetchMem_of_loaded (hm13 ▸ hload) hf hd)
+    exact hwStep_b_to (s := s4) hr3 (fetchMem_of_instrAt (hm13 ▸ hload) ie88)
   exact ⟨s5, Core.Steps.trans h13 (.step ⟨memDR_of 0x1f00e84#64 pc3 (by decide), hr3⟩ t4 (.step ⟨memDR_of 0x1f00e88#64 rfl (by decide), hr3⟩ t5 (.refl _))),
     hr3, hm13, hsp13, hv13,
     fun j h4 h20 => by simp [s5, s4, read_write_ne _ h20, hk13 j h4],
@@ -6527,8 +6376,7 @@ theorem thomasDirect_match_run {Z : Word → Prop} (l r f : State) (he : EntryRe
   have hinL0 : InD DL l := ⟨memDL_of 0xa3bc84#64 he.pcL (by decide), he.liveL⟩
   obtain ⟨l1, stL0, runL1⟩ := run_step_of_inD runL hinL0
   have hliveL1 : l1.status = .Running := run_next_running runL1 hfRun
-  obtain ⟨_, hfL0, hdL0⟩ := Option.bind_eq_some_iff.mp hfe5cL
-  have hl1Eq := hwStep_inv_fetch (fetchMem_of_loaded he.loadL (he.pcL ▸ hfL0) hdL0) (by intro h; cases h) stL0
+  have hl1Eq := hwStep_inv_fetch (fetchMem_of_instrAt_pc he.loadL hfe5cL he.pcL) (by intro h; cases h) stL0
   have hcrD0 : l.mem.canRead (l.regs.read 26#5 + 0#64) 8 = true := canRead_of_ldrD_off_running (by decide) (hl1Eq ▸ hliveL1)
   rw [exec_ldr_d_off l 0#5 (by decide) 0#64 hcrD0, BitVec.add_zero] at hl1Eq
   have hpcL1 : l1.pc = 0xa3bc88#64 := by rw [hl1Eq]; simp only [State.advancePC, he.pcL]; decide

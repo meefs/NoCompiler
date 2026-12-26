@@ -1,3 +1,4 @@
+import NoCompiler.ISA.AArch64.Model.MemoryAgreement
 import NoCompiler.ISA.AArch64.Model.Machine
 import QuantLib.IEEE
 import Std.Tactic.BVDecide
@@ -128,9 +129,7 @@ theorem read8_write8_eq (m : Memory) (a : W) (v : BitVec 8) :
     (m.write8 a v).read8 a = v := by
   simp [Memory.read8, Memory.write8]
 
-theorem read8_write8_ne (m : Memory) {a b : W} (hne : b ≠ a) (v : BitVec 8) :
-    (m.write8 a v).read8 b = m.read8 b := by
-  simp [Memory.read8, Memory.write8, hne]
+open NoCompiler.ISA.AArch64 (read8_write8_ne)
 
 theorem write8_comm (m : Memory) {a b : W} (hne : a ≠ b) (v1 v2 : BitVec 8) :
     (m.write8 a v1).write8 b v2 = (m.write8 b v2).write8 a v1 := by

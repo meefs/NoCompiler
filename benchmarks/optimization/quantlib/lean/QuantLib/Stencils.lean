@@ -17,6 +17,9 @@ original Clang 15 `-O3` scalar loops for ALL grid sizes `n` and ALL memory state
 -/
 namespace QuantLib.Stencils
 
+-- These records need no generated SizeOf instances in the audited modules.
+set_option genSizeOf false
+
 open Arm64 QuantLib.IEEE QuantLib.Guards
 
 abbrev W := BitVec 64

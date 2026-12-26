@@ -5,7 +5,6 @@ on:
   pull_request:
     paths:
       - 'benchmarks/optimization/quantlib/**'
-      - 'lean/**'
       - '.github/workflows/quantlib.yaml'
       - '.github/actions/lean/**'
 
@@ -13,16 +12,52 @@ permissions:
   contents: read
 
 jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:24.04
+    timeout-minutes: 60
+    steps:
+      - name: Install the native toolchain and pinned Boost headers
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git cmake ninja-build clang-15 llvm-15 lld-15 g++-13 python3
+          mkdir -p /tmp/ql-work
+          cd /tmp/ql-work
+          apt-get download libboost1.83-dev=1.83.0-2.1ubuntu3.3
+          dpkg-deb -x libboost1.83-dev_*.deb boost-root
+      - uses: actions/checkout@v4
+      - name: Build both ELFs, run the tests and regenerate the proof inputs
+        working-directory: benchmarks/optimization/quantlib
+        run: |
+          ./build.sh
+          python3 bind.py /tmp/ql-work/install-orig/lib/libQuantLib.so.1.45.0 /tmp/ql-work/opt
+          git diff --exit-code -- lean/QuantLib/Code.lean lean/QuantLib/ContextCode.lean
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quantlib-images
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            /tmp/ql-work/install-orig/lib/libQuantLib.so.1.45.0
+            /tmp/ql-work/opt/libQuantLib.so.1.45.0
+
   proofs:
+    needs: native
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/lean
-      - name: Check the ELF region proofs and print axiom dependencies
+      - uses: actions/download-artifact@v4
+        with:
+          name: quantlib-images
+          path: /tmp/ql-work
+      - name: Check all region proofs and replay the image binding
         working-directory: lean
         run: |
-          set -eo pipefail
-          ../scripts/ci/lake.sh build QuantLib.All 2>&1 | tee quantlib.log
-          if grep -E 'warning: .*QuantLib/|sorryAx' quantlib.log; then exit 1; fi
-          if grep -REn '\b(sorry|admit|native_decide|axiom)\b' ../benchmarks/optimization/quantlib/lean/QuantLib; then exit 1; fi
+          ../scripts/ci/lake.sh build QuantLib.BoundRegions
+          lake env lean --run ../benchmarks/optimization/quantlib/check_elf.lean \
+            /tmp/ql-work/install-orig/lib/libQuantLib.so.1.45.0 /tmp/ql-work/opt/libQuantLib.so.1.45.0
+      - name: Audit the benchmark modules and public theorem dependencies
+        run: benchmarks/optimization/quantlib/audit.sh

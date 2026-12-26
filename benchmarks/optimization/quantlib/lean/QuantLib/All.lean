@@ -1,3 +1,6 @@
+import QuantLib.Functions
+import QuantLib.SobolFunction
+import QuantLib.CacheFunction
 import QuantLib.SobolEquiv
 import QuantLib.CacheEquiv
 import QuantLib.TbMultEquiv

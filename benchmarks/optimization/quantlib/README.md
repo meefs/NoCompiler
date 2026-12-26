@@ -48,7 +48,7 @@ They do not establish whole-library equivalence, loader correctness or pricing a
 | Region | Original entry | Observation and boundaries |
 | --- | --- | --- |
 | [Sobol trailing ones](lean/QuantLib/SobolEquiv.lean) | `0x9fe69c` | At `0x9fe7a4`, x9, all GPRs except x8/x10, memory, SP, vector registers, PSTATE and FPSR agree. |
-| [PathIndependentCache get](lean/QuantLib/CacheEquiv.lean) | `0xd2d598` | Fast return preserves x0, x18–x30 and SP, with the dead 560-byte frame excluded from memory comparison. Cold paths match at their transfer points. |
+| [PathIndependentCache get](lean/QuantLib/CacheEquiv.lean) | `0xd2d598` | Fast return preserves x0, x18–x30 and SP, excluding the 64 bytes of saved registers in `InFrame` and the code zone. Cold paths match at their transfer points. |
 | [TripleBand mult](lean/QuantLib/TbMultEquiv.lean) | `0xa3af70` | Loop exit, SP, x18–x30 and memory outside the excluded zone. |
 | [TripleBand apply](lean/QuantLib/TbApplyEquiv.lean) | `0xa3b4b0` | Normal exit excludes dead x26. Two null-pointer assertion transfers have separate exit observations. |
 | [NinePoint apply](lean/QuantLib/NpApplyEquiv.lean) | `0xa35b3c` | Exit, SP, memory and x0, x19, x22, x24–x27, x29 and x30. |
@@ -59,8 +59,7 @@ Sobol uses the AArch64 `Step` relation with the two code slices and `Perm.top`.
 The six hooks use [HwStep with noSyscalls](lean/QuantLib/Steps.lean) and
 `Code.LoadedA` hypotheses. The linked modules specify register, memory access,
 permission, separation and termination assumptions. `MemZ Z` compares bytes
-outside the excluded code zone Z. The caller must instantiate Z consistently
-with code placement and data accesses. The apply proofs require non-faulting
+outside the excluded code zone Z. The function theorems use `Binding.zone L` for Z. The apply proofs require non-faulting
 original exits. The Thomas proofs restrict original exits to normal returns.
 They cover guard failure and recomputation after scratch writes, including
 the indirect transpose check. See `orig_direct_overwrites_scratch` and
@@ -72,23 +71,71 @@ AArch64 operations. The floating-point kernels exclude FPSR from their exit
 observations. Code that reads cumulative flags, enables traps or depends on
 other floating-point environments needs additional analysis.
 
+### Function entry to return
+
+Each `*_totalRefineFunction` theorem uses `Core.RegionRefines.totalRefineFunction`
+to prove `Core.TotalRefine` for hardware execution up to the incoming link
+register. This is directional refinement for the indicated paths. It proves
+candidate termination and matching observations given the original trace and
+the stated safety conditions. It does not prove termination on arbitrary
+inputs or coverage of every path through the six C++ functions.
+
+| Function and symbol entry | Covered path and return observation |
+| --- | --- |
+| [Sobol](lean/QuantLib/SobolFunction.lean) `0x9fe65c` | Pure bit search with positive dimension. Three shared instructions overwrite x8 and x10. The remainder returns with `AgreeExcept` including x0 and memory outside Z. |
+| [Cache](lean/QuantLib/CacheFunction.lean) `0xd2d598` | Normal return of the search. Compares x0, x18–x30, original SP and memory outside Z and the 64-byte save area. The separate conversion to standard `Obs.Eq` for empty Z allows the full 560-byte frame. |
+| [TripleBand mult and apply, NinePoint apply](lean/QuantLib/Functions.lean) `0xa3af10`, `0xa3b418`, `0xa35aa0` | Normal computational paths through the respective cuts. Compares SP, x19–x30 and all bytes outside Z, including indirect result storage. |
+| [TripleBand solve_splitting](lean/QuantLib/Functions.lean) `0xa3b8d4` | Separate direct and indirect paths with the same observation as the stencils. The shared epilogue includes the final result store. |
+
+[Path](lean/QuantLib/Function.lean) specifies the original prefix, normal
+region exit, saved return address, code loading and stack access conditions.
+[UnchangedStep](../../../lean/NoCompiler/ISA/AArch64/Model/Unchanged.lean)
+requires a successful lowered trace on the original, including any calls
+through the PLT. Fetches and reads on that trace must miss Z. Agreement
+requires identical memory metadata, including permissions inside Z.
+The proof constructs the other trace by lowering congruence. The arithmetic,
+aliasing and data-access facts at the cut remain premises. Some involve all
+reachable original accesses or require safety for any candidate run.
+[Epilogue](lean/QuantLib/Epilogue.lean) checks the shared instructions and
+propagates live GPR requirements backwards. The stencil and solver return
+observations omit vector registers, caller-saved registers and FPSR.
+
+[Binding](lean/QuantLib/Binding.lean) checks parsed AArch64 images using
+`sameOutsideZFast` and per-slice `rvBind`. Z includes the converted program
+header, overwritten instruction words and the new segment with padding.
+[BoundRegions](lean/QuantLib/BoundRegions.lean) derives loaded code and
+byte agreement from image mappings and equal non-executable data outside Z.
+The proofs use link-time addresses with zero load bias. Dynamic relocation,
+the allocator and the operating system are outside this verification.
+
 ## Reproduce the Lean checks
 
-From the repository root with elan installed, use the pinned Lean 4.35.0 toolchain.
+From the repository root with elan and Cargo installed, use the pinned Lean toolchain.
 
 ```sh
-cd lean
-lake build QuantLib.All
+(cd lean && ../scripts/ci/lake.sh build QuantLib.BoundRegions)
+benchmarks/optimization/quantlib/audit.sh
+# After the native build below
+(cd lean && lake env lean --run ../benchmarks/optimization/quantlib/check_elf.lean \
+  /tmp/ql-work/install-orig/lib/libQuantLib.so.1.45.0 /tmp/ql-work/opt/libQuantLib.so.1.45.0)
 ```
 
-The build prints axiom dependencies for the four statements per region and
-both scratch theorems. Inspect the complete `#print axioms` output. It includes
-`propext`, `Classical.choice`, `Quot.sound` and generated
-`_native.bv_decide.ax_*` dependencies, so the audit includes native evaluation
-used by bit-vector tactics. The [workflow](../../../.github/workflows/quantlib.yaml)
-also checks for QuantLib warnings, `sorryAx`, placeholders, explicit axiom
-declarations and direct uses of `native_decide`. CI checks the committed
-machine words. Regenerating them requires the native build below.
+The [workflow](../../../.github/workflows/quantlib.yaml) rebuilds both ELFs
+on AArch64, checks regenerated code and replays the image checks and proofs.
+The [library audit](../../../crates/nocompiler-proof/examples/audit_library.rs)
+uses NoCompiler's native policy, replays native equations and checks dependencies
+of 38 public results. It trusts the machine model and its imports. Contracts
+are reviewed in source, with no independently supplied expected statement.
+Dependencies include `propext`, `Classical.choice`, `Quot.sound` and generated
+`_native.bv_decide.ax_*` equations. This requires native evaluation.
+
+[probe.py](probe.py) runs exploratory `equiv check --strategy path` on the
+linked ranges with `--infer rust` or `--infer lean`. The default CLI observation
+and contiguous ranges omit some hooks and disjoint paths. Neither run inferred
+a certificate. Rust reported unsupported control flow for Sobol, unsupported
+integer lifting at floating-point instructions for five kernels and different
+loop counts for indirect Thomas. Lean timed out at 120 seconds for Sobol,
+mult and NinePoint and stopped during entry exploration for the other four.
 
 ## Reproduce the native build
 
@@ -134,7 +181,8 @@ outputs were 4,077,768 bytes with SHA-256
 checking the build inputs and code layout before changing any addresses.
 It installs six branches, two Sobol edits and a 5,200-byte executable segment
 at `0x1f00000`. [bind.py](bind.py) checks the manifest digests, audits byte
-differences and regenerates [Code.lean](lean/QuantLib/Code.lean). Of 39,211,512
+differences and regenerates [Code.lean](lean/QuantLib/Code.lean) and
+[ContextCode.lean](lean/QuantLib/ContextCode.lean). Of 39,211,512
 original file bytes, 57 changed, all within the converted program header and
 the declared edit sites. The appended segment is audited separately through its
 code words. These file checks run in Python.

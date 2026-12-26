@@ -19,6 +19,9 @@ aliasing counterexample via `CHECK_DISJOINT` fallback!).
 -/
 namespace QuantLib.Thomas
 
+-- These records need no generated SizeOf instances in the audited modules.
+set_option genSizeOf false
+
 open Arm64 QuantLib.IEEE QuantLib.Guards
 
 abbrev W := BitVec 64
