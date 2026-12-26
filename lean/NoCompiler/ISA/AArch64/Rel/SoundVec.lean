@@ -157,32 +157,72 @@ theorem readLE_toNat_ofNat (f : Word → Byte) (a : Word) {n : Nat} (hn : n ≤ 
 
 theorem width_le (op : LdOp) : op.width ≤ 8 := by cases op <;> decide
 
-/-- Cutting a lane out of a word: a load of its bytes for an unsigned load. -/
+/-- The bytes of an unsigned load: the load of the bytes a lane cut takes, or `dflt` when it is
+    the cut itself. -/
+theorem cutLd_W (ρ : Env) {e : Nat} (he : okE e = true) (op : LdOp) (M a : Tm) (k : Nat) {dflt : Tm}
+    (hd : dflt.W ρ = (mskT e (nfSh .srli (.ld op M a) (e * k))).W ρ) :
+    (cutLd e op M a k dflt).W ρ = (mskT e (nfSh .srli (.ld op M a) (e * k))).W ρ := by
+  unfold cutLd
+  split
+  · rename_i hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨hz, hw⟩ := hc
+    obtain ⟨he8, hb⟩ := okE_bytes he
+    rw [mskT_W ρ (okE_le he), W_nfSh, evalSh, Tm.W_ld, Tm.W_ld, loadVal_zx hz,
+      loadVal_ldOfWidth _ _ hb, nf_W]
+    simp only [Tm.W_rop, evalR, Tm.W_lit]
+    congr 1
+    rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow,
+      readLE_toNat_ofNat _ _ (width_le op)]
+    generalize e / 8 = b at he8 hb hw
+    subst he8
+    rw [show 2 ^ (8 * b * k) = 256 ^ (k * b) by
+        rw [show 8 * b * k = 8 * (k * b) by rw [Nat.mul_assoc, Nat.mul_comm b k], Nat.pow_mul],
+      show 2 ^ (8 * b) = 256 ^ b by rw [Nat.pow_mul],
+      readLE_digits _ _ (by
+        rw [show 8 * b * (k + 1) = 8 * (k * b + b) by
+          rw [Nat.mul_succ, Nat.mul_assoc, Nat.mul_comm b k, Nat.mul_add]] at hw
+        omega)]
+  · exact hd
+
+/-- A mask that keeps the bits a lane cut takes does not change the cut. -/
+theorem mskT_srli_keeps (ρ : Env) {e : Nat} (he : okE e = true) {m : Word} {k : Nat}
+    (hm : keepsT m e k = true) {x y : Tm} (hxy : x.W ρ = m &&& y.W ρ) :
+    (mskT e (nfSh .srli x (e * k))).W ρ = (mskT e (nfSh .srli y (e * k))).W ρ := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  rw [mskT_getLsbD ρ (okE_le he) _ j hj, mskT_getLsbD ρ (okE_le he) _ j hj, W_nfSh, W_nfSh]
+  simp only [evalSh, hxy]
+  by_cases hje : j < e
+  · have hb : (m >>> (e * k)).getLsbD j = true := by
+      unfold keepsT at hm
+      have h := congrArg (fun v : Word => v.getLsbD j) (beq_iff_eq.mp hm)
+      simp only [BitVec.getLsbD_and, lmaskW, BitVec.getLsbD_ofNat, Nat.testBit_two_pow_sub_one,
+        hj, hje, decide_true, Bool.and_true] at h
+      exact h
+    simp only [BitVec.getLsbD_ushiftRight] at hb ⊢
+    simp [BitVec.getLsbD_and, hb]
+  · simp [hje]
+
+/-- Cutting a lane out of a word: a load of its bytes for an unsigned load, masked or not. -/
 theorem cutT_W (ρ : Env) {e : Nat} (he : okE e = true) (t : Tm) (k : Nat) :
     (cutT e t k).W ρ = (mskT e (nfSh .srli t (e * k))).W ρ := by
   unfold cutT
   split
-  · rename_i op M a
+  · exact cutLd_W ρ he _ _ _ _ rfl
+  · rename_i m op M a
     split
-    · rename_i hc
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-      obtain ⟨hz, hw⟩ := hc
-      obtain ⟨he8, hb⟩ := okE_bytes he
-      rw [mskT_W ρ (okE_le he), W_nfSh, evalSh, Tm.W_ld, Tm.W_ld, loadVal_zx hz,
-        loadVal_ldOfWidth _ _ hb, nf_W]
-      simp only [Tm.W_rop, evalR, Tm.W_lit]
-      congr 1
-      rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow,
-        readLE_toNat_ofNat _ _ (width_le op)]
-      generalize e / 8 = b at he8 hb hw
-      subst he8
-      rw [show 2 ^ (8 * b * k) = 256 ^ (k * b) by
-          rw [show 8 * b * k = 8 * (k * b) by rw [Nat.mul_assoc, Nat.mul_comm b k], Nat.pow_mul],
-        show 2 ^ (8 * b) = 256 ^ b by rw [Nat.pow_mul],
-        readLE_digits _ _ (by
-          rw [show 8 * b * (k + 1) = 8 * (k * b + b) by
-            rw [Nat.mul_succ, Nat.mul_assoc, Nat.mul_comm b k, Nat.mul_add]] at hw
-          omega)]
+    · rename_i hm
+      rw [cutLd_W ρ he _ _ _ _ (mskT_srli_keeps ρ he hm (by simp [Tm.W_rop, evalR, Tm.W_lit]))]
+      exact (mskT_srli_keeps ρ he hm (by simp [Tm.W_rop, evalR, Tm.W_lit])).symm
+    · rfl
+  · rename_i op M a m
+    split
+    · rename_i hm
+      have hx : (Tm.rop .and (.ld op M a) (.lit m)).W ρ = m &&& (Tm.ld op M a).W ρ := by
+        simp [Tm.W_rop, evalR, Tm.W_lit, BitVec.and_comm]
+      rw [cutLd_W ρ he _ _ _ _ (mskT_srli_keeps ρ he hm hx)]
+      exact (mskT_srli_keeps ρ he hm hx).symm
     · rfl
   · rfl
 

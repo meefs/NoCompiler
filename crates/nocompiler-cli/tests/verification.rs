@@ -745,6 +745,29 @@ fn a64_typed_equiv_native_minimizes_entry_facts() {
     }
 }
 
+/// SDOT by element on bytes loaded whole against SDOT on LD1R broadcasts: the bytes of a lane
+/// LD1R loaded (a masked 32-bit load) meet the same bytes loaded by `ldr d` (`cutT`). The same
+/// pair with the wrong element is not proved.
+#[test]
+fn a64_dot_by_element_meets_ld1r_broadcast() {
+    if !lean_ready("a64_dot_by_element_meets_ld1r_broadcast") {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/equivalence/a64");
+    let left = format!("{}:f", dir.join("dot_bcast_l.s").display());
+    for (right, code, status) in [
+        ("dot_elem_r.s", 0, "proved"),
+        ("dot_elem_wrong.s", 1, "unknown"),
+    ] {
+        let right = format!("{}:f", dir.join(right).display());
+        let res = report(&nc(
+            &["equiv", "prove", &left, &right, "--target", "aarch64"],
+            code,
+        ));
+        assert_eq!(res["status"], status, "{right}");
+    }
+}
+
 #[test]
 fn checker_ledgers_share_the_result_envelope() {
     let dir = Temp::new("ledger");

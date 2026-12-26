@@ -89,12 +89,26 @@ def zxLd : LdOp → Bool
   | .ld | .lwu | .lhu | .lbu => true
   | _ => false
 
-/-- Bits `e·k … e·k+e-1` of a word term: of an unsigned load, the load of those bytes (so a
-    register loaded whole meets the same bytes loaded lane by lane), else a shift and a mask. -/
+/-- The mask `m` keeps bits `e·k … e·k+e-1` of a word. -/
+def keepsT (m : Word) (e k : Nat) : Bool := (m >>> (e * k)) &&& lmaskW e == lmaskW e
+
+/-- Bits `e·k … e·k+e-1` of the load `op M a`: the load of those bytes when the load is unsigned
+    and the bits are within it, else `dflt`. -/
+def cutLd (e : Nat) (op : LdOp) (M a : Tm) (k : Nat) (dflt : Tm) : Tm :=
+  if zxLd op && decide (e * (k + 1) ≤ 8 * op.width) then .ld (ldOfWidth (e / 8)) M (nf (.rop .add a (.lit (BitVec.ofNat 64 (k * (e / 8))))))
+  else dflt
+
+/-- Bits `e·k … e·k+e-1` of a word term: of an unsigned load, also under a mask that keeps those
+    bits (a lane `ld1r`/`ld1 {…}[i]` loaded, `mskT`), the load of those bytes (so a register loaded
+    whole or by lanes meets the same bytes loaded lane by lane), else a shift and a mask. -/
 def cutT (e : Nat) (t : Tm) (k : Nat) : Tm :=
   match t with
-  | .ld op M a =>
-    if zxLd op && decide (e * (k + 1) ≤ 8 * op.width) then .ld (ldOfWidth (e / 8)) M (nf (.rop .add a (.lit (BitVec.ofNat 64 (k * (e / 8))))))
+  | .ld op M a => cutLd e op M a k (mskT e (nfSh .srli t (e * k)))
+  | .rop .and (.lit m) (.ld op M a) =>
+    if keepsT m e k then cutLd e op M a k (mskT e (nfSh .srli t (e * k)))
+    else mskT e (nfSh .srli t (e * k))
+  | .rop .and (.ld op M a) (.lit m) =>
+    if keepsT m e k then cutLd e op M a k (mskT e (nfSh .srli t (e * k)))
     else mskT e (nfSh .srli t (e * k))
   | _ => mskT e (nfSh .srli t (e * k))
 
