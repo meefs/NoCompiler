@@ -1564,10 +1564,6 @@ fn thumb_compile_string_literals() {
     }
 }
 
-/// Functions that never return (OEMiROT's `Error_Handler` and `NVIC_SystemReset`) and a polling
-/// loop: `partial` contracts (Lean `MeetsFP`), `ensures false` for the `noreturn` ones, and a
-/// caller whose code after the call is unreachable (a trap). Each is checked in Lean.
-/// `Error_Handler` is in a section of its own, as in OEMiROT (`.BL2_Error_Code`, after `.text`).
 #[test]
 fn thumb_compile_source_requires() {
     if !lean_ready("thumb_compile_source_requires") {
@@ -1578,10 +1574,10 @@ fn thumb_compile_source_requires() {
     let dir = Temp::new("thumb-requires");
     let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
     let source = dir.path("requires.c");
+    // Make the result depend on A_limbs so Clang must pass it even after optimization.
+    // The checker needs the actual argument to instantiate the callee's precondition.
     let body = "__attribute__((noinline)) unsigned first_le(unsigned min, const unsigned *A, unsigned A_limbs) {\n\
-         if (A[0] < min) return 0;\n\
-         for (unsigned i = 1; i < A_limbs; i++) if (A[i] != 0) return 1;\n\
-         return 1;\n\
+         return A[0] < min ? 0 : A_limbs;\n\
          }\n\
          unsigned buf[4];\n\
          unsigned good(unsigned m) { return first_le(m, buf, 4); }\n\
@@ -1929,6 +1925,10 @@ fn thumb_compile_rechecks_callees_alone() {
     );
 }
 
+/// Functions that never return (OEMiROT's `Error_Handler` and `NVIC_SystemReset`) and a polling
+/// loop: `partial` contracts (Lean `MeetsFP`), `ensures false` for the `noreturn` ones, and a
+/// caller whose code after the call is unreachable (a trap). Each is checked in Lean.
+/// `Error_Handler` is in a section of its own, as in OEMiROT (`.BL2_Error_Code`, after `.text`).
 #[test]
 fn thumb_compile_noreturn() {
     if !lean_ready("thumb_compile_noreturn") {
