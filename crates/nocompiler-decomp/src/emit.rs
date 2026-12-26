@@ -2931,7 +2931,7 @@ impl Emitter<'_> {
                     .r
                     .definition_site(v)
                     .and_then(|(b, i)| self.f.blocks.get(&b).and_then(|b| b.ops.get(i)))
-                    .is_some_and(&defined)
+                    .is_some_and(defined)
                     .then_some(v),
                 _ => None,
             }

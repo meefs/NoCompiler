@@ -1054,7 +1054,7 @@ pub(crate) fn general(
                     Some(&r.labels),
                 )
                 .ok()
-                .map(&with_ez)
+                .map(with_ez)
             })
             .collect();
         res.insert("candidates".into(), json!(cands.len()));
