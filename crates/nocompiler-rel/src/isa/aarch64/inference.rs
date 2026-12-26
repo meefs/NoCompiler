@@ -102,7 +102,9 @@ impl Cfg {
             let insn = nocompiler_arch::decode(&Arch::AArch64, &word.to_le_bytes(), pc)
                 .ok_or_else(|| format!("decode failed at {pc}"))?;
             let target = match insn.flow {
-                Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
+                // Only in-region targets can be loop heads. An outgoing branch
+                // ends this CFG edge. Sampling still discards incomplete traces.
+                Flow::Branch(t) | Flow::CondBranch(t) => inside(t.get()).then_some(t.get()),
                 // a call to a function run as part of this one returns to the next instruction
                 Flow::Call(t) if inside(t.get()) => None,
                 Flow::Next | Flow::Return => None,
@@ -814,6 +816,7 @@ mod tests {
         let memory = MemoryMap::new();
         for (words, expected) in [
             (&[0x14000000][..], TraceFailure::FuelExhausted), // b .
+            (&[0x14000002][..], TraceFailure::Incomplete),    // branch outside the region
             (&[0xd65f0000][..], TraceFailure::Incomplete),    // ret x0
             (
                 &[0xf94003e0, 0xd65f03c0][..],

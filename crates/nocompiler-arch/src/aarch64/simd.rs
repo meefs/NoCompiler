@@ -788,6 +788,22 @@ fn three_same(w: u32, addr: Addr) -> Option<Insn> {
     let rn = bits(w, 9, 5);
     let rm = bits(w, 20, 16);
 
+    // Vector FMUL and FMLA. Here sz selects single/double, not the
+    // integer lane width. The one-lane double encoding is reserved.
+    if size < 2 && matches!((opcode, u), (0b11011, 1) | (0b11001, 0)) {
+        let l = match (size, q) {
+            (0, 0) => Lanes::S2,
+            (0, 1) => Lanes::S4,
+            (1, 1) => Lanes::D2,
+            _ => return None,
+        };
+        let mut i = ins(addr, if u == 1 { "fmul" } else { "fmla" });
+        i.push(v(rd, l));
+        i.push(v(rn, l));
+        i.push(v(rm, l));
+        return Some(i);
+    }
+
     // The logical group takes its arrangement from Q alone.
     if opcode == 0b00011 {
         let l = if q == 1 { Lanes::B16 } else { Lanes::B8 };
@@ -918,4 +934,25 @@ fn load_store_structures(w: u32, addr: Addr) -> Option<Insn> {
         size: bytes,
     }));
     Some(i)
+}
+
+#[cfg(test)]
+mod fp_vector_tests {
+    use super::*;
+
+    #[test]
+    fn multiply_arrangements() {
+        for (word, mnemonic) in [(0x6e63_dc40, "fmul"), (0x4e63_cc40, "fmla")] {
+            for (mask, l) in [
+                (0, Lanes::D2),
+                (1 << 22, Lanes::S4),
+                (0x4040_0000, Lanes::S2),
+            ] {
+                let i = decode(word ^ mask, Addr(0)).unwrap();
+                assert_eq!(i.mnemonic, mnemonic);
+                assert_eq!(i.operands(), &[v(0, l), v(2, l), v(3, l)]);
+            }
+            assert!(decode(word ^ (1 << 30), Addr(0)).is_none());
+        }
+    }
 }
