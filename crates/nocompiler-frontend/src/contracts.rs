@@ -197,6 +197,10 @@ pub struct SourceContract {
     inband: BTreeMap<usize, crate::source_annotations::Inband>,
     /// A source exit condition and the source parameter names it uses.
     ensures: Option<(String, Vec<String>)>,
+    /// Source entry conditions and the source parameter names they use.
+    requires: Option<(Vec<String>, Vec<String>)>,
+    /// Pairs of parameter borrows that do not overlap.
+    disjoint: Vec<(usize, usize)>,
 }
 
 impl SourceContract {
@@ -245,6 +249,14 @@ impl SourceContract {
         if let Some(formula) = &requirements.ensures {
             self.ensures = Some((formula.clone(), requirements.params.clone()));
         }
+        for (a, other) in &requirements.disjoint {
+            if let crate::source_annotations::Other::Param(b) = other {
+                self.disjoint.push((*a, *b));
+            }
+        }
+        if !requirements.requires.is_empty() {
+            self.requires = Some((requirements.requires.clone(), requirements.params.clone()));
+        }
     }
 
     /// Mark every requirement as coming from `origin`.
@@ -272,7 +284,7 @@ impl SourceContract {
             .map(|(index, arg, register)| {
                 let origin = match arg {
                     Arg::Int(int) if int.bits < word_bits => "abi-extension",
-                    Arg::Int(_) => "none",
+                    Arg::Int(_) | Arg::Words(_) => "none",
                     Arg::Slice { .. } | Arg::Ref { .. } | Arg::Box { .. } => types,
                     Arg::Ptr => self.origins.get(&index).copied().unwrap_or_else(|| {
                         if machine.is_some_and(|m| m.contains_key(&Reg(register))) {
@@ -491,6 +503,7 @@ pub fn source_report(
                                                "alignment": align.to_string(), "ownership": "take"}),
             Arg::Int(int) => json!({"argument": index, "kind": arg.kind_for(target), "int": int.to_string()}),
             Arg::Ptr => json!({"argument": index, "kind": arg.kind_for(target)}),
+            Arg::Words(n) => json!({"argument": index, "kind": arg.kind_for(target), "words": n}),
         })
         .collect();
     let requirements: Vec<_> = contract
@@ -591,10 +604,59 @@ pub fn build(
     if heap {
         borrow.push("Heap".to_owned());
     }
+    // Thumb word arguments after r3, at `entry sp + offset`: `(offset, name)`.
+    let mut stack_args: Vec<(u64, String)> = vec![];
+    let first_stack = target.first_arg_reg() + target.max_arg_regs();
     for (index, arg) in layout.args.iter().enumerate() {
         let register = assigned[index];
         let reg = Reg(register);
         let reg_name = target.reg_name(reg);
+        if target == Target::Thumb && register >= first_stack {
+            // AAPCS32: the stacked argument is the word at `sp + 4*(register - 4)`; the
+            // contract binds it as a read-only `i32` field of the caller's argument area.
+            let offset = 4 * u64::from(register - first_stack);
+            let name = if arg.int().is_some() {
+                format!("x{index}")
+            } else {
+                format!("p{index}")
+            };
+            let var = param(name.clone());
+            stack_args.push((offset, name.clone()));
+            if let Arg::Int(int) = arg {
+                if int.is_register_value_for(target) {
+                    words.insert(Input::Value(index), var);
+                }
+                if let (_, Some((lower, upper))) = int.register_for(target) {
+                    pre.push(format!("{lower} <= {name} < {upper}"));
+                }
+            } else if let Arg::Ref {
+                size,
+                align,
+                permission,
+                ..
+            } = arg
+            {
+                borrow.push(format!("{name} |-> bytes[{size}] {}", permission.keyword()));
+                if *align > 1 {
+                    pre.push(format!("{align} | {name}"));
+                }
+            } else if layout.is_unsafe
+                && let Some((bytes, alignment, write)) = source.and_then(|s| s.raw.get(&index))
+            {
+                let size = if bytes.terms.is_empty() {
+                    bytes.constant.to_string()
+                } else {
+                    bytes.render(input_name)
+                };
+                let permission = if *write { "rw" } else { "ro" };
+                borrow.push(format!("{name} |-> bytes[{size}] {permission}"));
+                if *alignment > 1 {
+                    pre.push(format!("{alignment} | {name}"));
+                }
+                pre.push(format!("{name} + ({size}) < {addr_limit}"));
+            }
+            continue;
+        }
         if let Arg::Int(int) = arg
             && int.is_pair_for(target)
         {
@@ -604,6 +666,17 @@ pub fn build(
             let hi_name = target.reg_name(Reg(register + 1));
             let ty = if int.signed { "i64" } else { "u64" };
             inputs.push(format!("{reg_name}:{hi_name}: {ty}({name})"));
+            continue;
+        }
+        if let Arg::Words(n) = arg {
+            // A struct by value: one integer per word register, unrelated to each other.
+            for word in 0..*n {
+                let name = format!("x{index}_{word}");
+                let var = param(name.clone());
+                let reg = Reg(register + word);
+                state.regs.insert(reg, Lin::var(var));
+                inputs.push(format!("{}: int({name})", target.reg_name(reg)));
+            }
             continue;
         }
         if let Arg::Int(int) = arg {
@@ -674,6 +747,11 @@ pub fn build(
                         alignment = alignment.max(region.alignment);
                         write |= region.mode() == "rw";
                     }
+                    // A declared borrow that states no alignment takes the one the code needs
+                    // (an entry condition each caller proves, as without the annotation).
+                    if let Some(region) = machine_region.filter(|_| declared && alignment == 1) {
+                        alignment = region.alignment;
+                    }
                     length.to_string()
                 } else {
                     bytes.render(input_name)
@@ -694,7 +772,11 @@ pub fn build(
                     dynamic_slices.push((var, input, stride));
                 }
             } else if let Some(region) = machine_region {
-                param(base.clone());
+                let var = param(base.clone());
+                if target == Target::Thumb {
+                    // The entry binding, for loop invariants (Thumb keeps only listed registers).
+                    state.regs.insert(reg, Lin::var(var));
+                }
                 inputs.push(format!("{reg_name}: int({base})"));
                 borrow.push(format!(
                     "{base} |-> bytes[{}] {}",
@@ -732,7 +814,9 @@ pub fn build(
                 permission,
                 aggregate,
             } => (*size, *align, *permission, Some(aggregate)),
-            Arg::Int(_) | Arg::Ptr => unreachable!("scalar arguments are handled above"),
+            Arg::Int(_) | Arg::Ptr | Arg::Words(_) => {
+                unreachable!("scalar arguments are handled above")
+            }
         };
         let permission = permission.keyword();
         inputs.push(format!("{reg_name}: int({base})"));
@@ -841,6 +925,23 @@ pub fn build(
             pre.push(format!("{base} + {region} < {addr_limit}"));
         }
     }
+    if !stack_args.is_empty() {
+        // The caller's outgoing argument area: entry `sp` is 8-aligned (AAPCS32 public
+        // interface) and the callee only reads it.
+        let area = "sp_args";
+        param(area.to_owned());
+        inputs.push(format!("{}: int({area})", target.reg_name(Reg(13))));
+        let fields: Vec<String> = stack_args
+            .iter()
+            .map(|(offset, name)| format!("{offset}: i32({name})"))
+            .collect();
+        borrow.push(format!(
+            "{area} |-> bytes[{}] ro {{{}}}",
+            4 * stack_args.len(),
+            fields.join(", ")
+        ));
+        pre.push(format!("8 | {area}"));
+    }
     for (base, input, stride) in dynamic_slices {
         if let Some(&length) = words.get(&input) {
             slices.push(Slice {
@@ -848,6 +949,24 @@ pub fn build(
                 length,
                 stride,
             });
+        }
+    }
+    // Two parameter borrows that do not overlap (`nocompiler.disjoint p q`).
+    for (a, b) in source.map(|s| s.disjoint.as_slice()).unwrap_or_default() {
+        let extent = |index: usize| {
+            source
+                .and_then(|s| s.raw.get(&index))
+                .map(|(bytes, _, _)| bytes.render(input_name))
+                .ok_or_else(|| format!("disjoint: parameter {index} has no borrow"))
+        };
+        let (la, lb) = (extent(*a)?, extent(*b)?);
+        pre.push(format!("(p{a} + ({la}) <= p{b} || p{b} + ({lb}) <= p{a})"));
+    }
+    // Source entry conditions (`nocompiler.requires`), over the contract's names.
+    if let Some((formulas, names)) = source.and_then(|s| s.requires.as_ref()) {
+        let map = source_names(layout, names);
+        for formula in formulas {
+            pre.push(format!("({})", rename_words(formula, &map)?));
         }
     }
     let mut text = format!("#: fn {symbol} [{}]", params.join(", "));
@@ -908,12 +1027,7 @@ pub fn build(
             // The source exit condition, over the contract's names.
             let (formula, names) = source.unwrap().ensures.as_ref().unwrap();
             let mut map: BTreeMap<String, String> = inband_lengths.clone();
-            for (index, arg) in layout.args.iter().enumerate() {
-                if let Some(name) = names.get(index) {
-                    let prefix = if matches!(arg, Arg::Int(_)) { "x" } else { "p" };
-                    map.insert(name.clone(), format!("{prefix}{index}"));
-                }
-            }
+            map.extend(source_names(layout, names));
             map.insert("result".into(), "result".into());
             text.push_str(&format!(" out {ret0}: int(result)"));
             let exit = rename_words(formula, &map)?;
@@ -949,8 +1063,21 @@ pub fn build(
     })
 }
 
+/// The contract name of each source parameter: `x<i>` for an integer, `p<i>` for a pointer.
+fn source_names(layout: &Layout, names: &[String]) -> BTreeMap<String, String> {
+    layout
+        .args
+        .iter()
+        .enumerate()
+        .filter_map(|(index, arg)| {
+            let prefix = if matches!(arg, Arg::Int(_)) { "x" } else { "p" };
+            Some((names.get(index)?.clone(), format!("{prefix}{index}")))
+        })
+        .collect()
+}
+
 /// Replace the identifiers of a formula by `map`; any other identifier is an error.
-fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, String> {
+pub(crate) fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, String> {
     let mut out = String::new();
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| -> Result<(), String> {
@@ -962,7 +1089,7 @@ fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, St
         } else {
             out.push_str(
                 map.get(word.as_str())
-                    .ok_or_else(|| format!("ensures: unknown name {word}"))?,
+                    .ok_or_else(|| format!("unknown name {word}"))?,
             );
         }
         word.clear();

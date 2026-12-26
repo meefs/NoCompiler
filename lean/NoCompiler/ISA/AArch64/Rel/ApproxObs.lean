@@ -115,7 +115,7 @@ def finalWhy (dec : Path → Tm → Option Bool) (X : Cert) (S : AFull) (σL σR
   let outs := S.outs.filterMap fun A =>
     let tL := low32 S.dbl (nf (.ld (ldOfWidth S.w) σL.mem A))
     let tR := low32 S.dbl (nf (.ld (ldOfWidth S.w) σR.mem A))
-    if outOk dec X S P (S.tolM A) tL tR then none else
+    if ApproxRms.outOkF dec X S P (S.tolM A) tL tR then none else
     some (s!"output {tmLean A}: {tmLean (norm tL)} vs {tmLean (norm tR)}" ++
       match S.loop, X.cuts with
       | some L, C :: _ => s!"; {pairWhy dec S L C P tL tR}" ++

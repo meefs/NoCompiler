@@ -80,6 +80,14 @@ structure State where
   itState : BitVec 8
   mem     : Addr32 → Byte
   halted  : Bool := false
+  /-- The local exclusive monitor is in the Exclusive Access state (set by `LDREX`, cleared by
+      `STREX` and `CLREX`). It does not record an address: as on Cortex-M, a `STREX` after an
+      `LDREX` succeeds whatever its address (whether a different address succeeds is
+      IMPLEMENTATION DEFINED). The model has no exceptions, which would also clear it. -/
+  excl    : Bool := false
+  /-- PRIMASK (bit 0: configurable-priority exceptions masked). The model has no exceptions, so
+      only `MRS` reads it. -/
+  primask : Bool := false
 
 namespace State
 
@@ -90,6 +98,10 @@ def setReg (s : State) (r : Reg4) (v : Word32) : State :=
   if r = NoCompiler.ISA.Armv7EM.Reg4.pc then s else { s with regs := fun x => if x = r then v else s.regs x }
 
 def setPc (s : State) (p : Addr32) : State := { s with pc := p }
+/-- Set or clear the local exclusive monitor. -/
+def setExcl (s : State) (b : Bool) : State := { s with excl := b }
+/-- Set PRIMASK. -/
+def setPrimask (s : State) (b : Bool) : State := { s with primask := b }
 def setMem (s : State) (m : Addr32 → Byte) : State := { s with mem := m }
 
 def setNZCV (s : State) (n z c v : Bool) : State :=
@@ -338,6 +350,8 @@ def access (prof : Profile) (i : Instr) (s : State) : Access :=
     | .pop rl _ => .rd (s.reg NoCompiler.ISA.Armv7EM.Reg4.sp) (4 * popcount16 rl)
     | .ldm rn rl _ _ => .rd (s.reg rn) (4 * popcount16 rl)
     | .stm rn rl _ _ => .wr (s.reg rn) (4 * popcount16 rl)
+    | .ldrex w _ rn imm => .rd (s.reg rn + BitVec.ofNat 32 imm) w.bytes
+    | .strex w _ _ rn imm => if s.excl then .wr (s.reg rn + BitVec.ofNat 32 imm) w.bytes else .pure
     | .fpUnsupported _ | .sysUnsupported _ _ => .none
     | _ => .pure
 
@@ -433,6 +447,18 @@ def parallelAdd16 (rn rm : Word32) (sub : Bool) : Word32 :=
 def mulWideWord (signed : Bool) (x y : Word32) : BitVec 64 :=
   if signed then x.signExtend 64 * y.signExtend 64 else x.setWidth 64 * y.setWidth 64
 
+/-- UMAAL's result `x * y + lo + hi` (unsigned; it never exceeds 64 bits). -/
+def umaalWide (x y lo hi : Word32) : BitVec 64 :=
+  mulWideWord false x y + lo.setWidth 64 + hi.setWidth 64
+
+/-- SMMUL/SMMLA/SMMLS{R}: bits 63:32 of `(acc << 32) ± x * y`, plus `2^31` when rounding. Bits
+    63:32 of the sum modulo 2^64 are those of the exact signed sum. -/
+def smmulTop (x y : Word32) (acc : Option Word32) (sub round : Bool) : Word32 :=
+  let a : BitVec 64 := match acc with | some r => r ++ 0#32 | none => 0#64
+  let p := mulWideWord true x y
+  let v := (if sub then a - p else a + p) + (if round then 0x80000000#64 else 0#64)
+  v.extractLsb' 32 32
+
 /-! ## Deterministic instruction execution (`exec`) -/
 
 def storeRegs (m : Addr32 → Byte) (base : Addr32) (s : State) :
@@ -459,6 +485,8 @@ def itIllegal (i : Instr) (s : State) : Bool :=
   match i with
   | .it .. => s.inITBlock
   | .cbz .. => s.inITBlock
+  -- CPS is UNPREDICTABLE in an IT block (A7.7.29).
+  | .cps _ => s.inITBlock
   -- MOVS Rd, Rm (16-bit T2, `lsls #0`) is UNPREDICTABLE in an IT block.
   | .movReg _ _ true 2 => s.inITBlock
   -- B<c> (T1, T3) is UNPREDICTABLE anywhere in an IT block, the last slot included (A7.7.12).
@@ -486,6 +514,14 @@ def spWriteGuard (i : Instr) (s : State) : Bool :=
   | .ldrLit w signed rt imm _ =>
     spWriteOk rt (loadMemVal s.mem (alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm) w signed)
   | _ => true
+
+/-- The unpredictable register choices of `LDREX` (no step; the decoder refuses them too). -/
+def ldrexBad (rt rn : Reg4) : Bool :=
+  rt == NoCompiler.ISA.Armv7EM.Reg4.pc || rt == NoCompiler.ISA.Armv7EM.Reg4.sp || rn == NoCompiler.ISA.Armv7EM.Reg4.pc
+
+/-- The unpredictable register choices of `STREX` (no step; the decoder refuses them too). -/
+def strexBad (rd rt rn : Reg4) : Bool :=
+  rd == NoCompiler.ISA.Armv7EM.Reg4.pc || rd == NoCompiler.ISA.Armv7EM.Reg4.sp || rt == NoCompiler.ISA.Armv7EM.Reg4.pc || rt == NoCompiler.ISA.Armv7EM.Reg4.sp || rn == NoCompiler.ISA.Armv7EM.Reg4.pc || rd == rt || rd == rn
 
 /-- Execute one decoded ARMv7E-M instruction under profile `prof`.
     Returns `none` on profile rejection, illegal IT placement, unaligned access, div-by-0,
@@ -884,6 +920,7 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
             let newIt : BitVec 8 := firstCond ++ mask
             some { s with pc := nextPc, itState := newIt }
         | .nop _ => some (finish s)
+        | .barrier _ => some (finish s)
         -- Explicit ARMv7E-M DSP extension semantics (only reachable when prof.dsp = true)
         | .smlaxy rd rn rm ra nTop mTop =>
           if rd == NoCompiler.ISA.Armv7EM.Reg4.pc then none
@@ -941,6 +978,35 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
         | .pkh tb rd rn rm amt =>
           if rd == NoCompiler.ISA.Armv7EM.Reg4.pc then none
           else some (finish (s.setReg rd (packHalfWord (s.reg rn) (s.reg rm) tb amt s.flagC)))
+        | .umaal rdLo rdHi rn rm =>
+          if rdLo == NoCompiler.ISA.Armv7EM.Reg4.pc || rdHi == NoCompiler.ISA.Armv7EM.Reg4.pc || rdLo == rdHi then none
+          else
+            let p := umaalWide (s.reg rn) (s.reg rm) (s.reg rdLo) (s.reg rdHi)
+            some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
+        | .smmul rd rn rm ra sub round =>
+          if rd == NoCompiler.ISA.Armv7EM.Reg4.pc then none
+          else
+            let acc := if ra == NoCompiler.ISA.Armv7EM.Reg4.pc then none else some (s.reg ra)
+            some (finish (s.setReg rd (smmulTop (s.reg rn) (s.reg rm) acc sub round)))
+        | .ldrex w rt rn imm =>
+          let ea := s.reg rn + BitVec.ofNat 32 imm
+          if ldrexBad rt rn || !decide (aligned32 ea w.bytes) then none
+          else some (finish ((s.setReg rt (loadMemVal s.mem ea w false)).setExcl true))
+        | .strex w rd rt rn imm =>
+          let ea := s.reg rn + BitVec.ofNat 32 imm
+          if strexBad rd rt rn ||
+              !decide (aligned32 ea w.bytes) then none
+          else if s.excl then
+            some (finish (((s.setMem (writeLE s.mem ea (s.reg rt).toNat w.bytes)).setReg rd 0#32).setExcl false))
+          else some (finish ((s.setReg rd 1#32).setExcl false))
+        | .clrex => some (finish (s.setExcl false))
+        | .mrsPrimask rd =>
+          if rd == NoCompiler.ISA.Armv7EM.Reg4.pc || rd == NoCompiler.ISA.Armv7EM.Reg4.sp then none
+          else some (finish (s.setReg rd (if s.primask then 1#32 else 0#32)))
+        | .msrPrimask rn =>
+          if rn == NoCompiler.ISA.Armv7EM.Reg4.pc || rn == NoCompiler.ISA.Armv7EM.Reg4.sp then none
+          else some (finish (s.setPrimask ((s.reg rn).getLsbD 0)))
+        | .cps disable => some (finish (s.setPrimask disable))
         | .fpUnsupported _ | .sysUnsupported _ _ => none
 
 /-! ## Step relations (`Step` and `HwStep`) -/

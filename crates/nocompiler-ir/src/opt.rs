@@ -418,156 +418,6 @@ fn has_effect(op: &crate::ssa::SsaOp) -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn independent_clobbers_are_not_common_expressions() {
-        use crate::ssa::{SsaBlock, SsaOp};
-        let entry = nocompiler_core::Addr(0x1000);
-        let ops = [0, 8]
-            .into_iter()
-            .map(|offset| SsaOp {
-                addr: entry,
-                kind: SsaKind::Op(Op::Undefine),
-                out: Some(Value {
-                    location: Location {
-                        space: Space::Register,
-                        offset,
-                        size: 8,
-                    },
-                    version: 0,
-                }),
-                inputs: vec![],
-                size: 8,
-            })
-            .collect();
-        let mut f = SsaFunction {
-            arch: nocompiler_core::Arch::X86_64,
-            entry,
-            blocks: BTreeMap::from([(
-                entry,
-                SsaBlock {
-                    ops,
-                    ..Default::default()
-                },
-            )]),
-        };
-        assert_eq!(cse(&mut f).folded, 0);
-        assert!(
-            f.blocks[&entry]
-                .ops
-                .iter()
-                .all(|op| op.kind == SsaKind::Op(Op::Undefine))
-        );
-    }
-
-    #[test]
-    fn tail_calls_keep_argument_setup_live() {
-        use crate::ssa::{SsaBlock, SsaOp};
-        let entry = nocompiler_core::Addr(0x1000);
-        let abi = crate::abi::of(&nocompiler_core::Arch::AArch64);
-        let argument = Value {
-            location: Location {
-                space: Space::Register,
-                offset: abi.integer_arguments[0],
-                size: 8,
-            },
-            version: 0,
-        };
-        let ops = vec![
-            SsaOp {
-                addr: entry,
-                kind: SsaKind::Op(Op::IntAdd),
-                out: Some(argument),
-                inputs: vec![
-                    Operand::Undefined(Location {
-                        space: Space::Register,
-                        offset: abi.integer_arguments[1],
-                        size: 8,
-                    }),
-                    Operand::Const(1, 8),
-                ],
-                size: 8,
-            },
-            SsaOp {
-                addr: entry,
-                kind: SsaKind::Op(Op::Branch),
-                out: None,
-                inputs: vec![Operand::Const(0x2000, 8)],
-                size: 8,
-            },
-        ];
-        let mut f = SsaFunction {
-            arch: nocompiler_core::Arch::AArch64,
-            entry,
-            blocks: BTreeMap::from([(
-                entry,
-                SsaBlock {
-                    ops,
-                    ..Default::default()
-                },
-            )]),
-        };
-        remove_dead(&mut f);
-        assert!(
-            f.blocks[&entry]
-                .ops
-                .iter()
-                .any(|op| op.out == Some(argument))
-        );
-        // An internal branch does not implicitly consume call arguments.
-        f.blocks
-            .get_mut(&entry)
-            .unwrap()
-            .ops
-            .last_mut()
-            .unwrap()
-            .inputs = vec![Operand::Const(entry.get(), 8)];
-        remove_dead(&mut f);
-        assert!(
-            !f.blocks[&entry]
-                .ops
-                .iter()
-                .any(|op| op.out == Some(argument))
-        );
-    }
-
-    #[test]
-    fn constant_arithmetic_folds() {
-        assert_eq!(evaluate(Op::IntAdd, &[2, 3], 8, &[]), Some(5));
-        assert_eq!(evaluate(Op::IntMul, &[6, 7], 8, &[]), Some(42));
-    }
-
-    #[test]
-    fn folding_respects_the_output_width() {
-        // Four bytes, so the carry is dropped rather than kept.
-        assert_eq!(evaluate(Op::IntAdd, &[0xffff_ffff, 1], 4, &[]), Some(0));
-    }
-
-    #[test]
-    fn division_by_zero_does_not_fold() {
-        assert_eq!(evaluate(Op::IntDiv, &[1, 0], 8, &[]), None);
-        assert_eq!(evaluate(Op::IntSRem, &[1, 0], 8, &[]), None);
-    }
-
-    #[test]
-    fn signed_operations_use_the_input_width() {
-        // A one-byte 0xff is -1, and the shift has to know that.
-        let inputs = [Operand::Const(0xff, 1), Operand::Const(1, 1)];
-        assert_eq!(evaluate(Op::IntSRight, &[0xff, 1], 1, &inputs), Some(0xff));
-    }
-
-    #[test]
-    fn the_flag_operations_are_left_alone() {
-        // They depend on the operand width in a way the folder would have to
-        // duplicate, so it does not guess.
-        assert_eq!(evaluate(Op::IntCarry, &[1, 2], 8, &[]), None);
-        assert_eq!(evaluate(Op::IntSCarry, &[1, 2], 8, &[]), None);
-    }
-}
-
 /// Bits a value can have set, as a mask.
 ///
 /// Cheap and surprisingly load-bearing: a 32-bit write to a 64-bit register is
@@ -2037,4 +1887,154 @@ fn pure(o: Op) -> bool {
             | Op::Undefine
             | Op::Copy
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn independent_clobbers_are_not_common_expressions() {
+        use crate::ssa::{SsaBlock, SsaOp};
+        let entry = nocompiler_core::Addr(0x1000);
+        let ops = [0, 8]
+            .into_iter()
+            .map(|offset| SsaOp {
+                addr: entry,
+                kind: SsaKind::Op(Op::Undefine),
+                out: Some(Value {
+                    location: Location {
+                        space: Space::Register,
+                        offset,
+                        size: 8,
+                    },
+                    version: 0,
+                }),
+                inputs: vec![],
+                size: 8,
+            })
+            .collect();
+        let mut f = SsaFunction {
+            arch: nocompiler_core::Arch::X86_64,
+            entry,
+            blocks: BTreeMap::from([(
+                entry,
+                SsaBlock {
+                    ops,
+                    ..Default::default()
+                },
+            )]),
+        };
+        assert_eq!(cse(&mut f).folded, 0);
+        assert!(
+            f.blocks[&entry]
+                .ops
+                .iter()
+                .all(|op| op.kind == SsaKind::Op(Op::Undefine))
+        );
+    }
+
+    #[test]
+    fn tail_calls_keep_argument_setup_live() {
+        use crate::ssa::{SsaBlock, SsaOp};
+        let entry = nocompiler_core::Addr(0x1000);
+        let abi = crate::abi::of(&nocompiler_core::Arch::AArch64);
+        let argument = Value {
+            location: Location {
+                space: Space::Register,
+                offset: abi.integer_arguments[0],
+                size: 8,
+            },
+            version: 0,
+        };
+        let ops = vec![
+            SsaOp {
+                addr: entry,
+                kind: SsaKind::Op(Op::IntAdd),
+                out: Some(argument),
+                inputs: vec![
+                    Operand::Undefined(Location {
+                        space: Space::Register,
+                        offset: abi.integer_arguments[1],
+                        size: 8,
+                    }),
+                    Operand::Const(1, 8),
+                ],
+                size: 8,
+            },
+            SsaOp {
+                addr: entry,
+                kind: SsaKind::Op(Op::Branch),
+                out: None,
+                inputs: vec![Operand::Const(0x2000, 8)],
+                size: 8,
+            },
+        ];
+        let mut f = SsaFunction {
+            arch: nocompiler_core::Arch::AArch64,
+            entry,
+            blocks: BTreeMap::from([(
+                entry,
+                SsaBlock {
+                    ops,
+                    ..Default::default()
+                },
+            )]),
+        };
+        remove_dead(&mut f);
+        assert!(
+            f.blocks[&entry]
+                .ops
+                .iter()
+                .any(|op| op.out == Some(argument))
+        );
+        // An internal branch does not implicitly consume call arguments.
+        f.blocks
+            .get_mut(&entry)
+            .unwrap()
+            .ops
+            .last_mut()
+            .unwrap()
+            .inputs = vec![Operand::Const(entry.get(), 8)];
+        remove_dead(&mut f);
+        assert!(
+            !f.blocks[&entry]
+                .ops
+                .iter()
+                .any(|op| op.out == Some(argument))
+        );
+    }
+
+    #[test]
+    fn constant_arithmetic_folds() {
+        assert_eq!(evaluate(Op::IntAdd, &[2, 3], 8, &[]), Some(5));
+        assert_eq!(evaluate(Op::IntMul, &[6, 7], 8, &[]), Some(42));
+    }
+
+    #[test]
+    fn folding_respects_the_output_width() {
+        // Four bytes, so the carry is dropped rather than kept.
+        assert_eq!(evaluate(Op::IntAdd, &[0xffff_ffff, 1], 4, &[]), Some(0));
+    }
+
+    #[test]
+    fn division_by_zero_does_not_fold() {
+        assert_eq!(evaluate(Op::IntDiv, &[1, 0], 8, &[]), None);
+        assert_eq!(evaluate(Op::IntSRem, &[1, 0], 8, &[]), None);
+    }
+
+    #[test]
+    fn signed_operations_use_the_input_width() {
+        // A one-byte 0xff is -1, and the shift has to know that.
+        let inputs = [Operand::Const(0xff, 1), Operand::Const(1, 1)];
+        assert_eq!(evaluate(Op::IntSRight, &[0xff, 1], 1, &inputs), Some(0xff));
+    }
+
+    #[test]
+    fn the_flag_operations_are_left_alone() {
+        // They depend on the operand width in a way the folder would have to
+        // duplicate, so it does not guess.
+        assert_eq!(evaluate(Op::IntCarry, &[1, 2], 8, &[]), None);
+        assert_eq!(evaluate(Op::IntSCarry, &[1, 2], 8, &[]), None);
+    }
 }

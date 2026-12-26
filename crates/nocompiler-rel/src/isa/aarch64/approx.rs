@@ -347,6 +347,26 @@ pub fn fill(a: &mut ApproxArgs, l: &Side, r: &Side) -> Result<Map<String, Value>
             }
         }
     }
+    // every loop of each side (an `-O3` main loop and its remainder): reported, not yet checked
+    let loops = |side: &Side| {
+        Value::Array(
+            super::approx_shape::shapes(side)
+                .iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "head": format!("{:#x}", s.head),
+                        "tail": format!("{:#x}", s.tail),
+                        "step": s.step,
+                        "accs": s.accs.iter().map(|a| format!("v{}:{}", a.0, a.1)).collect::<Vec<_>>(),
+                    })
+                })
+                .collect(),
+        )
+    };
+    inf.insert(
+        "loops".into(),
+        serde_json::json!({"left": loops(l), "right": loops(r)}),
+    );
     let need_trip = !t.contains(':');
     let need_arrays = a.elem.is_some() && a.arrays.is_empty();
     let need_acc = a.aout.is_none() && a.acc.is_none() && a.lanes.is_none();

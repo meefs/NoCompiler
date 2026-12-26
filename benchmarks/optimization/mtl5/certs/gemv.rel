@@ -1,0 +1,6 @@
+# Straight-line comparison: no cuts.
+# The candidate loads x and the rows of A before it stores y: y is disjoint from both.
+outs
+zone 0
+sep x2, 32, x0, 512
+sep x2, 32, x1, 64

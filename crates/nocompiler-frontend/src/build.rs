@@ -15,7 +15,12 @@ pub fn flags(target: Target, debug: bool) -> Vec<&'static str> {
 }
 
 pub fn output(command: &mut Command) -> Result<String> {
-    let result = command.output()?;
+    let result = command.output().map_err(|error| {
+        format!(
+            "failed to run {}: {error}",
+            command.get_program().to_string_lossy()
+        )
+    })?;
     if !result.status.success() {
         return Err(format!(
             "{command:?}: {}\n{}",
@@ -41,6 +46,13 @@ pub struct Build {
     pub dependencies: Dependencies,
     /// `annotate` strings on functions, by function.
     pub annotations: BTreeMap<String, Vec<String>>,
+    /// Thumb: the static data each function reaches (its own and its callees'), lent by its
+    /// contract (`thumb_data`).
+    pub data: BTreeMap<String, std::collections::BTreeSet<crate::thumb_data::Global>>,
+    /// Thumb: the callees each function's `blx` may reach (`thumb_data::indirect`).
+    pub indirect: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Thumb: the data symbols of the image by name (`thumb_data::data_symbols`).
+    pub globals: BTreeMap<String, crate::thumb_data::Global>,
 }
 
 #[derive(Default)]
@@ -282,32 +294,44 @@ pub fn compile(
         symbols,
         version: version.lines().next().unwrap_or_default().into(),
         target_triple: rust_target.into(),
+        data: Default::default(),
+        indirect: Default::default(),
+        globals: Default::default(),
     })
 }
 
 pub fn symbols(llvm_bin: &Path, image: &Path) -> Result<Symbols> {
+    Ok(text_symbols(&symbol_table(llvm_bin, image)?))
+}
+
+pub fn symbol_table(llvm_bin: &Path, image: &Path) -> Result<String> {
     let nm = llvm_bin.join("llvm-nm");
-    Ok(output(
+    output(
         Command::new(nm)
             .args(["--defined-only", "--format=posix"])
             .arg(image),
-    )?
-    .lines()
-    .filter_map(|line| {
-        let mut fields = line.split_whitespace();
-        let name = fields.next()?;
-        if !matches!(fields.next()?, "T" | "t") {
-            return None;
-        }
-        Some((
-            name.into(),
-            (
-                u64::from_str_radix(fields.next()?, 16).ok()?,
-                u64::from_str_radix(fields.next()?, 16).ok()?,
-            ),
-        ))
-    })
-    .collect())
+    )
+}
+
+pub fn text_symbols(table: &str) -> Symbols {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let name = fields.next()?;
+            // `W`: a weak definition is the one the image links when no strong one is there
+            if !matches!(fields.next()?, "T" | "t" | "W") {
+                return None;
+            }
+            Some((
+                name.into(),
+                (
+                    u64::from_str_radix(fields.next()?, 16).ok()?,
+                    u64::from_str_radix(fields.next()?, 16).ok()?,
+                ),
+            ))
+        })
+        .collect()
 }
 
 pub fn trace(

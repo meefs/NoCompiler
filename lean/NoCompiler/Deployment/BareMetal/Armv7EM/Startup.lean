@@ -70,7 +70,7 @@ theorem check_sound_after_reset {prof : Profile} {board : Board} {img : NoCompil
     (handoff : CallHandoff prof bootBody body (initial board img seed) f.entry c s)
     (domain : Machine.Dom.sub [(f.entry, f.byteSize)] body)
     (callees : f.CalleesOk prof c body T)
-    (checked : f.check prof c = true)
+    (checked : f.check prof c = true) (total : f.sig.isPartial = false)
     (pre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig T ιp F s)
     (protectedCode : NoCompiler.ISA.Armv7EM.Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s)) :
     NoCompiler.ISA.Armv7EM.HwRun prof bootBody (initial board img seed) s ∧
@@ -81,6 +81,6 @@ theorem check_sound_after_reset {prof : Profile} {board : Board} {img : NoCompil
     (¬ ∃ seq : Nat → NoCompiler.ISA.Armv7EM.State, seq 0 = s ∧
       ∀ n, NoCompiler.ISA.Armv7EM.InD body (seq n) ∧ NoCompiler.ISA.Armv7EM.HwStep prof (seq n) (seq (n + 1))) :=
   ⟨handoff.run, f.check_sound_hw c T domain callees checked handoff.entry pre
-    (handoff.codePreserved (loaded legal bound base)) protectedCode⟩
+    (handoff.codePreserved (loaded legal bound base)) protectedCode total⟩
 
 end NoCompiler.Deployment.BareMetal.Armv7EM.Reset

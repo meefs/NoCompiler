@@ -4,12 +4,14 @@
 //! Random straight-line Thumb-2 programs over the integer and DSP instructions the model
 //! executes (`NoCompiler.ISA.Armv7EM.exec` under `Profile.withDsp`, the step every Cortex-M theorem
 //! is about) are assembled with clang for `thumbv7em`, linked with ld.lld and run under
-//! `qemu-arm -cpu cortex-m4` and `-cpu cortex-m7`. Operands lean on the boundaries (0, ±1, the
+//! `qemu-arm -cpu cortex-m4`, `-cpu cortex-m7` and `-cpu cortex-m33`. Operands lean on the boundaries (0, ±1, the
 //! 32-bit extremes, `0x8000`, halfword pairs) where saturation, the Q flag, carries and
 //! overflows differ. The programs mix 16- and 32-bit encodings, flag-setting forms, every
 //! shift, IT blocks (including flag-setting 16-bit forms inside them, which do not set flags),
 //! conditional branches, `cbz`/`cbnz`, loads and stores in every addressing mode with
-//! writeback, `ldrd`/`strd`, `ldm`/`stm`, `push`/`pop` and literal-pool loads.
+//! writeback, `ldrd`/`strd`, `ldm`/`stm`, `push`/`pop`, literal-pool loads and the SY
+//! barriers `dmb`/`dsb`/`isb`, the hints `wfi`/`yield`, the DSP `umaal` and
+//! `smmul`/`smmla`/`smmls{r}`, and the exclusives `ldrex{b,h}`/`strex{b,h}`/`clrex`.
 //!
 //! Both runs stop at the program's `dump` label: qemu runs the dump code (stores of r0..r12,
 //! sp, lr and `mrs apsr`, then a `write` system call); Lean prints the same bytes from its final
@@ -70,6 +72,9 @@ const DST: [&str; 11] = [
 const SRC: [&str; 14] = [
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "lr",
 ];
+/// The CPUs every program runs on: ARMv7E-M (cortex-m4, cortex-m7) and ARMv8-M Mainline with
+/// the DSP extension (cortex-m33), whose integer and DSP instructions are the ARMv7E-M ones.
+const CPUS: [&str; 3] = ["cortex-m4", "cortex-m7", "cortex-m33"];
 const LOW: [&str; 8] = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
 const CONDS: [&str; 14] = [
     "eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le",
@@ -346,7 +351,7 @@ fn body(r: &mut Rng, c: &str) -> String {
             ),
         },
         // the DSP extension
-        21..=25 => match r.below(6) {
+        21..=25 => match r.below(8) {
             0 => format!(
                 "{}{c} {}, {}, {}",
                 r.pick(&["smulbb", "smulbt", "smultb", "smultt"]),
@@ -384,13 +389,43 @@ fn body(r: &mut Rng, c: &str) -> String {
                 src(r),
                 src(r)
             ),
-            _ => format!(
+            5 => format!(
                 "{}{c} {}, {}, {}",
                 r.pick(&["sadd16", "ssub16", "uadd16", "usub16"]),
                 dst(r),
                 src(r),
                 src(r)
             ),
+            6 => {
+                let lo = dst(r);
+                let hi = loop {
+                    let h = dst(r);
+                    if h != lo {
+                        break h;
+                    }
+                };
+                format!("umaal{c} {lo}, {hi}, {}, {}", src(r), src(r))
+            }
+            _ => {
+                if r.coin() {
+                    format!(
+                        "{}{c} {}, {}, {}",
+                        r.pick(&["smmul", "smmulr"]),
+                        dst(r),
+                        src(r),
+                        src(r)
+                    )
+                } else {
+                    format!(
+                        "{}{c} {}, {}, {}, {}",
+                        r.pick(&["smmla", "smmlar", "smmls", "smmlsr"]),
+                        dst(r),
+                        src(r),
+                        src(r),
+                        src(r)
+                    )
+                }
+            }
         },
         // loads and stores off the buffer (r11)
         26..=31 => {
@@ -609,6 +644,62 @@ fn step(r: &mut Rng, label: &mut usize, depth: &mut u64) -> String {
             *label += 1;
             format!("adr.w {}, .L{label}\n  {}\n.L{label}:", dst(r), body(r, ""))
         }
+        17 => {
+            // a barrier between two stores and loads (no architectural effect: `Instr.barrier`)
+            format!(
+                "str {}, [r11, #{}]\n  {} sy\n  ldr {}, [r11, #{}]",
+                src(r),
+                4 * r.below(32),
+                r.pick(&["dmb", "dsb", "isb"]),
+                dst(r),
+                4 * r.below(32)
+            )
+        }
+        // the hints the model runs as `nop` (no architectural effect on its state)
+        18 => format!(
+            "{}\n  {}",
+            r.pick(&[
+                "wfi", "yield", "wfe", "sev", "wfi.w", "yield.w", "wfe.w", "sev.w"
+            ]),
+            body(r, "")
+        ),
+        // Exclusives, in self-contained blocks (the monitor is clear before and after each):
+        // `ldrex`; register-only work; `strex` at the same address and size (succeeds), or with
+        // a `clrex` before the `strex` (fails). QEMU also compares the address and the memory
+        // value; Cortex-M does not. Which of a different address or an intervening store makes
+        // a `strex` fail is IMPLEMENTATION DEFINED, so neither is generated.
+        19 => {
+            let (suffix, size) = [("", 4), ("b", 1), ("h", 2)][r.below(3) as usize];
+            let off = size * r.below(64 / size);
+            let (setup, addr) = if size == 4 && r.coin() {
+                (String::new(), format!("[r11, #{off}]"))
+            } else {
+                (format!("add.w r10, r11, #{off}\n  "), "[r10]".to_string())
+            };
+            let rt = dst(r);
+            let rd = loop {
+                let d = dst(r);
+                if d != rt {
+                    break d;
+                }
+            };
+            let rv = loop {
+                let v = src(r);
+                if v != rd {
+                    break v;
+                }
+            };
+            let middle = match r.below(3) {
+                0 => String::new(),
+                1 => format!("adds {rt}, {rt}, #1\n  "),
+                _ => "clrex\n  ".to_string(),
+            };
+            format!("{setup}ldrex{suffix} {rt}, {addr}\n  {middle}strex{suffix} {rd}, {rv}, {addr}")
+        }
+        20 => format!("clrex\n  {}", body(r, "")),
+        // PRIMASK reads (0 in both: qemu-arm runs unprivileged and ignores the writes, so
+        // `msr primask` and `cpsid`/`cpsie` are not generated)
+        21 => format!("mrs {}, primask\n  {}", dst(r), body(r, "")),
         _ => body(r, ""),
     }
 }
@@ -829,7 +920,7 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             .status()
             .is_ok_and(|s| s.success());
     assert!(probed, "clang or ld.lld failed on the probe program");
-    for cpu in ["cortex-m4", "cortex-m7"] {
+    for cpu in CPUS {
         let out = Command::new(&qemu)
             .args(["-cpu", cpu])
             .arg(dir.join("probe.elf"))
@@ -876,7 +967,7 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             .success();
         assert!(ok, "ld.lld failed on {}", obj.display());
         let mut dumps = Vec::new();
-        for cpu in ["cortex-m4", "cortex-m7"] {
+        for cpu in CPUS {
             let out = Command::new(&qemu)
                 .args(["-cpu", cpu])
                 .arg(&elf)
@@ -894,12 +985,14 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             mask_apsr(&mut d);
             dumps.push(d);
         }
-        assert_eq!(
-            dumps[0],
-            dumps[1],
-            "cortex-m4 and cortex-m7 differ on {}",
-            elf.display()
-        );
+        for (cpu, d) in CPUS.iter().zip(&dumps).skip(1) {
+            assert_eq!(
+                &dumps[0],
+                d,
+                "cortex-m4 and {cpu} differ on {}",
+                elf.display()
+            );
+        }
         want.push(hex(&dumps[0]));
 
         let e = parse(&std::fs::read(&elf).unwrap());
@@ -968,7 +1061,10 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             ));
         }
     }
-    eprintln!("{n} programs compared against qemu-arm -cpu cortex-m4 and cortex-m7");
+    eprintln!(
+        "{n} programs compared against qemu-arm -cpu {}",
+        CPUS.join(", ")
+    );
     assert!(
         bad.is_empty(),
         "{} programs differ:\n{}",

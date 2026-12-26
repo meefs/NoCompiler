@@ -242,10 +242,28 @@ impl Program {
         }
     }
 
+    /// Thumb: the regions each function reaches through a pointer stored in a field of a pointer
+    /// parameter (`thumb_arch::nested_requirements`); empty for the other targets.
+    pub fn nested_requirements(
+        &self,
+        raw: &BTreeMap<String, BTreeMap<Reg, Var>>,
+        plain: &memory::Requirements,
+        callee_borrows: &BTreeMap<String, Vec<thumb_arch::CalleeBorrow>>,
+    ) -> BTreeMap<String, thumb_arch::Nested> {
+        match self {
+            Self::Thumb(funcs) => {
+                thumb_arch::nested_requirements(funcs, raw, &BTreeMap::new(), plain, callee_borrows)
+            }
+            _ => BTreeMap::new(),
+        }
+    }
+
+    /// `callee_borrows`: the byte borrows of assumed (Thumb) callee contracts, by callee.
     pub fn requirements(
         &self,
         raw: &BTreeMap<String, BTreeMap<Reg, Var>>,
         chc_solver: Option<&Path>,
+        callee_borrows: &BTreeMap<String, Vec<thumb_arch::CalleeBorrow>>,
     ) -> (memory::Requirements, BTreeMap<String, usize>) {
         match self {
             Self::Riscv64(funcs) => memory::requirements(funcs, raw, chc_solver),
@@ -275,7 +293,10 @@ impl Program {
                         }
                     }
                 }
-                (thumb_arch::requirements(funcs, raw, &pruned), refined)
+                (
+                    thumb_arch::requirements(funcs, raw, &pruned, callee_borrows),
+                    refined,
+                )
             }
         }
     }
@@ -359,7 +380,15 @@ impl Program {
         slices: &[loops::Slice],
         ensures: Option<&str>,
     ) -> Option<BTreeMap<usize, String>> {
-        self.machine_func(name)
-            .map(|func| loops::annotate_with(&func, state, names, slices, ensures))
+        let annotations = self
+            .machine_func(name)
+            .map(|func| loops::annotate_with(&func, state, names, slices, ensures))?;
+        Some(match self {
+            Self::Thumb(funcs) => match funcs.iter().find(|f| f.name == name) {
+                Some(func) => thumb_arch::bind_saved_frame(func, annotations),
+                None => annotations,
+            },
+            _ => annotations,
+        })
     }
 }

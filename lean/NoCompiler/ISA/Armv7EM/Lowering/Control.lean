@@ -119,6 +119,15 @@ theorem nop_ok (prof : Profile) (P : Perm32) (width : Nat) (s : State) :
     InstrOk prof P (.nop width) s := by
   simp [InstrOk, access, Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, Instr.isBranch]
 
+theorem barrier_exec (prof : Profile) (kind : Barrier) (s : State) :
+    exec prof (.barrier kind) s = some ((s.setPc (s.pc + BitVec.ofNat 32 4)).advanceIT) := by
+  simp [exec, Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, itIllegal, Instr.isBranch,
+    spWriteGuard, Instr.width]
+
+theorem barrier_ok (prof : Profile) (P : Perm32) (kind : Barrier) (s : State) :
+    InstrOk prof P (.barrier kind) s := by
+  simp [InstrOk, access, Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, Instr.isBranch]
+
 theorem enterIT_run (prof : Profile) (firstCond : Cond) (mask : BitVec 4) (s : State) :
     MOp.run sem (enterIT firstCond mask) (view s) =
       ((exec prof (.it firstCond mask) s).elim .fault (fun s' => .ok (view s')), []) := by

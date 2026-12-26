@@ -1,0 +1,86 @@
+# The loop heads of the quad micro-kernel (mtl5_quad_i8i32): one k group per iteration on
+# both sides. The original keeps A and B 16 bytes ahead in x9 and x10; the candidate's
+# pointers are x9 and x10. Both have saved d8 below sp (the same word). The sixteen
+# accumulators are the same registers on both sides (candidates/gen.py QUAD_ACC).
+outs
+zone 0
+
+cut L mtl5_quad_i8i32+0xa0 R .Lquad_loop
+  vars n pa pb s8 q23a q23b q22a q22b q21a q21b q20a q20b q19a q19b q18a q18b q17a q17b q16a q16b q7a q7b q6a q6b q5a q5b q4a q4b q3a q3b q2a q2b q1a q1b q0a q0b
+  L x0 = x0
+  R x0 = x0
+  L x8 = n
+  R x8 = n
+  L x9 = pa + 16
+  R x9 = pa
+  L x10 = pb + 16
+  R x10 = pb
+  L free x11 x12
+  L sp = sp - 16
+  R sp = sp - 16
+  slot L sp - 16 8 = s8
+  slot R sp - 16 8 = s8
+  L v23.d0 = q23a
+  R v23.d0 = q23a
+  L v23.d1 = q23b
+  R v23.d1 = q23b
+  L v22.d0 = q22a
+  R v22.d0 = q22a
+  L v22.d1 = q22b
+  R v22.d1 = q22b
+  L v21.d0 = q21a
+  R v21.d0 = q21a
+  L v21.d1 = q21b
+  R v21.d1 = q21b
+  L v20.d0 = q20a
+  R v20.d0 = q20a
+  L v20.d1 = q20b
+  R v20.d1 = q20b
+  L v19.d0 = q19a
+  R v19.d0 = q19a
+  L v19.d1 = q19b
+  R v19.d1 = q19b
+  L v18.d0 = q18a
+  R v18.d0 = q18a
+  L v18.d1 = q18b
+  R v18.d1 = q18b
+  L v17.d0 = q17a
+  R v17.d0 = q17a
+  L v17.d1 = q17b
+  R v17.d1 = q17b
+  L v16.d0 = q16a
+  R v16.d0 = q16a
+  L v16.d1 = q16b
+  R v16.d1 = q16b
+  L v7.d0 = q7a
+  R v7.d0 = q7a
+  L v7.d1 = q7b
+  R v7.d1 = q7b
+  L v6.d0 = q6a
+  R v6.d0 = q6a
+  L v6.d1 = q6b
+  R v6.d1 = q6b
+  L v5.d0 = q5a
+  R v5.d0 = q5a
+  L v5.d1 = q5b
+  R v5.d1 = q5b
+  L v4.d0 = q4a
+  R v4.d0 = q4a
+  L v4.d1 = q4b
+  R v4.d1 = q4b
+  L v3.d0 = q3a
+  R v3.d0 = q3a
+  L v3.d1 = q3b
+  R v3.d1 = q3b
+  L v2.d0 = q2a
+  R v2.d0 = q2a
+  L v2.d1 = q2b
+  R v2.d1 = q2b
+  L v1.d0 = q1a
+  R v1.d0 = q1a
+  L v1.d1 = q1b
+  R v1.d1 = q1b
+  L v0.d0 = q0a
+  R v0.d0 = q0a
+  L v0.d1 = q0b
+  R v0.d1 = q0b

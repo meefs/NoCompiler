@@ -1,3 +1,4 @@
+import NoCompiler.ISA.AArch64.Rel.ApproxRms
 import NoCompiler.ISA.AArch64.Rel.ApproxInfer
 import NoCompiler.ISA.AArch64.Rel.Main
 import NoCompiler.Rel.Approx.Check
@@ -31,14 +32,6 @@ namespace NoCompiler.ISA.AArch64.Rel.Approx
 open NoCompiler.Rel NoCompiler.Rel.Gen NoCompiler.Rel.Approx NoCompiler.FP Arm64
 open NoCompiler.ISA.AArch64 (preservedRegs)
 open NoCompiler.ISA.AArch64.Rel (mach isa Obs obsOf RelEntry sym_sound)
-
-theorem cutT32_bit (ρ : Env) (t : Tm) (k b : Nat) (hb : b < 64) :
-    ((cutT 32 t k).W ρ).getLsbD b = (decide (b < 32) && (t.W ρ).getLsbD (b + 32 * k)) := by
-  rw [cutT_W ρ (by decide), mskT_getLsbD ρ (by decide) _ b hb, W_nfSh]
-  simp only [evalSh, BitVec.getLsbD_ushiftRight]
-  rw [Nat.add_comm (32 * k) b]
-
-instance : Lanes := ⟨isa, cutT 32, cutT32_bit⟩
 
 theorem fpU_zext : Zext32 fpU := by
   intro k a b c hd hk
@@ -156,19 +149,94 @@ def ApproxEquivF (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR :
     (fun s => s) (fun s => s.setPC eR) (fun s => s.pc = eL ∧ RelEntry DL DR s ∧ pre s ∧ S.Pre s)
     (ObsEq o S)
 
+def finalWith (dec : Path → Tm → Option Bool) (X : Cert) (S : AFull) (outc : Path → Tol → Tm → Tm → Bool)
+    (memc : Path → Tm → Tm → Bool) (L R : Side) (P : Path) : Bool :=
+  isa.cutOk L R &&
+    ((X.outs ++ preservedRegs).all (fun r => eqUnder dec 4 P (get L r) (get R r)) &&
+      (memc P L.mem R.mem &&
+        (S.outs.all fun A => outc P (S.tolM A)
+          (low32 S.dbl (nf (.ld (ldOfWidth S.w) L.mem A)))
+          (low32 S.dbl (nf (.ld (ldOfWidth S.w) R.mem A)))) &&
+        (S.vouts.all fun q => decide (q.1 < 32) && decide (q.2 < 128 / S.e) &&
+          outc P (S.tolV q) (low32 S.dbl (rdL L q.1 S.e q.2)) (low32 S.dbl (rdL R q.1 S.e q.2))) &&
+        (List.range' 8 8).all fun j => eqUnder dec 4 P (rdL L j 64 0) (rdL R j 64 0)))
+
+theorem finalWith_sound {dec : Path → Tm → Option Bool} (hdec : DecSound dec) {X : Cert} {S : AFull}
+    {outc : Path → Tol → Tm → Tm → Bool} {memc : Path → Tm → Tm → Bool} {s : Arm64.State} {DL DR : Dom} {mt : Mem} {env : Env}
+    {a b : Side} {path : Path} {u v : Arm64.State}
+    (hpath : path.Holds env) (checked : finalWith dec X S outc memc a b path = true)
+    (ctx : Gen.Ctx (M := mach) isa env s DL DR X.entryMemR mt)
+    (left : Gen.Rep mach isa.ra env a u) (right : Gen.Rep mach isa.ra env b v) (hpcab : a.pc = b.pc)
+    (hreg : ∀ A ∈ S.outs, regOnly A = true)
+    (hO : ∀ t tL tR, outc path t tL tR = true → ∃ vL vR, valW S.dbl (tL.W env) = some vL ∧
+      valW S.dbl (tR.W env) = some vR ∧ t.Ok vL vR)
+    (hM : memc path a.mem b.mem = true →
+      (∀ x, ¬ (Spec.stackRegion s (obsOf X).zone).mem x →
+        (∀ A ∈ S.outs, S.w ≤ (x - A.W (entryEnv (M := mach) s)).toNat) →
+        (∀ p, S.aout = some p → ¬ inArr S.w (p.2.W (entryEnv (M := mach) s)).toNat
+          (p.1.W (entryEnv (M := mach) s)) x) → a.mem.M env x = b.mem.M env x) ∧
+      (∀ p, S.aout = some p → ∀ i, i < (p.2.W (entryEnv (M := mach) s)).toNat →
+        ElemOk S.dbl S.w S.eps (a.mem.M env) (b.mem.M env)
+          (p.1.W (entryEnv (M := mach) s) + BitVec.ofNat 64 (S.w * i)))) :
+    ObsEq (obsOf X) S s u v := by
+  simp only [finalWith, Bool.and_eq_true, List.all_eq_true] at checked
+  obtain ⟨_, hregs, ⟨⟨hmem, hout⟩, hvout⟩, hcs⟩ := checked
+  have eqs (x y : Tm) (h : eqUnder dec 4 path x y = true) := eqUnder_sound hdec 4 path x y h hpath
+  have hA : ∀ A ∈ S.outs, A.W env = A.W (entryEnv (M := mach) s) := fun A hA =>
+    regOnly_W (fun i hi => by rw [ctx.regs i hi]; simp [entryEnv, Gen.regN, hi]) A (hreg A hA)
+  obtain ⟨hM1, hM2⟩ := hM hmem
+  have m1 := left.2.2.2.2.1
+  have m2 := right.2.2.2.2.1
+  change NoCompiler.ISA.AArch64.mem u = _ at m1
+  change NoCompiler.ISA.AArch64.mem v = _ at m2
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · have a1 := left.1; have b1 := right.1; rw [hpcab] at a1
+    change mach.pc u = mach.pc v
+    revert a1 b1; cases b.pc <;> intro a1 b1 <;> simp only at a1 b1 <;> rw [a1, b1]
+  · exact left.2.1.trans right.2.1.symm
+  · intro r hr
+    have e := eqs _ _ (hregs r hr)
+    have := (left.get r.isLt).symm.trans (e.trans (right.get r.isLt))
+    exact (NoCompiler.ISA.AArch64.Rel.regN_reg (u : Arm64.State) r).symm.trans
+      (this.trans (NoCompiler.ISA.AArch64.Rel.regN_reg (v : Arm64.State) r))
+  · intro x hx ho hao
+    rw [m1, m2]; exact hM1 x hx ho hao
+  · intro A hA'
+    obtain ⟨vL, vR, h1, h2, h3⟩ := hO _ _ _ (hout A hA')
+    change valW S.dbl ((low32 S.dbl _).W env) = _ at h1
+    change valW S.dbl ((low32 S.dbl _).W env) = _ at h2
+    rw [low32_val, ld_out_W, hA A hA'] at h1
+    rw [low32_val, ld_out_W, hA A hA'] at h2
+    refine ⟨vL, vR, ?_, ?_, h3⟩
+    · unfold outVal; rw [m1]; exact h1
+    · unfold outVal; rw [m2]; exact h2
+  · intro q hq
+    obtain ⟨⟨hj32, hi⟩, ho⟩ := hvout q hq
+    have hj32 : q.1 < 32 := of_decide_eq_true hj32
+    have hi : q.2 < 128 / S.e := of_decide_eq_true hi
+    have he : okE S.e = true := by unfold AFull.e AOut.e; split <;> decide
+    obtain ⟨vL, vR, h1, h2, h3⟩ := hO _ _ _ ho
+    change valW S.dbl ((low32 S.dbl (rdL a q.1 S.e q.2)).W env) = some vL at h1
+    change valW S.dbl ((low32 S.dbl (rdL b q.1 S.e q.2)).W env) = some vR at h2
+    rw [low32_val, rdL_W left.2.2.2.2.2 hj32 he hi] at h1
+    rw [low32_val, rdL_W right.2.2.2.2.2 hj32 he hi] at h2
+    exact ⟨vL, vR, h1, h2, h3⟩
+  · intro p hp i hi
+    obtain ⟨vL, vR, h1, h2', h3⟩ := hM2 p hp i hi
+    refine ⟨vL, vR, ?_, ?_, h3⟩
+    · unfold outVal; rw [m1]; exact h1
+    · unfold outVal; rw [m2]; exact h2'
+  · intro j h8 h16
+    have hj : j < 32 := by omega
+    have he : okE 64 = true := by decide
+    have e := eqs _ _ (hcs j (List.mem_range'_1.mpr ⟨h8, by omega⟩))
+    rw [rdL_W left.2.2.2.2.2 hj he (by decide), rdL_W right.2.2.2.2.2 hj he (by decide)] at e
+    exact e
+
 /-- The approximate return check. -/
 def approxFinal (dec : Path → Tm → Option Bool) (X : Cert) (S : AFull) : SegmentChecks where
   cut := approxCut dec S
-  final := fun L R P =>
-    isa.cutOk L R &&
-      ((X.outs ++ preservedRegs).all (fun r => eqUnder dec 4 P (get L r) (get R r)) &&
-        (memOk dec X S P L.mem R.mem &&
-          (S.outs.all fun A => outOk dec X S P (S.tolM A)
-            (low32 S.dbl (nf (.ld (ldOfWidth S.w) L.mem A)))
-            (low32 S.dbl (nf (.ld (ldOfWidth S.w) R.mem A)))) &&
-          (S.vouts.all fun q => decide (q.1 < 32) && decide (q.2 < 128 / S.e) &&
-            outOk dec X S P (S.tolV q) (low32 S.dbl (rdL L q.1 S.e q.2)) (low32 S.dbl (rdL R q.1 S.e q.2))) &&
-          (List.range' 8 8).all fun j => eqUnder dec 4 P (rdL L j 64 0) (rdL R j 64 0)))
+  final := finalWith dec X S (ApproxRms.outOkF dec X S) (memOk dec X S)
 
 /-- The checker: straight-line segments or one reduction loop, one entry memory, outputs over
     the entry registers. -/
@@ -333,17 +401,31 @@ theorem checkWithF_sound {dec : Path → Tm → Option Bool} (hdec : DecSound de
     hctx hL hR rfl rfl (factsPath_holds hpre) hentry
     (fun env a b path u v inv hpath checked ctx left right hpcab _ => by
       obtain ⟨hu, hr, -, -, hI, hJ, hP⟩ := inv
-      simp only [approxFinal, Bool.and_eq_true, List.all_eq_true] at checked
-      obtain ⟨_, hregs, ⟨⟨hmem, hout⟩, hvout⟩, hcs⟩ := checked
       have eqs (x y : Tm) (h : eqUnder (decLem X.lemmas dec) 4 path x y = true) :=
         eqUnder_sound hdec' 4 path x y h hpath
       have hA : ∀ A ∈ S.outs, A.W env = A.W (entryEnv (M := mach) s) := fun A hA =>
         regOnly_W (fun i hi => by rw [ctx.regs i hi]; simp [entryEnv, Gen.regN, hi]) A (hreg A hA)
       -- an output's two terms, checked by `outOk`: finite and within `eps`
-      have hO : ∀ t tL tR, outOk (decLem X.lemmas dec) X S.normed path t tL tR = true →
+      have hO0 : ∀ (P' : Path), P'.Holds env → ∀ t tL tR,
+          ApproxRms.outOkF0 (decLem X.lemmas dec) X S.normed P' t tL tR = true →
           ∃ vL vR, valW S.dbl (tL.W env) = some vL ∧ valW S.dbl (tR.W env) = some vR ∧
             t.Ok vL vR := by
-        intro t tL tR ho
+        intro P' hP' t tL tR ho
+        simp only [ApproxRms.outOkF0, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at ho
+        rcases ho with ho | ⟨⟨hrel, heps⟩, ho⟩
+        rotate_left
+        · -- the square root of a mean after the loop
+          split at ho
+          · rename_i L C Cs hl hx
+            have hl' : S.loop = some L := by simpa [AFull.normed] using hl
+            have hC : C ∈ X.cuts := by rw [hx]; exact List.mem_cons_self
+            obtain ⟨L', hl2, hs, -⟩ := hloop C hC
+            rw [hl'] at hl2; cases hl2
+            obtain ⟨vL, vR, h1, h2, h3⟩ := ApproxRms.rmsOut_sound hdec' (S := S.normed)
+              (by rw [loopStatic_normed]; exact hs) (hI L C hl' hC) (ufSpec_of hu)
+              hu hr hP' ho
+            exact ⟨vL, vR, h1, h2, Tol.ok_of_abs hrel (Rat.le_trans h3 heps)⟩
+          · cases ho
         simp only [outOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at ho
         rcases ho with (ho | ⟨hx0, ho⟩) | ⟨⟨hrel, heps⟩, ho⟩
         · exact tolOk_sound hr (ufOk_of hu) (uf1Ok_of hu) ho
@@ -356,11 +438,30 @@ theorem checkWithF_sound {dec : Path → Tm → Option Bool} (hdec : DecSound de
             obtain ⟨L', hl2, hs, -⟩ := hloop C hC
             rw [hl'] at hl2; cases hl2
             obtain ⟨vL, vR, h1, h2, h3⟩ := pairOut_sound hdec' (S := S.normed)
-              (by rw [loopStatic_normed]; exact hs) (hI L C hl' hC) (ufSpec_of hu) hr hpath ho
+              (by rw [loopStatic_normed]; exact hs) (hI L C hl' hC) (ufSpec_of hu) hr hP' ho
             exact ⟨vL, vR, h1, h2, Tol.ok_of_abs hrel (Rat.le_trans h3 heps)⟩
           · cases ho
+      -- an output selected by a condition (`fcsel`): each case on the path extended by it
+      have hO : ∀ t tL tR, ApproxRms.outOkF (decLem X.lemmas dec) X S.normed path t tL tR = true →
+          ∃ vL vR, valW S.dbl (tL.W env) = some vL ∧ valW S.dbl (tR.W env) = some vR ∧
+            t.Ok vL vR := by
+        intro t tL tR ho
+        simp only [ApproxRms.outOkF, Bool.or_eq_true] at ho
+        rcases ho with ho | ho
+        · exact hO0 path hpath t tL tR ho
+        · exact ApproxRms.iteOut_sound (G := fun x y => ∃ vL vR, valW S.dbl x = some vL ∧
+            valW S.dbl y = some vR ∧ t.Ok vL vR)
+            (fun P' x y hP' h => by
+              obtain ⟨vL, vR, h1, h2, h3⟩ := hO0 P' hP' t _ _ h
+              have e : S.normed.dbl = S.dbl := rfl
+              rw [e, low32_val, nf_W] at h1 h2
+              exact ⟨vL, vR, h1, h2, h3⟩) hpath ho
       have hE : ∀ t, regOnly t = true → t.W env = t.W (entryEnv (M := mach) s) := fun t ht =>
         regOnly_W (fun i hi => by rw [ctx.regs i hi]; simp [entryEnv, Gen.regN, hi]) t ht
+      refine (finalWith_sound (S := S.normed) (outc := ApproxRms.outOkF (decLem X.lemmas dec) X S.normed)
+        (memc := memOk (decLem X.lemmas dec) X S.normed) hdec' hpath checked ctx left right hpcab hreg hO ?_ :
+        ObsEq (obsOf X) S.normed s u v)
+      intro hmem
       simp only [memOk, Bool.or_eq_true, Bool.and_eq_true] at hmem
       -- a map loop's last iteration: the memories but for the output array, its elements
       have hlastF : (match S.normed.loop, X.cuts with
@@ -394,21 +495,8 @@ theorem checkWithF_sound {dec : Path → Tm → Option Bool} (hdec : DecSound de
             rw [hp2, hE _ hn, hE _ hp1] at m1 m2
             exact ⟨p, rfl, by rw [hp2]; exact m1, by rw [hp2]; exact m2⟩
         · cases hl0
-      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-      · have a1 := left.1; have b1 := right.1; rw [hpcab] at a1
-        change mach.pc u = mach.pc v
-        revert a1 b1; cases b.pc <;> intro a1 b1 <;> simp only at a1 b1 <;> rw [a1, b1]
-      · exact left.2.1.trans right.2.1.symm
-      · intro r hr
-        have e := eqs _ _ (hregs r hr)
-        have := (left.get r.isLt).symm.trans (e.trans (right.get r.isLt))
-        exact (NoCompiler.ISA.AArch64.Rel.regN_reg (u : Arm64.State) r).symm.trans
-          (this.trans (NoCompiler.ISA.AArch64.Rel.regN_reg (v : Arm64.State) r))
+      constructor
       · intro x hx ho hao
-        have m1 := left.2.2.2.2.1; have m2 := right.2.2.2.2.1
-        change NoCompiler.ISA.AArch64.mem u = _ at m1
-        change NoCompiler.ISA.AArch64.mem v = _ at m2
-        rw [m1, m2]
         rcases hmem with ⟨hmx, -⟩ | hlast
         · refine memEqX_sound env eqs hmx x ?_ (fun A hA' => by rw [hA A hA']; exact ho A hA')
           have e : env.w Lanes.isa.sp = reg s Reg.sp := by
@@ -418,35 +506,8 @@ theorem checkWithF_sound {dec : Path → Tm → Option Bool} (hdec : DecSound de
           exact hx
         · obtain ⟨p, hp, h1, -⟩ := hlastF hlast
           exact h1 x (hao p hp)
-      · intro A hA'
-        have hO := hO _ _ _ (hout A hA')
-        obtain ⟨vL, vR, h1, h2, h3⟩ := hO
-        change valW S.dbl ((low32 S.dbl _).W env) = _ at h1
-        change valW S.dbl ((low32 S.dbl _).W env) = _ at h2
-        rw [low32_val, ld_out_W, hA A hA'] at h1
-        rw [low32_val, ld_out_W, hA A hA'] at h2
-        have m1 := left.2.2.2.2.1
-        have m2 := right.2.2.2.2.1
-        change NoCompiler.ISA.AArch64.mem u = _ at m1
-        change NoCompiler.ISA.AArch64.mem v = _ at m2
-        refine ⟨vL, vR, ?_, ?_, h3⟩
-        · unfold outVal; rw [m1]; exact h1
-        · unfold outVal; rw [m2]; exact h2
-      · intro q hq
-        obtain ⟨⟨hj32, hi⟩, ho⟩ := hvout q hq
-        have hj32 : q.1 < 32 := of_decide_eq_true hj32
-        have hi : q.2 < 128 / S.e := of_decide_eq_true hi
-        have he : okE S.e = true := by unfold AFull.e AOut.e; split <;> decide
-        obtain ⟨vL, vR, h1, h2, h3⟩ := hO _ _ _ ho
-        change valW S.dbl ((low32 S.dbl (rdL a q.1 S.e q.2)).W env) = some vL at h1
-        change valW S.dbl ((low32 S.dbl (rdL b q.1 S.e q.2)).W env) = some vR at h2
-        rw [low32_val, rdL_W left.2.2.2.2.2 hj32 he hi] at h1
-        rw [low32_val, rdL_W right.2.2.2.2.2 hj32 he hi] at h2
-        exact ⟨vL, vR, h1, h2, h3⟩
       · intro p hp i hi
-        have m1 := left.2.2.2.2.1; have m2 := right.2.2.2.2.1
-        change NoCompiler.ISA.AArch64.mem u = _ at m1
-        change NoCompiler.ISA.AArch64.mem v = _ at m2
+        change S.aout = some p at hp
         rcases hmem with ⟨-, hz⟩ | hlast
         · have hz' : proves (decLem X.lemmas dec) path (.br .beq p.2 (.lit 0)) = true := by
             simpa [AFull.normed, hp] using hz
@@ -455,16 +516,7 @@ theorem checkWithF_sound {dec : Path → Tm → Option Bool} (hdec : DecSound de
           rw [← hE _ (haoP p hp).2, this] at hi; simp at hi
         · obtain ⟨p', hp', -, h2⟩ := hlastF hlast
           rw [hp] at hp'; cases hp'
-          obtain ⟨vL, vR, h1, h2', h3⟩ := h2 i hi
-          refine ⟨vL, vR, ?_, ?_, h3⟩
-          · unfold outVal; rw [m1]; exact h1
-          · unfold outVal; rw [m2]; exact h2'
-      · intro j h8 h16
-        have hj : j < 32 := by omega
-        have he : okE 64 = true := by decide
-        have e := eqs _ _ (hcs j (List.mem_range'_1.mpr ⟨h8, by omega⟩))
-        rw [rdL_W left.2.2.2.2.2 hj he (by decide), rdL_W right.2.2.2.2.2 hj he (by decide)] at e
-        exact e)
+          exact h2 i hi)
     hrL hrR
 
 /-! ## The specification, apart from the proof's hints -/
@@ -687,9 +739,12 @@ def boundA (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
     if F.aout.isSome then none else
     let S := F.normed
     let needs := (finalsA dec cL DL eL cR DR eR (withLoopFacts X F)).flatMap fun (L, R, P) =>
-      S.outs.map (fun A => outNeed dec X S P (low32 S.dbl (nf (.ld (ldOfWidth S.w) L.mem A)))
+      let need := fun tL tR => minO (outNeed dec X S P tL tR) (match S.loop, X.cuts with
+        | some loop, C :: _ => ApproxRms.rmsNeed dec S loop C P tL tR
+        | _, _ => none)
+      S.outs.map (fun A => need (low32 S.dbl (nf (.ld (ldOfWidth S.w) L.mem A)))
           (low32 S.dbl (nf (.ld (ldOfWidth S.w) R.mem A)))) ++
-        S.vouts.map fun q => outNeed dec X S P (low32 S.dbl (rdL L q.1 S.e q.2))
+        S.vouts.map fun q => need (low32 S.dbl (rdL L q.1 S.e q.2))
           (low32 S.dbl (rdL R q.1 S.e q.2))
     needs.foldl (fun acc n => match acc, n with
       | some a, some b => some (maxR a b)

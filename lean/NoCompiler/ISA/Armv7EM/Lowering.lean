@@ -4,6 +4,8 @@ import NoCompiler.ISA.Armv7EM.Lowering.LoadBlock
 import NoCompiler.ISA.Armv7EM.Lowering.Move
 import NoCompiler.ISA.Armv7EM.Lowering.Fields
 import NoCompiler.ISA.Armv7EM.Lowering.Memory
+import NoCompiler.ISA.Armv7EM.Lowering.Exclusive
+import NoCompiler.ISA.Armv7EM.Lowering.Primask
 
 namespace NoCompiler.ISA.Armv7EM
 
@@ -13,6 +15,7 @@ namespace Lowering
 
 def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
+  | .barrier _ => some (fallthrough 4)
   | .it firstCond mask => some (enterIT firstCond mask)
   | .b imm width => some (branch imm width)
   | .bCond cond imm width => some (conditionalBranch cond imm width)
@@ -54,6 +57,8 @@ def lower : Instr → Option (List Op)
   | .smlal rdLo rdHi rn rm => some (multiplyWideAccumulate true rdLo rdHi rn rm)
   | .smlalxy rdLo rdHi rn rm nTop mTop => some (multiplyHalfWideAccumulate rdLo rdHi rn rm nTop mTop)
   | .smlald rdLo rdHi rn rm swap => some (multiplyDualWideAccumulate rdLo rdHi rn rm swap)
+  | .umaal rdLo rdHi rn rm => some (multiplyDoubleAccumulate rdLo rdHi rn rm)
+  | .smmul rd rn rm ra sub round => some (multiplyMostSignificant rd rn rm ra sub round)
   | .bfc rd lsb msb => some (clearBits rd lsb msb)
   | .bfi rd rn lsb msb => some (insertBits rd rn lsb msb)
   | .bfx signed rd rn lsb wm1 => some (extractBits signed rd rn lsb wm1)
@@ -89,7 +94,13 @@ def lower : Instr → Option (List Op)
   | .stm rn rl wb width => some (stm rn rl wb width)
   | .strd rt rt2 rn mode => some (storeDual rt rt2 rn mode)
   | .ldrd rt rt2 rn mode => some (loadDual rt rt2 rn mode)
-  | _ => none
+  | .ldrex w rt rn imm => some (loadExclusive w rt rn imm)
+  | .strex w rd rt rn imm => some (storeExclusive w rd rt rn imm)
+  | .clrex => some clearExclusive
+  | .mrsPrimask rd => some (readPrimask rd)
+  | .msrPrimask rn => some (writePrimask rn)
+  | .cps disable => some (changePrimask disable)
+  | .fpUnsupported _ | .sysUnsupported _ _ => none
 
 def lowerFor (prof : Profile) (i : Instr) : Option (List Op) :=
   if prof.allowsFeature i.feature then lower i else none
@@ -106,6 +117,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     (MOp.run sem ops (view s)).1 = (exec prof i s).elim .fault (fun s' => .ok (view s')) := by
   cases i <;> simp [lower] at hl
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
+  case barrier kind => subst ops; rw [nop_run, barrier_exec]; rfl
   case it firstCond mask => subst ops; rw [enterIT_run prof]
   case b imm width => subst ops; rw [branch_run prof]
   case bCond cond imm width => subst ops; rw [conditionalBranch_run prof]
@@ -157,6 +169,8 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case smlal rdLo rdHi rn rm => subst ops; rw [smlal_run prof]
   case smlalxy rdLo rdHi rn rm nTop mTop => subst ops; rw [smlalxy_run prof rdLo rdHi rn rm nTop mTop s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
   case smlald rdLo rdHi rn rm swap => subst ops; rw [smlald_run prof rdLo rdHi rn rm swap s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
+  case umaal rdLo rdHi rn rm => subst ops; rw [umaal_run prof rdLo rdHi rn rm s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
+  case smmul rd rn rm ra sub round => subst ops; rw [smmul_run prof rd rn rm ra sub round s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
   case bfc rd lsb msb => subst ops; rw [clearBits_run prof]
   case bfi rd rn lsb msb => subst ops; rw [insertBits_run prof]
   case bfx signed rd rn lsb wm1 => subst ops; rw [extractBits_run prof]
@@ -190,6 +204,13 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case stm rn rl wb width => subst ops; rw [stm_run prof]
   case strd rt rt2 rn mode => subst ops; rw [storeDual_run prof]
   case ldrd rt rt2 rn mode => subst ops; rw [loadDual_run prof]
+  case ldrex sz rt rn imm => subst ops; exact congrArg Prod.fst (loadExclusive_run prof sz rt rn imm s)
+  case strex sz rd rt rn imm =>
+    subst ops; exact congrArg Prod.fst (storeExclusive_run prof sz rd rt rn imm s)
+  case clrex => subst ops; exact congrArg Prod.fst (clearExclusive_run prof s)
+  case mrsPrimask rd => subst ops; exact congrArg Prod.fst (readPrimask_run prof rd s)
+  case msrPrimask rn => subst ops; exact congrArg Prod.fst (writePrimask_run prof rn s)
+  case cps disable => subst ops; exact congrArg Prod.fst (changePrimask_run prof disable s)
 
 /-- Shared lowering for the opcode classes with an established exact correspondence. -/
 def isa (prof : Profile) : IsaLowering 32 where
@@ -221,6 +242,10 @@ def isa (prof : Profile) : IsaLowering 32 where
       subst ops
       rw [nop_run]
       simp [nop_ok]
+    case barrier kind =>
+      subst ops
+      rw [nop_run]
+      simp [barrier_ok]
     case b imm width =>
       subst ops
       rw [branch_run prof] at hnf ⊢
@@ -400,6 +425,14 @@ def isa (prof : Profile) : IsaLowering 32 where
       subst ops
       rw [smlald_run prof rdLo rdHi rn rm swap s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, show prof.dsp = true from hallow]
+    case umaal rdLo rdHi rn rm =>
+      subst ops
+      rw [umaal_run prof rdLo rdHi rn rm s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, show prof.dsp = true from hallow]
+    case smmul rd rn rm ra sub round =>
+      subst ops
+      rw [smmul_run prof rd rn rm ra sub round s (by simpa [Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, show prof.dsp = true from hallow]
     case bfc rd lsb msb =>
       subst ops
       rw [clearBits_run prof]
@@ -505,6 +538,38 @@ def isa (prof : Profile) : IsaLowering 32 where
         intro he
         exact hnf (by rw [he]; rfl)
       exact pop_access prof P rl width s hex
+    case ldrex sz rt rn imm =>
+      subst ops
+      have hr := loadExclusive_run prof sz rt rn imm s
+      rw [hr] at hnf ⊢
+      cases he : exec prof (.ldrex sz rt rn imm) s
+      · rw [he] at hnf; exact absurd rfl hnf
+      · simp only [Option.isSome_some, ↓reduceIte]
+        exact loadExclusive_ok prof P sz rt rn imm s
+    case strex sz rd rt rn imm =>
+      subst ops
+      have hr := storeExclusive_run prof sz rd rt rn imm s
+      rw [hr] at hnf ⊢
+      cases he : exec prof (.strex sz rd rt rn imm) s
+      · rw [he] at hnf; exact absurd rfl hnf
+      · simp only [Option.isSome_some, ↓reduceIte]
+        exact storeExclusive_ok prof P sz rd rt rn imm s
+    case clrex =>
+      subst ops
+      rw [clearExclusive_run prof s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature]
+    case mrsPrimask rd =>
+      subst ops
+      rw [readPrimask_run prof rd s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature]
+    case msrPrimask rn =>
+      subst ops
+      rw [writePrimask_run prof rn s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature]
+    case cps disable =>
+      subst ops
+      rw [changePrimask_run prof disable s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, NoCompiler.ISA.Armv7EM.Profile.allowsFeature]
     case ldm rn rl wb width =>
       subst ops
       rw [ldm_run prof] at hnf ⊢

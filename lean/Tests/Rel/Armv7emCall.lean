@@ -187,7 +187,7 @@ end
 /-- Instructions without a memory operand. -/
 def isMem : Instr → Bool
   | .ldr .. | .str .. | .ldrLit .. | .ldrd .. | .strd .. | .push .. | .pop .. | .ldm ..
-  | .stm .. | .fpUnsupported .. | .sysUnsupported .. => true
+  | .stm .. | .ldrex .. | .strex .. | .fpUnsupported .. | .sysUnsupported .. => true
   | _ => false
 
 theorem pureOk {prof : Profile} {P : Perm32} {i : Instr} {t : State} (ht : t.itState = 0#8)

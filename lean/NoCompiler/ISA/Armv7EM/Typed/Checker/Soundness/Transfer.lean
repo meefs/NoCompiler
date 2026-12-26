@@ -151,6 +151,15 @@ private theorem unsignedShape_eval {m : MState 32 Reg Aux} {e input : VExp 32 Re
     (hsign : ∀ k, op = .signedQuotient k ∨ op = .signedClearLow k → (input.eval m).msb = false) :
     (Int.ofNat (e.eval m).toNat) = Fn.UnsignedOp.result op (Int.ofNat (input.eval m).toNat) := by
   cases e <;> simp [Fn.unsignedShape] at h
+  case zext k a =>
+    obtain ⟨hk, rfl, rfl⟩ := h
+    have hlt : (a.eval m).toNat % 2 ^ k < 4294967296 :=
+      Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos k))
+        (by simpa using Nat.pow_le_pow_right (by decide : 0 < 2) hk)
+    have he : (a.eval m).toNat % 2 ^ k % 2 ^ 32 = (a.eval m).toNat % 2 ^ k :=
+      Nat.mod_eq_of_lt hlt
+    simp only [VExp.eval, Fn.UnsignedOp.result, BitVec.toNat_setWidth]
+    rw [he]; rfl
   rename_i bin l r
   cases bin <;> cases r <;> try simp [Fn.unsignedShape] at h
   case and.lit mask =>
@@ -467,6 +476,7 @@ theorem loadSlot_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
 /-- A field-backed load reads the tracked field value. -/
 theorem loadField_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
     {m : MState 32 Reg Aux} {ea : IExpr} {a : Addr32} {acc : Machine.Access} {e : IExpr}
+    (hH : ∀ p ∈ f.hypsOf S, p.holds ι)
     (h : Holds f E S (unview m) ι) (ha : HasInt32 ι a ea)
     (hc : f.loadField S ea acc = some e) :
     HasInt32 ι (Machine.loadVal m.mem acc a) e := by
@@ -474,7 +484,7 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
   split at hc
   case isFalse => cases hc
   rename_i hacc
-  cases hfa : f.fieldAddr? ea with
+  cases hfa : f.fieldAddr? (f.hypsOf S) ea with
   | none => rw [hfa] at hc; cases hc
   | some ic =>
   obtain ⟨i, c⟩ := ic
@@ -492,7 +502,7 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
   have haddr : a = BitVec.ofInt 32 (bc0.base.eval ι + g.off) := by
     apply BitVec.eq_of_toNat_eq
     have := hasInt32_iff.1 ha
-    rw [BitVec.toNat_ofInt, hgo, ← hea ι]
+    rw [BitVec.toNat_ofInt, hgo, ← hea ι hH]
     have h0 := Int.emod_nonneg (ea.eval ι) (show (2 ^ 32 : Int) ≠ 0 by decide)
     omega
   have hf' : NoCompiler.Typed.CapW.fieldHolds 4 ι m.mem bc0 ⟨g.off.toNat, g.val, g.byte, false⟩ := by
@@ -549,7 +559,7 @@ theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Typed.Ty} {�
         | some e =>
           simp [NoCompiler.ISA.Armv7EM.Typed.Fn.loadTransfer, NoCompiler.ISA.Armv7EM.Typed.Fn.loadAt, hea, hd, hck, hslot, hfld] at hc
           subst S'
-          have hv : HasInt32 ι v e := loadField_sound h ha hfld
+          have hv : HasInt32 ι v e := loadField_sound (baseFacts_hold sf he rfl hpre h) h ha hfld
           exact ⟨_, _, ι, hrun, hs.symm ▸ h.setReg_expr hdest hv, fun _ _ => rfl, hp⟩
       | some e =>
         simp [NoCompiler.ISA.Armv7EM.Typed.Fn.loadTransfer, NoCompiler.ISA.Armv7EM.Typed.Fn.loadAt, hea, hd, hck, hslot] at hc
@@ -611,7 +621,10 @@ private theorem lower_skipsInIT {i : Instr} {ops : List Op} {s : State}
   case nop width =>
     cases hl
     simp [skipsInIT, fallthrough, Instr.width]
-  case it | bCond | cbz =>
+  case barrier kind =>
+    cases hl
+    simp [skipsInIT, fallthrough, Instr.width]
+  case it | bCond | cbz | cps =>
     simp [itIllegal, hsIn] at hill
   case b | bl | bx | blx =>
     cases hl
@@ -666,7 +679,7 @@ private theorem lower_skipsInIT {i : Instr} {ops : List Op} {s : State}
   case fpUnsupported | sysUnsupported => cases hl
   all_goals
     cases hl
-    simp only [Instr.width, moveImmediate, writeValue, arithmeticImmediate, adr,
+    simp only [Instr.width, loadExclusive, storeExclusive, clearExclusive, readPrimask, writePrimask, moveImmediate, writeValue, arithmeticImmediate, adr,
       moveTop, shiftedWrite, shiftedNot, shiftedLog, divide, countLeadingZeros, reverse,
       extendData, saturating, multiplyHalfAccumulate, multiplyHalves, multiplyDual,
       multiplyDualAccumulate, saturatingAddSub, parallelAdd, multiplyWide, multiplyWideAccumulate,
@@ -909,17 +922,31 @@ private theorem guardGoal_eval {f : Fn} {E : Env32} {q : ValueFlow}
   unfold guardGoal at hc
   split at hc
   next e mask zero =>
-    by_cases ht : mask = 3#32 ∧ zero = 0#32 <;> simp [ht] at hc
-    obtain ⟨rfl, rfl⟩ := ht
+    by_cases ht : mask = 3#32 ∧ zero = 0#32
+    · simp [ht] at hc
+      obtain ⟨rfl, rfl⟩ := ht
+      obtain ⟨a, ha, rfl⟩ := hc
+      have hv := NoCompiler.ISA.Armv7EM.Lowering.affineWith_sound h hp ha (scratch_arg hscr)
+      have hd : a.eval ι % 4 = 0 := by
+        simpa [Constr.holds, Constr.eval] using hs
+      rw [hasInt32_iff, show (2 : Int) ^ 32 = 4294967296 from rfl] at hv
+      have hw : (e.eval m).toNat % 4 = 0 := by omega
+      have heq : (e.eval m) &&& 3#32 = 0#32 := by
+        apply BitVec.eq_of_toNat_eq
+        rw [BitVec.toNat_and, show (3#32).toNat = 2 ^ 2 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+        exact hw
+      simp [CExp.eval, VExp.eval, BinOp.eval, heq]
+    by_cases ht1 : mask = 1#32 ∧ zero = 0#32 <;> simp [ht, ht1] at hc
+    obtain ⟨rfl, rfl⟩ := ht1
     obtain ⟨a, ha, rfl⟩ := hc
     have hv := NoCompiler.ISA.Armv7EM.Lowering.affineWith_sound h hp ha (scratch_arg hscr)
-    have hd : a.eval ι % 4 = 0 := by
+    have hd : a.eval ι % 2 = 0 := by
       simpa [Constr.holds, Constr.eval] using hs
     rw [hasInt32_iff, show (2 : Int) ^ 32 = 4294967296 from rfl] at hv
-    have hw : (e.eval m).toNat % 4 = 0 := by omega
-    have heq : (e.eval m) &&& 3#32 = 0#32 := by
+    have hw : (e.eval m).toNat % 2 = 0 := by omega
+    have heq : (e.eval m) &&& 1#32 = 0#32 := by
       apply BitVec.eq_of_toNat_eq
-      rw [BitVec.toNat_and, show (3#32).toNat = 2 ^ 2 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+      rw [BitVec.toNat_and, show (1#32).toNat = 2 ^ 1 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
       exact hw
     simp [CExp.eval, VExp.eval, BinOp.eval, heq]
   next e zero =>
@@ -1247,6 +1274,79 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
           cases hfl
           exact ⟨v, 0#32, hw, HasIntW.ofInt 0, by simp,
             by simp [Lowering.unview, FlagExp.eval, addWithCarry, v], by simp, by simp⟩
+      next a value hflag =>
+        cases ha : NoCompiler.ISA.Armv7EM.Lowering.affine q.ty q.pc a (some q.scratch) with
+        | none =>
+          simp only [ha]
+          refine ⟨{ m with flags := (FlagExp.awc a (.not value) .tt).eval m }, [], rfl,
+            ⟨by simpa [hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
+          exact ⟨h.live, h.it, h.prot, h.regs, h.facts, by simp, h.slots4, h.frame, h.fld⟩
+        | some ea =>
+        cases hi : f.unsignedInput q.ty q.pc value (some q.scratch) q.reserve with
+        | none =>
+          simp only [ha, hi]
+          refine ⟨{ m with flags := (FlagExp.awc a (.not value) .tt).eval m }, [], rfl,
+            ⟨by simpa [hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
+          exact ⟨h.live, h.it, h.prot, h.regs, h.facts, by simp, h.slots4, h.frame, h.fld⟩
+        | some p =>
+          rcases p with ⟨op, n⟩
+          simp only [ha, hi]
+          split
+          · rename_i hcond
+            simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
+            obtain ⟨_, hea⟩ := hcond
+            have ⟨hmax, heval, _⟩ := NoCompiler.ISA.Armv7EM.Lowering.unsignedInput_sound
+              hh h hpc (scratch_arg hs) hi
+            have hae := NoCompiler.ISA.Armv7EM.Lowering.affineWith_sound h hpc ha (scratch_arg hs)
+            let x := f.transferFresh q.ty q.reserve
+            let v := value.eval m
+            let ι' : Val := fun y => if y == x then Int.ofNat v.toNat else ι y
+            have hlow : ∀ y < x, ι' y = ι y := by
+              intro y hy
+              have hne : y ≠ x := Nat.ne_of_lt hy
+              simp [ι', hne]
+            have h' := h.reval sf (fun y hy => hlow y (Nat.lt_of_lt_of_le hy (Nat.le_max_left ..)))
+            have hcongr : n.eval ι' = n.eval ι := by
+              apply IExpr.eval_congr_vars
+              intro y hy
+              exact hlow y (Nat.lt_of_le_of_lt (IExpr.var_le_maxVar n hy) hmax)
+            have hacongr : ea.eval ι = ea.eval ι' := by
+              symm
+              apply IExpr.eval_congr_vars
+              intro y hy
+              exact hlow y (Nat.lt_of_le_of_lt (IExpr.var_le_maxVar ea hy) hea)
+            have hae' : HasInt32 ι' (a.eval m) ea := HasIntW.of_eq hae hacongr
+            have hx : (IExpr.var x).eval ι' = Int.ofNat v.toNat := by simp [ι', IExpr.eval_var]
+            have hf := NoCompiler.ISA.Armv7EM.Lowering.unsignedFacts_value (op := op)
+              (n := n) (q := .var x) (ι := ι') (by rw [hx, hcongr]; exact heval)
+            have hw : HasInt32 ι' v (.var x) :=
+              HasIntW.of_eq (HasIntW.lit_toNat (ι := ι') v) (by simp [hx, IExpr.eval_lit])
+            have hf' := h'.withFacts (ps := [.le (.lit 0) (.var x),
+                .lt (.var x) (.lit (2 ^ 32))] ++ op.facts n (.var x)) (by
+              intro p hp
+              simp only [List.cons_append, List.nil_append, List.mem_cons] at hp
+              rcases hp with rfl | rfl | hp
+              · simp [Constr.holds, Constr.eval, hx]
+              · have hv := v.isLt
+                simp only [Constr.holds, Constr.lt, Constr.eval, IExpr.eval_add, IExpr.eval_lit,
+                  decide_eq_true_eq, hx]
+                change (v.toNat : Int) + 1 ≤ 2 ^ 32
+                omega
+              · exact hf _ hp)
+            refine ⟨{ m with flags := (FlagExp.awc a (.not value) .tt).eval m }, [], rfl,
+              ⟨by simpa [hactive] using hpc, hn, hsMax, ι', ?_, scratch_congr hs hsMax hlow,
+                fun y hy => (hlow y (below_transferFresh f q.ty q.reserve hy)).trans (hl y hy)⟩,
+              by simp⟩
+            refine ⟨hf'.live, hf'.it, hf'.prot, hf'.regs, hf'.facts, ?_, hf'.slots4, hf'.frame,
+              hf'.fld⟩
+            intro fl hfl
+            cases hfl
+            exact ⟨a.eval m, v, hae', hw,
+              by simp [Lowering.unview, FlagExp.eval, CExp.eval, VExp.eval,
+                NoCompiler.ISA.Armv7EM.Lowering.addWithCarry_flags, v]⟩
+          · refine ⟨{ m with flags := (FlagExp.awc a (.not value) .tt).eval m }, [], rfl,
+              ⟨by simpa [hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
+            exact ⟨h.live, h.it, h.prot, h.regs, h.facts, by simp, h.slots4, h.frame, h.fld⟩
       next _ _ _ =>
         refine ⟨_, [], rfl,
           ⟨by simpa [hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
@@ -1410,6 +1510,82 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
         refine ⟨{ m with aux := (it, m.aux.2) }, [], ?_, ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
         · simp [MOp.step, Lowering.sem, MState.setRegs, it, NoCompiler.ISA.Armv7EM.Lowering.Flow.advance, hit]
         · exact h.setPc_it hn m.pc it
+      case setExclusive on =>
+        cases ds <;> cases srcs <;> simp [transfer, step, stepLocal, hactive] at hc
+        subst q'
+        refine ⟨{ m with aux := (m.aux.1, m.aux.2.1, on, m.aux.2.2.2) }, [], ?_,
+          ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
+        · simp [MOp.step, Lowering.sem, MState.setRegs]
+        · exact ⟨h.live, h.it, h.prot, h.regs, h.facts, h.flags, h.slots4, h.frame, h.fld⟩
+      case exclusiveStatus =>
+        cases ds with
+        | nil => simp [transfer, step] at hc
+        | cons r rest =>
+          cases rest with
+          | cons _ _ => simp [transfer, step] at hc
+          | nil =>
+            cases r with
+            | none => simp [transfer, step] at hc
+            | some rd =>
+              cases srcs with
+              | cons _ _ => simp [transfer, step] at hc
+              | nil =>
+                by_cases hr : rd = NoCompiler.ISA.Armv7EM.Reg4.pc <;>
+                  simp [transfer, step, stepLocal, hactive, hr] at hc
+                subst q'
+                let word : Word32 := if m.aux.2.2.1 then 0#32 else 1#32
+                have hw : word.toNat < 2 := by
+                  by_cases hx : m.aux.2.2.1 = true <;> simp [word, hx]
+                have ht := assignFreshWord sf
+                  (q := q) (entryVal := entryVal) ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩ rd word hr hw
+                refine ⟨m.setReg (some rd) word, [], ?_, by simpa [HoldsFrom, MState.setReg, hactive] using ht, by simp⟩
+                simp [MOp.step, Lowering.sem, MState.setRegs, MState.setReg, word]
+      case readPrimask =>
+        cases ds with
+        | nil => simp [transfer, step] at hc
+        | cons r rest =>
+          cases rest with
+          | cons _ _ => simp [transfer, step] at hc
+          | nil =>
+            cases r with
+            | none => simp [transfer, step] at hc
+            | some rd =>
+              cases srcs with
+              | cons _ _ => simp [transfer, step] at hc
+              | nil =>
+                by_cases hr : rd = NoCompiler.ISA.Armv7EM.Reg4.pc <;>
+                  simp [transfer, step, stepLocal, hactive, hr] at hc
+                subst q'
+                let word : Word32 := if m.aux.2.2.2 then 1#32 else 0#32
+                have hw : word.toNat < 2 := by
+                  by_cases hx : m.aux.2.2.2 = true <;> simp [word, hx]
+                have ht := assignFreshWord sf
+                  (q := q) (entryVal := entryVal) ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩ rd word hr hw
+                refine ⟨m.setReg (some rd) word, [], ?_, by simpa [HoldsFrom, MState.setReg, hactive] using ht, by simp⟩
+                simp [MOp.step, Lowering.sem, MState.setRegs, MState.setReg, word]
+      case setPrimaskTo on =>
+        cases ds <;> cases srcs <;> simp [transfer, step, stepLocal, hactive] at hc
+        subst q'
+        refine ⟨{ m with aux := (m.aux.1, m.aux.2.1, m.aux.2.2.1, on) }, [], ?_,
+          ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
+        · simp [MOp.step, Lowering.sem, MState.setRegs]
+        · exact ⟨h.live, h.it, h.prot, h.regs, h.facts, h.flags, h.slots4, h.frame, h.fld⟩
+      case setPrimask =>
+        cases ds with
+        | cons _ _ => simp [transfer, step] at hc
+        | nil =>
+          cases srcs with
+          | nil => simp [transfer, step] at hc
+          | cons src rest =>
+            cases rest with
+            | cons _ _ => simp [transfer, step] at hc
+            | nil =>
+              simp [transfer, step, stepLocal, hactive] at hc
+              subst q'
+              refine ⟨{ m with aux := (m.aux.1, m.aux.2.1, m.aux.2.2.1, (m.reg src).getLsbD 0) }, [], ?_,
+                ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
+              · simp [MOp.step, Lowering.sem, MState.setRegs]
+              · exact ⟨h.live, h.it, h.prot, h.regs, h.facts, h.flags, h.slots4, h.frame, h.fld⟩
       all_goals simp [transfer, step] at hc
   · intro q c m hm
     obtain ⟨hpc, hn, hsMax, ι, h, hs, hl⟩ := hm

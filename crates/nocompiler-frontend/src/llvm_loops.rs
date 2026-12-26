@@ -608,6 +608,7 @@ mod tests {
             parameters: vec![parameter(p, Type::Pointer), parameter(n, Type::Word)],
             result: Type::Void,
             direct_register_abi: true,
+            hidden_result: false,
             blocks: vec![
                 Block {
                     id: entry,

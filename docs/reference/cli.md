@@ -35,7 +35,7 @@ Every `prove` command runs the checker's final evaluation with `native_decide` /
 
 ```sh
 nocompiler safe check a.s b.s                                            # a group of files
-nocompiler safe check --target thumb caller.s callee.s --image linked.elf --certs --export-lean Linked.lean
+nocompiler safe prove --target thumb caller.s callee.s --image linked.elf --certs --export-lean Linked.lean --timeout 120 --mem 4G
 nocompiler safe prove --target aarch64 a.s b.s --image linked.elf --export-lean OUT.lean --certs
 ```
 
@@ -61,7 +61,8 @@ Usage errors exit **2**; `--help` exits **0**.
 - `--ledger FILE` writes JSON: `schema_version`, `target`, `checker_status`, `status` (`checker-accepted`, `checker-rejected`, `proved`, `unknown`), and `proof_attempt` when a proof was requested.
 - Each function's evidence is `total` or `partial`. Partial evidence (`MeetsP` on RV64, `MeetsFP` on AArch64) gives safe execution for every finite prefix and the postcondition at a final state; only total evidence gives termination ([memory safety](../specification/memory-safety.md)).
 - One rejected function makes the command exit 1, but other functions can still be accepted or proved: check each function's evidence and assumptions. An accepted file may rely on assumed contracts, or contain no safe body at all.
-- Without `--image`, `safe prove` writes JSON Lines, one row per function (`--out FILE`); `--ledger-from` rebuilds a ledger from such a file without re-checking it. Memory cap per Lean job: 4 GiB (`--mem` or `KERNEL_MEM`).
+- Without `--image`, `safe prove` writes JSON Lines, one row per function (`--out FILE`); `--ledger-from` rebuilds a ledger from such a file without re-checking it.
+- For both linked images and per-function proofs, `safe prove --timeout SECONDS --mem SIZE` limits each Lean job individually, including certificate generation. Flags override `KERNEL_TIMEOUT` and `KERNEL_MEM`. Defaults are 3600 seconds and 4 GiB per job.
 
 **`typed verify-text --json`**: `matches` or `differs`, with rules and line numbers. It only ties the text to the object; it proves nothing about the contract.
 

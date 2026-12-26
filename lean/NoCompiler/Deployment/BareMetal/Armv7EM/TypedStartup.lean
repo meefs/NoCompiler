@@ -21,6 +21,7 @@ theorem check_after_boot {prof : Profile} {board : Board} {img : NoCompiler.Depl
     (bootProtected : NoCompiler.ISA.Armv7EM.Protected c perm)
     (checked : NoCompiler.ISA.Armv7EM.Typed.Prog.check prof c [] fs = true)
     (registered : (NoCompiler.ISA.Armv7EM.Typed.Prog.lib [] fs).lookup callee = some (sig, body))
+    (total : sig.isPartial = false)
     (entry : NoCompiler.ISA.Armv7EM.Entry body callee out) (pre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre sig T args F out)
     (bodyProtected : NoCompiler.ISA.Armv7EM.Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec sig T).perm (args, F) out)) :
     NoCompiler.ISA.Armv7EM.HwRun prof prefixDom (initial board img seed) out ∧
@@ -30,6 +31,6 @@ theorem check_after_boot {prof : Profile} {board : Board} {img : NoCompiler.Depl
   have initialLoaded := loaded (layout_of_check legal.2) bound address (seed := seed)
   obtain ⟨bootRun, outLoaded⟩ := (NoCompiler.Deployment.BareMetal.Armv7EM.BootPrefix.sound boot).2 bootProtected initialLoaded
   have verified := Prog.meets_of_mem (T := T) (fun _ _ _ h => by cases h) checked registered
-  exact ⟨bootRun, outLoaded, verified.meets _ _ entry pre bodyProtected⟩
+  exact ⟨bootRun, outLoaded, (verified.total total).meets _ _ entry pre bodyProtected⟩
 
 end NoCompiler.Deployment.BareMetal.Armv7EM.Flash

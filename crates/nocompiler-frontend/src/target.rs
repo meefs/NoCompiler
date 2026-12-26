@@ -89,6 +89,14 @@ impl Target {
                 "-ifcvt-limit=0",
                 "-disable-early-ifcvt",
                 "-disable-peephole",
+                // One symbol per global: a merged pool is addressed as `sym = .L_MergedGlobals+k`,
+                // which the Thumb checker cannot tie to a lent object (`thumb_data`).
+                "-arm-global-merge=false",
+                // A call, not a branch, to another function (the checker has no tail calls),
+                // and a trap after a call that never returns: the return address then lies
+                // inside the caller (the Lean `Fn.callNext`) even when the call ends it.
+                "-disable-tail-calls",
+                "-trap-unreachable",
             ],
             Self::Riscv64 | Self::Aarch64 => &[],
         }

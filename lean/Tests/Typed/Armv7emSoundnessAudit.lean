@@ -23,6 +23,18 @@ relational theorems are listed too: they share `NoCompiler.ISA.RV64.Rel.Gen` wit
 #guard_msgs in
 #print axioms NoCompiler.ISA.Armv7EM.Typed.Prog.check_sound
 
+/-- info: 'NoCompiler.ISA.Armv7EM.Typed.Fn.check_soundP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.ISA.Armv7EM.Typed.Fn.check_soundP
+
+/-- info: 'NoCompiler.ISA.Armv7EM.Typed.Fn.check_soundA' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.ISA.Armv7EM.Typed.Fn.check_soundA
+
+/-- info: 'NoCompiler.ISA.Armv7EM.Typed.Fn.check_soundFP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.ISA.Armv7EM.Typed.Fn.check_soundFP
+
 /-- info: 'NoCompiler.ISA.Armv7EM.checkedCallReturn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms NoCompiler.ISA.Armv7EM.checkedCallReturn

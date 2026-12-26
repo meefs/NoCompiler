@@ -45,12 +45,12 @@ section Armv7EM
 open ISA.Armv7EM.Typed
 
 example (prof : NoCompiler.ISA.Armv7EM.Profile) (f : NoCompiler.ISA.Armv7EM.Typed.Fn) (c : NoCompiler.ISA.Armv7EM.Code) (T : NoCompiler.ISA.Armv7EM.Typed.TokEnv32)
-    (h : f.check prof c = true) (hn : f.callees = []) :
+    (h : f.check prof c = true) (hn : f.callees = []) (hp : f.sig.isPartial = false) :
     Terminates prof c [(f.entry, f.byteSize)] f.entry T f.sig ∧
       MemorySafe prof c [(f.entry, f.byteSize)] f.entry T f.sig ∧
       FramePreserved prof c [(f.entry, f.byteSize)] f.entry T f.sig :=
   have hm : MeetsTotal prof c [(f.entry, f.byteSize)] f.entry T f.sig :=
-    ISA.Armv7EM.Typed.Fn.check_soundF f c T h hn
+    ISA.Armv7EM.Typed.Fn.check_soundF f c T h hn hp
   ⟨hm.terminates, hm.memorySafe, hm.framePreserved⟩
 
 end Armv7EM

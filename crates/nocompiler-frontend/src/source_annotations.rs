@@ -5,13 +5,23 @@
 //!
 //! ```text
 //! nocompiler.borrow <param> <bytes> ro|rw   the caller lends <bytes> bytes at <param>
+//! nocompiler.borrow <param>-><field> <n> ro|rw   (Thumb) and <n> bytes at the pointer stored in
+//!                                          field <field> of the struct <param> points to
 //! nocompiler.align <param> <n>              <param> is a multiple of <n>
 //! nocompiler.inband <param> <h> be32@<k> <t> the caller lends a read-only <h>-byte header at
 //!                                            <param> and a read-only body whose length <t> is
 //!                                            the big-endian 32-bit header field at offset <k>
 //! nocompiler.ensures <formula>               on return, <formula> holds; it may name the
 //!                                            parameters, `result` and an `inband` length
+//! nocompiler.requires <formula>              on entry, <formula> holds; it may name the
+//!                                            integer and pointer parameters
+//! nocompiler.disjoint <param> <other>        the bytes borrowed at <param> and at <other> (a
+//!                                            parameter with a `borrow`, or a static object the
+//!                                            function addresses) do not overlap
 //! ```
+//!
+//! A `requires` formula is part of the entry contract: the function is checked under it and
+//! every checked caller must establish it at the call.
 //!
 //! The `inband` form is a contract over a value stored in the borrowed bytes. It is
 //! only taken from an explicit annotation, never inferred.
@@ -30,6 +40,14 @@ pub struct Borrow {
     pub write: bool,
 }
 
+/// The other side of a `disjoint` annotation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Other {
+    Param(usize),
+    /// A static object of the image, by symbol name.
+    Symbol(String),
+}
+
 /// A header whose big-endian 32-bit field gives the length of the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inband {
@@ -42,11 +60,18 @@ pub struct Inband {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requirements {
     pub borrows: BTreeMap<usize, Borrow>,
+    /// Thumb nested borrows `borrow p->f N ro|rw`: the bytes at the pointer stored in field `f`
+    /// of the struct parameter `p` points to, by (parameter, field name): (bytes, writable).
+    pub nested: BTreeMap<(usize, String), (u64, bool)>,
     pub alignment: BTreeMap<usize, u64>,
     pub inband: BTreeMap<usize, Inband>,
     /// The exit condition, in the typed formula syntax over source names.
     pub ensures: Option<String>,
-    /// The source parameter names, for `ensures`.
+    /// Entry conditions, in the typed formula syntax over source names.
+    pub requires: Vec<String>,
+    /// Pairs of borrowed regions that do not overlap.
+    pub disjoint: Vec<(usize, Other)>,
+    /// The source parameter names for `ensures` and `requires`.
     pub params: Vec<String>,
     pub errors: Vec<String>,
 }
@@ -94,6 +119,15 @@ fn affine(text: &str, params: &[String]) -> Result<Expr, String> {
     Ok(expr)
 }
 
+/// The first identifier of `formula` that is not a parameter (numbers aside).
+fn unknown_name(formula: &str, params: &[String]) -> Option<String> {
+    formula
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty() && !word.starts_with(|c: char| c.is_ascii_digit()))
+        .find(|word| !params.iter().any(|p| p == word))
+        .map(str::to_owned)
+}
+
 /// Read the annotations of one function with parameter names `params`.
 pub fn parse(texts: &[String], params: &[String]) -> Requirements {
     let mut result = Requirements {
@@ -108,6 +142,17 @@ pub fn parse(texts: &[String], params: &[String]) -> Requirements {
             result.ensures = Some(formula.trim().to_owned());
             continue;
         }
+        if let Some(formula) = body.strip_prefix("requires ") {
+            let formula = formula.trim();
+            if formula.is_empty() {
+                result.errors.push(format!("{text}: empty formula"));
+            } else if let Some(name) = unknown_name(formula, params) {
+                result.errors.push(format!("{text}: unknown name {name}"));
+            } else {
+                result.requires.push(formula.to_owned());
+            }
+            continue;
+        }
         let words: Vec<_> = body.split_whitespace().collect();
         let param = |name: &str| {
             params
@@ -116,6 +161,28 @@ pub fn parse(texts: &[String], params: &[String]) -> Requirements {
                 .ok_or_else(|| format!("unknown parameter {name}"))
         };
         let parsed = match words.as_slice() {
+            ["borrow", path, bytes @ .., mode] if !bytes.is_empty() && path.contains("->") => {
+                (|| {
+                    let write = match *mode {
+                        "ro" => false,
+                        "rw" => true,
+                        other => return Err(format!("unknown permission {other}")),
+                    };
+                    let (name, field) = path.split_once("->").expect("an arrow");
+                    if field.is_empty() || !field.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                        return Err(format!("invalid field {field}"));
+                    }
+                    let argument = param(name)?;
+                    let bytes: u64 = bytes
+                        .join(" ")
+                        .parse()
+                        .ok()
+                        .filter(|&n| n > 0 && n < 1 << 31)
+                        .ok_or("a nested borrow takes a constant length")?;
+                    result.nested.insert((argument, field.to_owned()), (bytes, write));
+                    Ok(())
+                })()
+            }
             ["borrow", name, bytes @ .., mode] if !bytes.is_empty() => (|| {
                 let write = match *mode {
                     "ro" => false,
@@ -125,6 +192,24 @@ pub fn parse(texts: &[String], params: &[String]) -> Requirements {
                 let argument = param(name)?;
                 let bytes = affine(&bytes.join(" "), params)?;
                 result.borrows.insert(argument, Borrow { bytes, write });
+                Ok(())
+            })(),
+            ["disjoint", name, other] => (|| {
+                let argument = param(name)?;
+                let other = match params.iter().position(|p| p == other) {
+                    Some(index) if index == argument => {
+                        return Err(format!("{name} is disjoint from itself"));
+                    }
+                    Some(index) => Other::Param(index),
+                    None if other
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == '$') =>
+                    {
+                        Other::Symbol((*other).to_owned())
+                    }
+                    None => return Err(format!("invalid name {other}")),
+                };
+                result.disjoint.push((argument, other));
                 Ok(())
             })(),
             ["align", name, n] => (|| {
@@ -160,7 +245,7 @@ pub fn parse(texts: &[String], params: &[String]) -> Requirements {
                 Ok(())
             })(),
             _ => Err(
-                "expected `borrow <param> <bytes> ro|rw`, `align <param> <n>`, `inband <param> <h> be32@<k> <t>` or `ensures <formula>`"
+                "expected `borrow <param> <bytes> ro|rw`, `align <param> <n>`, `inband <param> <h> be32@<k> <t>`, `disjoint <param> <other>`, `requires <formula>` or `ensures <formula>`"
                     .into(),
             ),
         };
@@ -204,6 +289,21 @@ mod tests {
     }
 
     #[test]
+    fn nested_borrows_are_read() {
+        let params = ["fa".to_owned(), "n".to_owned()];
+        let texts = [
+            "nocompiler.borrow fa->fa_dev 16 ro".to_owned(),
+            "nocompiler.borrow fa->buf n rw".to_owned(),
+            "nocompiler.borrow fb->fa_dev 16 ro".to_owned(),
+        ];
+        let result = parse(&texts, &params);
+        assert_eq!(result.nested[&(0, "fa_dev".to_owned())], (16, false));
+        // a length that is not a constant, and an unknown parameter
+        assert_eq!(result.nested.len(), 1);
+        assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
+    }
+
+    #[test]
     fn inband_and_ensures_are_read() {
         let params = ["fdt".to_owned(), "len".to_owned()];
         let texts = [
@@ -226,6 +326,47 @@ mod tests {
             Some("result = 0 || result + len <= fdt + total")
         );
         // the field must lie inside the header; the length name must be new
+        assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
+    }
+
+    #[test]
+    fn requires_names_only_parameters() {
+        let params = ["A".to_owned(), "A_limbs".to_owned()];
+        let texts = [
+            "nocompiler.requires A_limbs >= 1".to_owned(),
+            "nocompiler.requires A_limbs <= 1024 && A + 4*A_limbs <= 4294967296".to_owned(),
+            "nocompiler.requires B > 0".to_owned(),
+            "nocompiler.requires result = 0".to_owned(),
+            "nocompiler.requires ".to_owned(),
+        ];
+        let result = parse(&texts, &params);
+        assert_eq!(
+            result.requires,
+            [
+                "A_limbs >= 1",
+                "A_limbs <= 1024 && A + 4*A_limbs <= 4294967296"
+            ]
+        );
+        assert_eq!(result.errors.len(), 3, "{:?}", result.errors);
+    }
+
+    #[test]
+    fn disjoint_names_a_parameter_and_another_region() {
+        let params = ["hash_ref".to_owned(), "size".to_owned(), "out".to_owned()];
+        let texts = [
+            "nocompiler.disjoint hash_ref ImageValidHashRef".to_owned(),
+            "nocompiler.disjoint hash_ref out".to_owned(),
+            "nocompiler.disjoint hash_ref hash_ref".to_owned(),
+            "nocompiler.disjoint other out".to_owned(),
+        ];
+        let result = parse(&texts, &params);
+        assert_eq!(
+            result.disjoint,
+            [
+                (0, Other::Symbol("ImageValidHashRef".into())),
+                (0, Other::Param(2))
+            ]
+        );
         assert_eq!(result.errors.len(), 2, "{:?}", result.errors);
     }
 }

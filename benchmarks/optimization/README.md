@@ -135,6 +135,10 @@ installed ELF files and the scope of each proved region.
 The [AArch64 Rust crate examples](rust-crates/README.md) measure and prove
 error-bounded rewrites of floating-point functions from public Rust crates.
 
+The [MTL5 mixed-precision GEMM benchmark](mtl5/README.md) proves exact rewrites of
+MTL5's `mult<Accumulator>` kernels (int8 → int32 and float → double) on AArch64, and
+compares them with MTL5's own blocked and dot-product paths on the same ISA.
+
 The library notes give the original and patched ELF recipes, QEMU comparisons and
 loop estimates for the [CMSIS-NN Cortex-M7](cmsis-nn/cortex-m/README.md),
 [CMSIS-DSP Q15](cmsis-dsp/README.md), [TFLM Cortex-M7 signal](tflm/cortex-m/README.md),

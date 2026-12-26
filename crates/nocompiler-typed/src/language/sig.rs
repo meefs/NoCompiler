@@ -312,10 +312,17 @@ fn field_maps(fs: &[SField], scope: &Scope) -> Result<FieldMaps, String> {
 }
 
 pub fn cap(c: &SCap, scope: &Scope) -> Result<SigCap, String> {
-    resolve_cap(c, scope, true)
+    resolve_cap(c, scope, true, false)
 }
 
-fn resolve_cap(c: &SCap, scope: &Scope, resolve_exit_fields: bool) -> Result<SigCap, String> {
+/// `writable_words`: an `i32` field may also sit on a writable borrow (Thumb: a store or a
+/// writable loan over the word drops its fact, as the Lean `fieldsAfterStore`/`fldKept`).
+fn resolve_cap(
+    c: &SCap,
+    scope: &Scope,
+    resolve_exit_fields: bool,
+    writable_words: bool,
+) -> Result<SigCap, String> {
     let guard = match &c.guard {
         Some(g) => formula(g, scope)?,
         None => Formula::True,
@@ -340,7 +347,7 @@ fn resolve_cap(c: &SCap, scope: &Scope, resolve_exit_fields: bool) -> Result<Sig
                 if !u8s.is_empty() && (*mode != Mode::Ro || *heap) {
                     return Err("a 'u8' field is only allowed on a read-only capability".into());
                 }
-                if !i32s.is_empty() && (*mode != Mode::Ro || *heap) {
+                if !i32s.is_empty() && ((*mode != Mode::Ro && !writable_words) || *heap) {
                     return Err("an 'i32' field is only allowed on a read-only capability".into());
                 }
                 CapKind::Bytes {
@@ -506,9 +513,10 @@ pub fn resolve_for(
             // `in sp: int(e)` (RV64): the entry `sp` names the caller's argument area, so a
             // `borrow` can give the stack arguments (read only; the function's own frame is
             // below `sp`). Its meaning is the usual `in` clause's; a call of such a function is
-            // not supported (check.rs).
-            let entry_sp = target == crate::target::Target::Riscv64
-                && reg == Reg(2)
+            // not supported (check.rs). Thumb: the same for `in sp` (r13); a call of such a
+            // function is refused for its `i32` fields (thumb/check.rs).
+            let entry_sp = ((target == crate::target::Target::Riscv64 && reg == Reg(2))
+                || (target == crate::target::Target::Thumb && reg == Reg(13)))
                 && r.hi.is_none()
                 && r.range.is_none();
             if target.fixed_at_call(reg) && !entry_sp {
@@ -556,7 +564,7 @@ pub fn resolve_for(
     let borrow = s
         .borrow
         .iter()
-        .map(|c| resolve_cap(c, &scope, false))
+        .map(|c| resolve_cap(c, &scope, false, target == crate::target::Target::Thumb))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|m| format!("in 'borrow': {m}"))?;
     let take = s
