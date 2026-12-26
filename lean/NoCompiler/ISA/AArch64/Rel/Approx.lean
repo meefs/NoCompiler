@@ -739,9 +739,12 @@ def boundA (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
     if F.aout.isSome then none else
     let S := F.normed
     let needs := (finalsA dec cL DL eL cR DR eR (withLoopFacts X F)).flatMap fun (L, R, P) =>
-      S.outs.map (fun A => outNeed dec X S P (low32 S.dbl (nf (.ld (ldOfWidth S.w) L.mem A)))
+      let need := fun tL tR => minO (outNeed dec X S P tL tR) (match S.loop, X.cuts with
+        | some loop, C :: _ => ApproxRms.rmsNeed dec S loop C P tL tR
+        | _, _ => none)
+      S.outs.map (fun A => need (low32 S.dbl (nf (.ld (ldOfWidth S.w) L.mem A)))
           (low32 S.dbl (nf (.ld (ldOfWidth S.w) R.mem A)))) ++
-        S.vouts.map fun q => outNeed dec X S P (low32 S.dbl (rdL L q.1 S.e q.2))
+        S.vouts.map fun q => need (low32 S.dbl (rdL L q.1 S.e q.2))
           (low32 S.dbl (rdL R q.1 S.e q.2))
     needs.foldl (fun acc n => match acc, n with
       | some a, some b => some (maxR a b)
