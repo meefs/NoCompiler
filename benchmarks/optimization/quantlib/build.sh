@@ -32,12 +32,31 @@ if ! git -C "$WORK_DIR/QuantLib" cat-file -e "$QL_COMMIT^{commit}"; then
 fi
 git -C "$WORK_DIR/QuantLib" checkout "$QL_COMMIT"
 
+# Clang takes these objects from the host GCC installation. Even a change
+# in their .comment changes the GNU build ID and the verified ELF digest.
+CRT_DEB="libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_arm64.deb"
+CRT_SHA256="609a9410d9a1f25a1cb7847de92ee9f438336a0a3a82d282c3686f52ddd61526"
+CRT_DIR="$WORK_DIR/quantlib-crt"
+(
+    cd "$WORK_DIR"
+    if ! echo "$CRT_SHA256  $CRT_DEB" | sha256sum --check --status; then
+        curl --fail --silent --show-error --location --retry 3 \
+            "https://snapshot.ubuntu.com/ubuntu/20261210T000000Z/pool/main/g/gcc-13/$CRT_DEB" \
+            -o "$CRT_DEB"
+    fi
+    echo "$CRT_SHA256  $CRT_DEB" | sha256sum --check
+    dpkg-deb -x "$CRT_DEB" gcc-root
+    mkdir -p quantlib-crt
+    cp gcc-root/usr/lib/gcc/aarch64-linux-gnu/13/crt{begin,end}S.o quantlib-crt/
+)
+
 echo "==> 2. Configure & build original libQuantLib.so.1.45.0 (Release, shared, Clang 15)"
 cmake -S "$WORK_DIR/QuantLib" -B "$WORK_DIR/build-native" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$CC" \
     -DCMAKE_CXX_COMPILER="$CXX" \
     -DCMAKE_INSTALL_PREFIX="$WORK_DIR/install-orig" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-B$CRT_DIR" \
     -DBUILD_SHARED_LIBS=ON \
     -DQL_BUILD_EXAMPLES=OFF \
     -DQL_BUILD_TEST_SUITE=OFF \
@@ -51,7 +70,10 @@ ORIG_SO="$WORK_DIR/install-orig/lib/libQuantLib.so.1.45.0"
 echo "==> Original library SHA-256:"
 sha256sum "$ORIG_SO"
 
-echo "==> 3. Build benchmark driver (Boost.Test FdmLinearOpTests + EuropeanOptionTests + profile*)"
+echo "==> 3. Patch libQuantLib.so.1.45.0 with verified AArch64 kernels (checks EXPECTED_ORIG_SHA256)"
+python3 "$SCRIPT_DIR/patch.py" "$ORIG_SO" "$WORK_DIR/opt"
+
+echo "==> 4. Build benchmark driver (Boost.Test FdmLinearOpTests + EuropeanOptionTests + profile*)"
 mkdir -p "$WORK_DIR/bench"
 cat > "$WORK_DIR/bench/main.cpp" << 'EOF'
 #define BOOST_TEST_MODULE QuantLibNative
@@ -92,7 +114,7 @@ BOOST_AUTO_TEST_CASE(profileMc) {
 }
 EOF
 
-COMMON_INC="-I$WORK_DIR/install-orig/include -I$WORK_DIR/QuantLib/test-suite -I$BOOST_INC"
+COMMON_INC="-I$WORK_DIR/install-orig/include -I$WORK_DIR/QuantLib/test-suite -isystem$BOOST_INC"
 "$CXX" -O2 -std=c++17 $COMMON_INC -c "$WORK_DIR/bench/main.cpp" -o "$WORK_DIR/bench/main.o"
 "$CXX" -O2 -std=c++17 $COMMON_INC -c "$WORK_DIR/QuantLib/test-suite/utilities.cpp" -o "$WORK_DIR/bench/utilities.o"
 "$CXX" -O2 -std=c++17 $COMMON_INC -c "$WORK_DIR/QuantLib/test-suite/fdmlinearop.cpp" -o "$WORK_DIR/bench/fdmlinearop.o"
@@ -101,14 +123,11 @@ COMMON_INC="-I$WORK_DIR/install-orig/include -I$WORK_DIR/QuantLib/test-suite -I$
 "$CXX" -O2 "$WORK_DIR/bench/"{main,utilities,fdmlinearop,europeanoption,repeat}.o \
     -L"$WORK_DIR/install-orig/lib" -lQuantLib -o "$WORK_DIR/bench/price"
 
-echo "==> 4. Build adversarial bit-exact differential checker"
+echo "==> 5. Build adversarial bit-exact differential checker"
 mkdir -p "$WORK_DIR/opt"
-"$CXX" -O2 -std=c++17 -I"$WORK_DIR/install-orig/include" -I"$BOOST_INC" \
+"$CXX" -O2 -std=c++17 -I"$WORK_DIR/install-orig/include" -isystem "$BOOST_INC" \
     "$SCRIPT_DIR/tests/adversarial_check.cpp" \
     -L"$WORK_DIR/install-orig/lib" -lQuantLib -o "$WORK_DIR/opt/adversarial_check"
-
-echo "==> 5. Patch libQuantLib.so.1.45.0 with verified AArch64 kernels (checks EXPECTED_ORIG_SHA256)"
-python3 "$SCRIPT_DIR/patch.py" "$ORIG_SO" "$WORK_DIR/opt"
 
 echo "==> 6. Run bit-exact differential test (orig vs patched)"
 LD_LIBRARY_PATH="$WORK_DIR/install-orig/lib" "$WORK_DIR/opt/adversarial_check" "$WORK_DIR/opt/orig.bin"
