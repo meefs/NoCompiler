@@ -42,12 +42,12 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Space+Grotesk:wght@400..700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <style>
 /* NoCompiler — the h5i chassis.
  *
  * Near-black ground, a warm greyscale ramp that does the structural work, red
- * as the lone accent. Archivo for prose, IBM Plex Mono for every label. One
+ * as the lone accent. Space Grotesk for prose, Space Mono for every label. One
  * 1440px sheet on a gridded ground, ruled by hairlines; no shadows, no radii.
  */
 :root {
@@ -72,9 +72,9 @@
   --green:  #62c98c;
   --yellow: #d6a94e;
 
-  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --sans: 'Archivo', -apple-system, system-ui, sans-serif;
-  --disp: 'Archivo', -apple-system, system-ui, sans-serif;
+  --mono: 'Space Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: 'Space Grotesk', -apple-system, system-ui, sans-serif;
+  --disp: 'Space Grotesk', -apple-system, system-ui, sans-serif;
 
   --gut:   34px;
   --sheet: 1440px;
@@ -139,7 +139,7 @@ body > nav {
 /* the mark: a register cell, the word set beside it */
 .nav-logo .mark, .footer-brand .mark {
   display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line2);
-  font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--spot); letter-spacing: -.04em;
+  font-family: 'IBM Plex Mono', var(--mono); font-size: 10px; font-weight: 600; color: var(--spot); letter-spacing: -.04em;
 }
 .nav-logo span.word {
   font-family: var(--disp); font-weight: 700; font-size: 19px; letter-spacing: -0.03em; color: var(--ink);
@@ -182,6 +182,13 @@ body > section { position: relative; padding: 72px var(--gut); border-bottom: 1p
 .section-sub { margin: 20px 0 0; color: var(--dim); font-size: 15.5px; line-height: 1.7; max-width: 72ch; }
 .section-sub a { color: var(--spot); }
 .section-sub strong { color: var(--ink); font-weight: 700; }
+
+/* ── Dot-matrix headings (drawn by the script at the end of the page) ── */
+.dotted { position: relative; }
+.dotted, .dotted em { -webkit-text-fill-color: transparent; }
+.dotted canvas { position: absolute; pointer-events: none; }
+@media print { .dotted, .dotted em { -webkit-text-fill-color: currentColor; } .dotted canvas { display: none; } }
+@media (forced-colors: active) { .dotted, .dotted em { -webkit-text-fill-color: currentColor; } .dotted canvas { display: none; } }
 
 /* ── Buttons ── */
 .btn {
@@ -508,7 +515,7 @@ body > section { position: relative; padding: 72px var(--gut); border-bottom: 1p
 .hub-gains { margin-top: 26px; }
 .hub-gains-title { color: var(--ink); font-size: 15px; line-height: 1.4; }
 .hub-gains ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding: 0; list-style: none; }
-.hub-gains li a { display: block; height: 100%; padding: 10px; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel); color: var(--dim); font-size: 13px; line-height: 1.3; transition: border-color .15s; }
+.hub-gains li a { display: block; height: 100%; padding: 10px; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel); color: var(--dim); font-size: 13px; letter-spacing: -.02em; line-height: 1.3; transition: border-color .15s; }
 .hub-gains li a:hover { border-color: var(--spot); }
 .hub-gains li strong { display: block; margin-bottom: 3px; color: var(--spot); font: 600 20px/1.2 var(--mono); }
 .hub-gains .more { margin-top: 12px; }
@@ -1390,6 +1397,50 @@ document.querySelectorAll('.vision-film').forEach(function (fig) {
     show(!playing);
   });
 });
+</script>
+<script>
+/* Dot-matrix headings: the real text stays in the DOM (transparent) and a canvas
+ * redraws each glyph, at its laid-out position, as a grid of round dots. */
+(function () {
+  var PITCH = .026, MIN = 2, PAD = 6;
+  var heads = [].slice.call(document.querySelectorAll('.hero-title, .section-title'));
+  function draw(h) {
+    var cv = h._cv || (h._cv = h.appendChild(document.createElement('canvas')));
+    cv.setAttribute('aria-hidden', 'true');
+    var cs = getComputedStyle(h), px = parseFloat(cs.fontSize), cell = Math.max(MIN, Math.round(px * PITCH));
+    var dpr = Math.min(window.devicePixelRatio || 1, 3), box = h.getBoundingClientRect();
+    var cols = Math.ceil((box.width + 2 * PAD) / cell), rows = Math.ceil((box.height + 2 * PAD + px * .2) / cell);
+    cv.width = cols * cell * dpr; cv.height = rows * cell * dpr;
+    cv.style.cssText = 'left:' + -PAD + 'px;top:' + -PAD + 'px;width:' + cols * cell + 'px;height:' + rows * cell + 'px';
+    var tiny = document.createElement('canvas'); tiny.width = cols; tiny.height = rows;
+    var t = tiny.getContext('2d', { willReadFrequently: true });
+    t.scale(1 / cell, 1 / cell);
+    t.font = cs.fontWeight + ' ' + px + 'px ' + cs.fontFamily;
+    var asc = t.measureText('H').fontBoundingBoxAscent, walk = document.createTreeWalker(h, NodeFilter.SHOW_TEXT), n, r = document.createRange();
+    while ((n = walk.nextNode())) {
+      t.fillStyle = getComputedStyle(n.parentNode).color;
+      for (var i = 0; i < n.length; i++) {
+        if (!n.data[i].trim()) continue;
+        r.setStart(n, i); r.setEnd(n, i + 1);
+        var b = r.getBoundingClientRect();
+        t.fillText(n.data[i], b.left - box.left + PAD, b.top - box.top + PAD + asc);
+      }
+    }
+    var d = t.getImageData(0, 0, cols, rows).data, c = cv.getContext('2d');
+    c.scale(dpr, dpr);
+    for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
+      var k = (y * cols + x) * 4;
+      if (d[k + 3] < 128) continue;
+      c.fillStyle = 'rgb(' + d[k] + ',' + d[k + 1] + ',' + d[k + 2] + ')';
+      c.beginPath(); c.arc((x + .5) * cell, (y + .5) * cell, cell * .45, 0, 6.2832); c.fill();
+    }
+    h.classList.add('dotted');
+  }
+  function all() { heads.forEach(draw); }
+  document.fonts.load('700 64px "Space Grotesk"').then(all, all);
+  var w = innerWidth;
+  addEventListener('resize', function () { if (innerWidth !== w) { w = innerWidth; all(); } });
+})();
 </script>
 </body>
 </html>
