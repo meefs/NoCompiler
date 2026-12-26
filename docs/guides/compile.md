@@ -40,7 +40,7 @@ A `.c` file is C; `.cpp`, `.cc` or `.cxx` is C++; `--bin` selects a Cargo projec
 | `--target ARCH` | `riscv64` (default), `aarch64` or `thumb` |
 | `--function F` | function to check (C name or Rust path); repeatable |
 | `-o DIR` | artifact directory (default `nocompiler-out/` next to the source or `Cargo.toml`) |
-| `--prove` | also prove the checked functions in Lean |
+| `--prove` | also prove the checked functions in Lean. Set `KERNEL_TIMEOUT` (seconds) and `KERNEL_MEM` (e.g. `4G`) to limit each Lean job. |
 | `--allow-assumptions` | count `proved_assuming` as success |
 | `--extern-contracts FILE` | assumed contracts for linked functions outside the checked code (`#: extern fn …`, one per line; `#: partial extern fn … where false` for a Thumb callee that never returns, whose callers are then `partial`). Thumb: a pointer parameter that a function passes on to such a callee is lent what the callee's contract borrows there (a constant length, or a length argument that is a constant at the call) |
 | `--entry-contracts FILE` | require each function's contract to match a reviewed one |

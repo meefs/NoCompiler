@@ -353,6 +353,14 @@ theorem prog_meets (T : TokEnv) :
 /// and tables as RISC-V) and `meets_<f>` from `ISA.AArch64.Typed.Fn.check_sound`, in place of RISC-V's
 /// whole-program theorem.
 pub fn generate_a64(lean_dir: &Path, input: &str) -> Result<String, String> {
+    generate_a64_with_limits(lean_dir, input, Limits::default())
+}
+
+pub(crate) fn generate_a64_with_limits(
+    lean_dir: &Path,
+    input: &str,
+    limits: Limits<'_>,
+) -> Result<String, String> {
     let input = input.split_once("\n#eval").map_or(input, |(base, _)| base);
     if !input
         .lines()
@@ -361,8 +369,8 @@ pub fn generate_a64(lean_dir: &Path, input: &str) -> Result<String, String> {
         return Err("certgen: no linked code definition".into());
     }
     let funcs = functions(input)?;
-    let output =
-        evaluate(lean_dir, &logging_module(input, &funcs)).map_err(|e| format!("certgen: {e}"))?;
+    let output = evaluate(lean_dir, &logging_module(input, &funcs), limits)
+        .map_err(|e| format!("certgen: {e}"))?;
     let tables = read_tables(&output, &funcs);
     let mut module = input.to_string();
     module.push('\n');
@@ -497,7 +505,8 @@ pub fn log_tables(
     if size > ENTRY {
         return Err(format!("certgen: {function}: size exceeds tag space"));
     }
-    let output = evaluate(lean_dir, module).map_err(|e| format!("certgen: {e}"))?;
+    let output =
+        evaluate(lean_dir, module, Limits::default()).map_err(|e| format!("certgen: {e}"))?;
     let prefix = format!("DONE {function} ");
     let done = output
         .lines()
@@ -514,10 +523,18 @@ pub fn log_tables(
 }
 
 pub fn generate(lean_dir: &Path, input: &str) -> Result<String, String> {
+    generate_with_limits(lean_dir, input, Limits::default())
+}
+
+pub(crate) fn generate_with_limits(
+    lean_dir: &Path,
+    input: &str,
+    limits: Limits<'_>,
+) -> Result<String, String> {
     let Rv64Certificates {
         shared: mut module,
         checks: functions,
-    } = generate_rv64(lean_dir, input)?;
+    } = generate_rv64(lean_dir, input, limits)?;
     for (_, checks) in functions {
         module.push_str(&checks);
     }
@@ -533,7 +550,11 @@ pub(crate) struct Rv64Certificates {
     pub checks: Vec<(String, String)>,
 }
 
-pub(crate) fn generate_rv64(lean_dir: &Path, input: &str) -> Result<Rv64Certificates, String> {
+pub(crate) fn generate_rv64(
+    lean_dir: &Path,
+    input: &str,
+    limits: Limits<'_>,
+) -> Result<Rv64Certificates, String> {
     let input = input.split_once("\n#eval").map_or(input, |(base, _)| base);
     if !input
         .lines()
@@ -542,8 +563,8 @@ pub(crate) fn generate_rv64(lean_dir: &Path, input: &str) -> Result<Rv64Certific
         return Err("certgen: no linked code definition".into());
     }
     let funcs = functions(input)?;
-    let output =
-        evaluate(lean_dir, &logging_module(input, &funcs)).map_err(|e| format!("certgen: {e}"))?;
+    let output = evaluate(lean_dir, &logging_module(input, &funcs), limits)
+        .map_err(|e| format!("certgen: {e}"))?;
     let tables = read_tables(&output, &funcs);
     let checks = funcs
         .into_iter()
@@ -560,14 +581,22 @@ pub(crate) fn generate_rv64(lean_dir: &Path, input: &str) -> Result<Rv64Certific
     })
 }
 
-fn evaluate(lean_dir: &Path, module: &str) -> Result<String, Box<dyn std::error::Error>> {
+fn evaluate(
+    lean_dir: &Path,
+    module: &str,
+    limits: Limits<'_>,
+) -> Result<String, Box<dyn std::error::Error>> {
     let tmp = lean_runtime::workspace("nocompiler-cert-", None)?;
     let lean = tmp.path().join("Log.lean");
     fs::write(&lean, module)?;
     let memory = std::env::var("CERTGEN_MEM").ok().filter(|s| !s.is_empty());
-    let timeout = match std::env::var("LEAN_TIMEOUT") {
-        Ok(value) => value.parse()?,
-        Err(_) => 900,
+    let timeout = if let Some(seconds) = limits.wall_secs {
+        seconds
+    } else {
+        match std::env::var("LEAN_TIMEOUT") {
+            Ok(value) => value.parse()?,
+            Err(_) => 900,
+        }
     };
     let job = lean_runtime::run(
         lean_dir,
@@ -575,7 +604,7 @@ fn evaluate(lean_dir: &Path, module: &str) -> Result<String, Box<dyn std::error:
         Mode::Build,
         Limits {
             wall_secs: Some(timeout),
-            memory: memory.as_deref(),
+            memory: limits.memory.or(memory.as_deref()),
             scope_secs: Some(timeout.saturating_add(5)),
             ..Limits::default()
         },

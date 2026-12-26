@@ -338,13 +338,15 @@ fn check_program(
             return ExitCode::from(3);
         }
         if prove && blocked.is_none() {
+            let options = args.limits.resolve();
+            let limits = options.limits();
             let dir = lean_dir
                 .clone()
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(nocompiler_proof::lean_dir::default_lean_dir);
             // --certs: one kernel theorem per point, the certificates recorded beforehand
             let prepared = if certs {
-                match crate::prove::certify_a64(&dir, &lean, &module) {
+                match crate::prove::certify_a64_with_limits(&dir, &lean, &module, limits) {
                     Ok(t) => {
                         if let Err(e) =
                             std::fs::write(crate::checker::certificate::artifact_path(out), &t)
@@ -368,7 +370,12 @@ fn check_program(
                         "{prefix}meets_{}",
                         crate::rv64::export::lean_ident(&f.name).trim_matches(['«', '»'])
                     );
-                    match nocompiler_proof::axioms::run_lean(&dir, &proof_text, &thm) {
+                    match nocompiler_proof::axioms::run_lean_with_limits(
+                        &dir,
+                        &proof_text,
+                        &thm,
+                        limits,
+                    ) {
                         Ok(ax) if nocompiler_proof::axioms::accepted(&ax) => {
                             println!("prove: {thm} (axioms: {})", ax.join(", "));
                             let lean_module = if certs {

@@ -42,7 +42,25 @@ enum LoopMode {
 }
 
 #[derive(Args)]
+pub(crate) struct LinkedLimits {
+    /// Time limit per Lean job in seconds (KERNEL_TIMEOUT).
+    #[arg(long, requires = "prove", value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+    timeout: Option<u64>,
+    /// Memory limit per Lean job (KERNEL_MEM).
+    #[arg(long, requires = "prove", value_parser = nocompiler_proof::lean_runtime::memory_limit)]
+    mem: Option<String>,
+}
+
+impl LinkedLimits {
+    pub(crate) fn resolve(&self) -> crate::safe_prove::Opts {
+        crate::safe_prove::Opts::resolve(self.mem.clone(), self.timeout, None)
+    }
+}
+
+#[derive(Args)]
 pub struct CheckArgs {
+    #[command(flatten)]
+    pub(crate) limits: LinkedLimits,
     pub(crate) file: String,
     #[arg(long, value_parser = parse_target)]
     target: Option<crate::target::Target>,
@@ -84,6 +102,8 @@ fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
 
 #[derive(Args)]
 pub struct LinkArgs {
+    #[command(flatten)]
+    limits: LinkedLimits,
     #[arg(long, value_parser = parse_target)]
     target: Option<Target>,
     #[arg(required = true)]
@@ -173,6 +193,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
             return input_error("AArch64 safe prove of a group requires --export-lean");
         }
         let args = CheckArgs {
+            limits: args.limits,
             file: files[0].0.clone(),
             target: Some(target),
             ledger: None,
@@ -252,13 +273,15 @@ pub fn link(args: LinkArgs) -> ExitCode {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(nocompiler_proof::lean_dir::default_lean_dir);
         let lean_dir = dir.as_path();
+        let options = args.limits.resolve();
+        let limits = options.limits();
         let result = crate::rv64::export::to_lean_linked(&checked, &image, &text, sizes.as_ref())
-            .and_then(|m| crate::prove::certgen_text(lean_dir, &m))
+            .and_then(|m| crate::certgen::generate_with_limits(lean_dir, &m, limits))
             .and_then(|m| {
                 if let Some(out) = &args.export_lean {
                     std::fs::write(out, &m).map_err(|e| format!("{out}: {e}"))?;
                 }
-                nocompiler_proof::axioms::run_lean(lean_dir, &m, "prog_meets")
+                nocompiler_proof::axioms::run_lean_with_limits(lean_dir, &m, "prog_meets", limits)
             });
         match result {
             Ok(ax) if nocompiler_proof::axioms::accepted(&ax) => {
@@ -316,6 +339,8 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             crate::thumb::cli::check_file(file, &src, &args)
         };
     }
+    let options = args.limits.resolve();
+    let limits = options.limits();
     let natural = args.natural_loops();
     let CheckArgs {
         ledger: ledger_out,
@@ -527,12 +552,13 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                     &module,
                     ids.iter().cloned(),
                     certs,
+                    limits,
                 ) {
                     Ok(proof_module) => {
                         if certs && let Err(e) = std::fs::write(&path, &proof_module.text) {
                             return input_error(format!("{path}: {e}"));
                         }
-                        let mut results = proof_module.audit(lean_dir, &path);
+                        let mut results = proof_module.audit(lean_dir, &path, limits);
                         let mut errors = Vec::new();
                         for (name, id) in leaves.into_iter().zip(ids) {
                             match results
@@ -581,7 +607,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                 };
                 let (proof_text, theorem) = if certs {
                     (
-                        crate::prove::certify(lean_dir, &text, &module),
+                        crate::prove::certify_with_limits(lean_dir, &text, &module, limits),
                         thm.to_string(),
                     )
                 } else {
@@ -597,7 +623,9 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                     }
                 }
                 let attempt = match &proof_text {
-                    Ok(t) => nocompiler_proof::axioms::run_lean(lean_dir, t, &theorem),
+                    Ok(t) => nocompiler_proof::axioms::run_lean_with_limits(
+                        lean_dir, t, &theorem, limits,
+                    ),
                     Err(e) => Err(e.clone()),
                 };
                 match attempt {
@@ -688,7 +716,7 @@ pub(crate) fn check_thumb_lean(
     // Functions checked under their callees' contracts (an assumed callee): name -> callees.
     assuming: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> ExitCode {
-    use nocompiler_proof::lean_runtime::{self, Limits, Mode};
+    use nocompiler_proof::lean_runtime::{self, Mode};
     use std::fmt::Write as _;
 
     if args.certs && !args.prove {
@@ -834,22 +862,16 @@ pub(crate) fn check_thumb_lean(
     if let Err(e) = std::fs::write(&eval_file, &eval_module) {
         return input_error(format!("{}: {e}", eval_file.display()));
     }
-    let run = lean_runtime::run(
-        &dir,
-        &eval_file,
-        Mode::Env,
-        Limits {
-            // A unit with many functions (the H533 PKA HAL) may need longer than the default.
-            wall_secs: Some(
-                std::env::var("NOCOMPILER_THUMB_LEAN_SECS")
-                    .ok()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(600),
-            ),
-            memory: Some("4G"),
-            ..Limits::default()
-        },
-    );
+    let options = args.limits.resolve();
+    let limits = options.limits();
+    let run = lean_runtime::run(&dir, &eval_file, Mode::Env, limits);
+    if !run.success() {
+        return input_error(format!(
+            "{file}: Lean check {:?}: {}",
+            run.completion,
+            run.diagnostic()
+        ));
+    }
     struct Verdict {
         accepted: bool,
         kind: crate::ledger::ProofKind,
@@ -987,10 +1009,11 @@ pub(crate) fn check_thumb_lean(
         };
         if args.prove && blocked.is_none() {
             let linked_proof = linked_program.then(|| {
-                nocompiler_proof::axioms::run_lean(
+                nocompiler_proof::axioms::run_lean_with_limits(
                     &dir,
                     &proof_module,
                     &format!("{module}.program_ok"),
+                    limits,
                 )
             });
             for (name, _) in &fn_defs {
@@ -1003,7 +1026,12 @@ pub(crate) fn check_thumb_lean(
                     format!("{module}.meets_{tid}")
                 };
                 let proof = linked_proof.clone().unwrap_or_else(|| {
-                    nocompiler_proof::axioms::run_lean(&dir, &proof_module, &thm)
+                    nocompiler_proof::axioms::run_lean_with_limits(
+                        &dir,
+                        &proof_module,
+                        &thm,
+                        limits,
+                    )
                 });
                 match proof {
                     Ok(ax) if nocompiler_proof::axioms::accepted(&ax) => {
