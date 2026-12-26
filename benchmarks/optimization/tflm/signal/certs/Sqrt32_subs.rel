@@ -1,0 +1,29 @@
+# tflite::tflm_signal::Sqrt32 (libtflm.so 0x10bc38), original vs candidates/Sqrt32_subs.s.
+# MostSignificantBit32 is called through its PLT stub on both sides (`same`); the call site's frame
+# [sp, sp + 32) (saved x29, x30, x19) is kept by the callee (`frame`, a hypothesis of the theorem).
+# One cut at the digit loop head (same address on both sides): counter x8, root x9, bit x10, remainder x19
+# equal, sp 32 below the entry; the frame's slots hold the entry x29, x30 and x19 (restored at the return).
+outs x0
+same 0x12dcc0
+frame 0x10bc50 32
+
+cut L 0x10bc84 R 0x10bc84
+  vars c r b n
+  L x8 = c
+  R x8 = c
+  L x9 = r
+  R x9 = r
+  L x10 = b
+  R x10 = b
+  L x19 = n
+  R x19 = n
+  L sp = sp - 32
+  R sp = sp - 32
+  slot L sp - 32 8 = x29
+  slot L sp - 24 8 = x30
+  slot L sp - 16 8 = x19
+  slot R sp - 32 8 = x29
+  slot R sp - 24 8 = x30
+  slot R sp - 16 8 = x19
+  L free x0 x1 x2 x3 x4 x5 x6 x7 x11 x12 x13 x14 x15 x16 x17 x18 x29 x30
+  R free x0 x1 x2 x3 x4 x5 x6 x7 x11 x12 x13 x14 x15 x16 x17 x18 x29 x30
