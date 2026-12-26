@@ -89,12 +89,26 @@ def zxLd : LdOp → Bool
   | .ld | .lwu | .lhu | .lbu => true
   | _ => false
 
-/-- Bits `e·k … e·k+e-1` of a word term: of an unsigned load, the load of those bytes (so a
-    register loaded whole meets the same bytes loaded lane by lane), else a shift and a mask. -/
+/-- The mask `m` keeps bits `e·k … e·k+e-1` of a word. -/
+def keepsT (m : Word) (e k : Nat) : Bool := (m >>> (e * k)) &&& lmaskW e == lmaskW e
+
+/-- Bits `e·k … e·k+e-1` of the load `op M a`: the load of those bytes when the load is unsigned
+    and the bits are within it, else `dflt`. -/
+def cutLd (e : Nat) (op : LdOp) (M a : Tm) (k : Nat) (dflt : Tm) : Tm :=
+  if zxLd op && decide (e * (k + 1) ≤ 8 * op.width) then .ld (ldOfWidth (e / 8)) M (nf (.rop .add a (.lit (BitVec.ofNat 64 (k * (e / 8))))))
+  else dflt
+
+/-- Bits `e·k … e·k+e-1` of a word term: of an unsigned load, also under a mask that keeps those
+    bits (a lane `ld1r`/`ld1 {…}[i]` loaded, `mskT`), the load of those bytes (so a register loaded
+    whole or by lanes meets the same bytes loaded lane by lane), else a shift and a mask. -/
 def cutT (e : Nat) (t : Tm) (k : Nat) : Tm :=
   match t with
-  | .ld op M a =>
-    if zxLd op && decide (e * (k + 1) ≤ 8 * op.width) then .ld (ldOfWidth (e / 8)) M (nf (.rop .add a (.lit (BitVec.ofNat 64 (k * (e / 8))))))
+  | .ld op M a => cutLd e op M a k (mskT e (nfSh .srli t (e * k)))
+  | .rop .and (.lit m) (.ld op M a) =>
+    if keepsT m e k then cutLd e op M a k (mskT e (nfSh .srli t (e * k)))
+    else mskT e (nfSh .srli t (e * k))
+  | .rop .and (.ld op M a) (.lit m) =>
+    if keepsT m e k then cutLd e op M a k (mskT e (nfSh .srli t (e * k)))
     else mskT e (nfSh .srli t (e * k))
   | _ => mskT e (nfSh .srli t (e * k))
 
@@ -396,11 +410,37 @@ def cntByteT (t : Tm) : Tm :=
 def vCnt (σ : Side) (q : Bool) (rn rd : VReg) : Side :=
   wrV σ rd.toNat 8 (lowQ q 8 fun i => cntByteT (rdL σ rn.toNat 8 i))
 
+/-- The result lane of a vector compare: all ones (`e` bits) where `c` holds, else zero. -/
+def cmpT (e : Nat) (c : Tm) : Tm := .ite c (.lit (BitVec.ofNat 64 (2 ^ e - 1))) (.lit 0)
+
+/-- `cmle #0` of an `e`-bit lane `a < 2^e` (signed `a ≤ 0`: `a = 0` or bit `e - 1` set): zero exactly
+    when `a - 1 <u 2^(e-1) - 1`. -/
+def le0T (e : Nat) (a : Tm) : Tm :=
+  .ite (.br .bltu (.rop .sub a (.lit 1)) (.lit (BitVec.ofNat 64 (2 ^ (e - 1) - 1)))) (.lit 0)
+    (.lit (BitVec.ofNat 64 (2 ^ e - 1)))
+
+/-- Two-register miscellaneous, `u = 1`, 8-, 16- or 32-bit lanes: `neg` (`01011`), `cmle #0`
+    (`01001`), `not` (`00101`, `size = 0`). -/
+def vTwoMiscCmp (σ : Side) (q u : Bool) (size : BitVec 2) (opc : BitVec 5) (rn rd : VReg) :
+    Option Side :=
+  if size = 3#2 ∨ u = false then none else
+  let e := 8 <<< size.toNat
+  if opc = 0b01011#5 then
+    some (wrV σ rd.toNat e (lowQ q e fun i => mskT e (nf (.rop .sub (.lit 0) (rdL σ rn.toNat e i)))))
+  else if opc = 0b01001#5 then
+    some (wrV σ rd.toNat e (lowQ q e fun i => le0T e (rdL σ rn.toNat e i)))
+  else if opc = 0b00101#5 ∧ size = 0#2 then
+    some (wrV σ rd.toNat 8 (lowQ q 8 fun i => mskT 8 (nf (.rop .xor (rdL σ rn.toNat 8 i) (.lit (-1))))))
+  else none
+
 def vTwoMiscAll (σ : Side) (q u : Bool) (size : BitVec 2) (opc : BitVec 5) (rn rd : VReg) : Option Side :=
   if !u && size == 0#2 && opc == 0b00101#5 then some (vCnt σ q rn rd)
   else match vTwoMisc σ q u size opc rn rd with
        | some σ' => some σ'
-       | none => vPairLong σ q u size opc rn rd
+       | none =>
+         match vPairLong σ q u size opc rn rd with
+         | some σ' => some σ'
+         | none => vTwoMiscCmp σ q u size opc rn rd
 
 /-- The lane-function number of a narrowing shift: `shrn`/`rshrn` (`0` `1000r`), `sqshrun`/
     `sqrshrun` (`1` `1000r`), `sqshrn`/`sqrshrn` (`0` `1001r`), `uqshrn`/`uqrshrn` (`1` `1001r`). -/
@@ -472,8 +512,19 @@ def vShlReg (σ : Side) (q u : Bool) (size : BitVec 2) (rm : VReg) (opc : BitVec
     some (wrV σ rd.toNat e (lowQ q e fun i => shlRegT u e (rdL σ rn.toNat e i) (rdL σ rm.toNat e i)))
   else none
 
+/-- Three-same unsigned compares, 8-, 16- or 32-bit lanes: `cmhi` (`1` `00110`), `cmhs`
+    (`1` `00111`). -/
+def vCmpReg (σ : Side) (q u : Bool) (size : BitVec 2) (rm : VReg) (opc : BitVec 5) (rn rd : VReg) :
+    Option Side :=
+  if u = true ∧ size ≠ 3#2 ∧ (opc = 0b00110#5 ∨ opc = 0b00111#5) then
+    let e := 8 <<< size.toNat
+    some (wrV σ rd.toNat e (lowQ q e fun i =>
+      cmpT e (if opc = 0b00110#5 then .br .bltu (rdL σ rm.toNat e i) (rdL σ rn.toNat e i)
+        else .br .bgeu (rdL σ rn.toNat e i) (rdL σ rm.toNat e i))))
+  else none
+
 /-- Three-same: `vThreeSame`, else the saturating and min/max lanes, else the halving adds, else
-    the shifts by a register. -/
+    the shifts by a register, else the unsigned compares. -/
 def vThreeSameAll (σ : Side) (q u : Bool) (size : BitVec 2) (rm : VReg) (opc : BitVec 5)
     (rn rd : VReg) : Option Side :=
   match vThreeSame σ q u size rm opc rn rd with
@@ -484,7 +535,10 @@ def vThreeSameAll (σ : Side) (q u : Bool) (size : BitVec 2) (rm : VReg) (opc : 
     | none =>
       match vHalve σ q u size rm opc rn rd with
       | some σ' => some σ'
-      | none => vShlReg σ q u size rm opc rn rd
+      | none =>
+        match vShlReg σ q u size rm opc rn rd with
+        | some σ' => some σ'
+        | none => vCmpReg σ q u size rm opc rn rd
 
 /-- The best lane of `L k`, …, `L (n - 1)` from `acc`, one `vlaneT op` step per lane. -/
 def bestT (op size : Nat) (L : Nat → Tm) (acc : Tm) (k n : Nat) : Tm :=

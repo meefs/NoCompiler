@@ -48,6 +48,9 @@ pub struct Hints {
     pub defined: BTreeSet<String>,
     /// Source parameter names of each function.
     pub parameter_names: BTreeMap<String, Vec<String>>,
+    /// Functions whose first parameter is the hidden `sret` result pointer (Thumb): their
+    /// source parameters start at the second.
+    pub hidden_result: BTreeSet<String>,
     /// Pointer parameters LLVM proved are not written through, by function.
     pub read_only: BTreeMap<String, BTreeSet<usize>>,
     pub ranges: BTreeMap<String, WordRange>,
@@ -103,6 +106,11 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path, target: Target
             })
             .collect(),
         defined: functions.keys().cloned().collect(),
+        hidden_result: functions
+            .iter()
+            .filter(|(_, f)| f.hidden_result)
+            .map(|(name, _)| name.clone())
+            .collect(),
         read_only: functions
             .iter()
             .map(|(name, f)| {
@@ -131,7 +139,7 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path, target: Target
                     Type::Void => Ret::Void,
                     // A returned pointer is a word; callers learn nothing about it.
                     Type::Word | Type::NarrowInteger | Type::Pointer => Ret::Int(signed_word),
-                    Type::Other => return None,
+                    Type::Other | Type::Words(_) => return None,
                 };
                 let args = function
                     .parameters
@@ -143,17 +151,27 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path, target: Target
                             Some(Arg::Int(parameter.extended.unwrap_or(signed_word)))
                         }
                         Type::Word => Some(Arg::Int(signed_word)),
+                        Type::Words(n) => Some(Arg::Words(n)),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
-                Some((
-                    name.clone(),
-                    crate::abi::Layout {
-                        output,
-                        args,
-                        is_unsafe: true,
-                    },
-                ))
+                let layout = crate::abi::Layout {
+                    output,
+                    args,
+                    is_unsafe: true,
+                };
+                // Every argument in a register, or (Thumb) a word on the stack after r3:
+                // AAPCS32 splits a composite between r3 and the stack and aligns a 64-bit
+                // stack argument, which the entry contract does not describe.
+                let limit = target.first_arg_reg() + target.max_arg_regs();
+                let fits = layout.registers_for(target).all(|(_, arg, reg)| {
+                    reg + arg.registers_for(target) <= limit
+                        || (target == Target::Thumb
+                            && reg >= limit
+                            && (*arg == Arg::Ptr
+                                || arg.int().is_some_and(|int| !int.is_pair_for(target))))
+                });
+                fits.then(|| (name.clone(), layout))
             })
             .collect(),
         layout_unsupported: functions
@@ -161,7 +179,7 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path, target: Target
             .filter_map(|(name, function)| {
                 let reason = if !function.direct_register_abi {
                     "an ABI attribute (byval, sret, inreg, ...) changes its register convention"
-                } else if function.result == Type::Other {
+                } else if matches!(function.result, Type::Other | Type::Words(_)) {
                     "its result is not an integer, a pointer or void"
                 } else if function.parameters.iter().any(|p| p.ty == Type::Other) {
                     "a parameter is not an integer or a pointer"

@@ -28,6 +28,8 @@ structure LaunchCertificate (prof : Profile) (bytes : ByteArray) where
   bootProtected : NoCompiler.ISA.Armv7EM.Protected code bootPerm
   typed : NoCompiler.ISA.Armv7EM.Typed.Prog.check prof code [] program = true
   registered : (NoCompiler.ISA.Armv7EM.Typed.Prog.lib [] program).lookup callee = some (sig, body)
+  /-- The launched function is total (not `partial`). -/
+  total : sig.isPartial = false := by rfl
 
 def LaunchCertificate.powerOn {prof : Profile} {bytes : ByteArray}
     (side : LaunchCertificate prof bytes) (seed : NoCompiler.ISA.Armv7EM.State) : NoCompiler.ISA.Armv7EM.State :=
@@ -51,7 +53,7 @@ theorem LaunchCertificate.Ready.start {prof : Profile} {bytes : ByteArray}
     NoCompiler.ISA.Armv7EM.Exec prof side.code ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec side.sig T).perm args out) side.body
       ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec side.sig T).Done args out) out :=
   check_after_boot ⟨side.parsed, side.boardOk⟩ side.bound side.address ready.replay
-    side.bootProtected side.typed side.registered ready.entry ready.pre ready.protectedCode
+    side.bootProtected side.typed side.registered side.total ready.entry ready.pre ready.protectedCode
 
 open NoCompiler.Rel NoCompiler.Rel.Symbolic.MicroOp NoCompiler.Rel.Gen in
 /-- Two firmware images and the shared check of their independently loaded bodies. -/

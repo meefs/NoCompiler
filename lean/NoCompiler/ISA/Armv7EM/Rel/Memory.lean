@@ -136,6 +136,16 @@ private theorem runInstr {prof : Profile} {s : State} {i : Instr}
   case' stm rn rl wb width =>
     have h : P.canWrite (s.reg rn) (4*(regListIndices rl).length) := by rw [← popcount16_eq_length]; exact ok
     simp only [mem, reg, o.store s s.mem _ _ h]
+  case' ldrex size rt rn imm =>
+    simp only [mem, reg, o.load s.mem false (size := size) (a := s.reg rn + BitVec.ofNat 32 imm) ok]
+  case' strex size rd rt rn imm =>
+    cases hx : s.excl
+    case' false =>
+      simp only [show (o.apply s).excl = s.excl from rfl, hx, Bool.false_eq_true, ↓reduceIte]
+    case' true =>
+      simp only [hx, ↓reduceIte] at ok
+      simp only [show (o.apply s).excl = s.excl from rfl, hx, ↓reduceIte, mem, reg,
+        o.write _ _ _ _ (show P.canWrite (s.reg rn + BitVec.ofNat 32 imm) size.bytes from ok)]
   all_goals
     have lift (c : Prop) [Decidable c] (a b : Option State) :
         (if c then a else b).map o.apply = if c then a.map o.apply else b.map o.apply := by split <;> rfl
@@ -153,6 +163,8 @@ private theorem runInstr {prof : Profile} {s : State} {i : Instr}
       show ∀ t n z c, (o.apply t).setNZC n z c = o.apply (t.setNZC n z c) from fun _ _ _ _ => rfl,
       show ∀ t n z c v, (o.apply t).setNZCV n z c v = o.apply (t.setNZCV n z c v) from fun _ _ _ _ _ => rfl,
       show ∀ t q, (o.apply t).setQ q = o.apply (t.setQ q) from fun t q => by unfold State.setQ; split <;> rfl,
+      show ∀ t b, (o.apply t).setExcl b = o.apply (t.setExcl b) from fun _ _ => rfl,
+      show ∀ t b, (o.apply t).setPrimask b = o.apply (t.setPrimask b) from fun _ _ => rfl,
       Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.map_none, Option.map_map]
     <;> try rfl
   all_goals repeat' (first | rfl | split)

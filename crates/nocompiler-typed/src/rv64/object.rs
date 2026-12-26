@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 struct Sec {
     name: String,
     ty: u32,
+    flags: u64,
     addr: u64,
     off: usize,
     size: usize,
@@ -92,6 +93,7 @@ impl<'a> Elf<'a> {
                 raw.push((
                     u32_at(d, h).ok_or_else(bad)?,
                     u32_at(d, h + 4).ok_or_else(bad)?,
+                    u64_at(d, h + 8).ok_or_else(bad)?,
                     u64_at(d, h + 16).ok_or_else(bad)?,
                     u64_at(d, h + 24).ok_or_else(bad)? as usize,
                     u64_at(d, h + 32).ok_or_else(bad)? as usize,
@@ -109,6 +111,7 @@ impl<'a> Elf<'a> {
                 raw.push((
                     u32_at(d, h).ok_or_else(bad)?,
                     u32_at(d, h + 4).ok_or_else(bad)?,
+                    u64::from(u32_at(d, h + 8).ok_or_else(bad)?),
                     u64::from(u32_at(d, h + 12).ok_or_else(bad)?),
                     u32_at(d, h + 16).ok_or_else(bad)? as usize,
                     u32_at(d, h + 20).ok_or_else(bad)? as usize,
@@ -117,12 +120,13 @@ impl<'a> Elf<'a> {
                 ));
             }
         }
-        let stro = raw.get(shstrndx).ok_or_else(bad)?.3;
+        let stro = raw.get(shstrndx).ok_or_else(bad)?.4;
         let secs = raw
             .into_iter()
-            .map(|(n, ty, addr, off, size, link, info)| Sec {
+            .map(|(n, ty, flags, addr, off, size, link, info)| Sec {
                 name: cstr(d, stro + n as usize).unwrap_or_default(),
                 ty,
+                flags,
                 addr,
                 off,
                 size,
@@ -284,9 +288,27 @@ pub fn text_halfwords(bytes: &[u8]) -> Result<(u64, Vec<u16>), String> {
         .iter()
         .find(|s| s.name == ".text")
         .ok_or("no .text section")?;
-    let data = bytes
+    let mut data = bytes
         .get(sec.off..sec.off + sec.size)
-        .ok_or("truncated .text")?;
+        .ok_or("truncated .text")?
+        .to_vec();
+    // Code a program places in a section of its own (`__attribute__((section(".X")))`, e.g.
+    // OEMiROT's `.BL2_Error_Code`) that the linker puts directly after `.text`: allocated,
+    // executable bytes in the file, starting exactly at the end of the code read so far.
+    const SHT_PROGBITS: u32 = 1;
+    const SHF_ALLOC_EXEC: u64 = 0x2 | 0x4;
+    while let Some(next) = elf.secs.iter().find(|s| {
+        s.ty == SHT_PROGBITS
+            && s.flags & SHF_ALLOC_EXEC == SHF_ALLOC_EXEC
+            && s.size != 0
+            && s.addr == sec.addr + data.len() as u64
+    }) {
+        data.extend_from_slice(
+            bytes
+                .get(next.off..next.off + next.size)
+                .ok_or_else(|| format!("truncated {}", next.name))?,
+        );
+    }
     if sec.addr % 2 != 0 || data.len() % 2 != 0 {
         return Err(".text is not halfword-aligned".into());
     }

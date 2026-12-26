@@ -23,7 +23,7 @@ def board : NoCompiler.Deployment.BareMetal.Armv7EM.Flash.Board :=
   ⟨⟨0x08000000, 0x20000000, 0x20004000⟩, 0x08000000, 0x08010000, 0x20000000, 0x20004000, 256⟩
 
 def seed : NoCompiler.ISA.Armv7EM.State :=
-  ⟨fun _ => 0, 0, false, false, false, false, false, 0, fun _ => 0xa5, false⟩
+  ⟨fun _ => 0, 0, false, false, false, false, false, 0, fun _ => 0xa5, false, false, false⟩
 
 def boot : NoCompiler.ISA.Armv7EM.State := NoCompiler.Deployment.BareMetal.Armv7EM.Flash.initial board img seed
 

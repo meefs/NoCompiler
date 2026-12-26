@@ -177,4 +177,80 @@ theorem checkFixedH_sound {cL : Code} {DL : Dom} {eL : Word} {cR : Code} {DR : D
     (hHand : HandOk hand) : FixedEquivalence cL DL eL cR DR eR :=
   checkFixedWith_sound (decH_sound hHand (refutesT_sound X.table X.search)) h
 
+
+/-- Low halves that an AAPCS64 callee must return unchanged. -/
+def savedD : List Nat := List.range' 8 8
+
+/-- The replacement preserves each saved SIMD half relative to its own entry.
+    This is a partial correctness statement under the same entry contract as the pair. -/
+def PreservesD (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Cert) : Prop :=
+  Core.PartialEquiv (NoCompiler.ISA.AArch64.Step cL Perm.top) (NoCompiler.ISA.AArch64.InD DL)
+    (NoCompiler.ISA.AArch64.Step cR Perm.top) (NoCompiler.ISA.AArch64.InD DR)
+    (fun s => s) (fun s => s.setPC eR) (fun s => s.pc = eL ∧ RelEntry DL DR s ∧ Pre X s)
+    (fun s _ r => ∀ j, 8 ≤ j → j < 16 → laneN (vreg r j) 64 0 = laneN (vreg s j) 64 0)
+
+def savedChecks (dec : Path → Tm → Option Bool) : SegmentChecks where
+  final := fun _ r path => savedD.all fun j =>
+    eqUnder dec 4 path (rdL r j 64 0) (.var (vS j 0))
+
+def checkSavedWith (dec : Path → Tm → Option Bool)
+    (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) : Bool :=
+  X.entryMemR == 0 && X.entryZone == 0 &&
+    (X.cuts.all fun C => savedD.all fun j => decide (vS j 0 ∉ C.vars)) &&
+    checkWithChecks isa (decLem X.lemmas dec) (savedChecks (decLem X.lemmas dec))
+      (fun _ _ path => path) cL DL cR DR X (flagEntry eL) (flagEntry eR)
+
+theorem checkSavedWith_sound {dec : Path → Tm → Option Bool} (hdec : DecSound dec)
+    {cL : Code} {DL : Dom} {eL : Word} {cR : Code} {DR : Dom} {eR : Word}
+    {X : Cert} (checked : checkSavedWith dec cL DL eL cR DR eR X = true) :
+    PreservesD cL DL eL cR DR eR X := by
+  intro s l r ⟨hpc, entry, hpre⟩ runL runR
+  simp only [checkSavedWith, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, decide_eq_true_eq] at checked
+  obtain ⟨⟨⟨hmem, _⟩, fresh⟩, hcheck⟩ := checked
+  have hdec' := decLem_sound (ls := X.lemmas) hdec
+  have ctx : Gen.Ctx (M := mach) isa (flagEnv s) s DL DR X.entryMemR
+      (mach.mem (mach.setPc s eR)) :=
+    ⟨entry.retL, entry.retR, entry.retAligned,
+      fun i hi => by simp [flagEnv, flagSlot, Gen.regN, hi, show ¬32 ≤ i by omega],
+      rfl, fun h => absurd hmem h⟩
+  have left := flagEntry_rep s eL hpc entry.live
+  have right : Rep (flagEnv s) (flagEntry eR) (s.setPC eR) := by
+    have eqEnv : flagEnv (s.setPC eR) = flagEnv s := by
+      unfold flagEnv
+      congr 1
+    simpa only [eqEnv] using flagEntry_rep (s.setPC eR) eR rfl entry.live
+  let Inv := fun env : Env => ∀ j ∈ savedD, env.w (vS j 0) = laneN (vreg s j) 64 0
+  have init : Inv (flagEnv s) := by
+    intro j hj
+    obtain ⟨h8, h16⟩ := List.mem_range'_1.mp hj
+    have e := left.2.2.2.2.2 j (by omega) 0
+    have layout : (flagEntry eL).regs (vL j) = .var (vL j) := by
+      simp [flagEntry, flagSlot, vL, show ¬ 64 + 17 * j < 39 by omega]
+    have value : (flagEntry eL).regs (vS j 0) = .var (vS j 0) := by
+      simp [flagEntry, flagSlot, vS, show ¬ 64 + 17 * j + 1 < 39 by omega]
+    rw [layout, value] at e
+    exact e (by change 0 < 128 / 64; decide)
+  apply checkWith_sound_with (M := mach) (Inv := Inv)
+    (Observation := fun _ v => ∀ j, 8 ≤ j → j < 16 →
+      laneN (vreg v j) 64 0 = laneN (vreg s j) 64 0) sym_sound hdec' hcheck
+    (fun _ _ _ _ _ h => h) _ ctx left right rfl rfl (factsPath_holds hpre) init _ runL runR
+  · intro C cr a b path env u v hc inv _ _ _ j hj
+    simp only [startEnv, Env.cutUsing, pin_none (fresh C hc j hj)]
+    exact inv j hj
+  · intro env a b path u v inv hp hfinal _ _ hb _ _ j h8 h16
+    have hj : j ∈ savedD := List.mem_range'_1.mpr ⟨h8, by omega⟩
+    have he := eqUnder_sound hdec' 4 path _ _ (List.all_eq_true.mp hfinal j hj) hp
+    rw [rdL_W hb.2.2.2.2.2 (by omega) (by decide) (by decide)] at he
+    exact he.trans (inv j hj)
+
+def checkSaved (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Cert) : Bool :=
+  checkSavedWith (decArithWith (refutesT X.table X.search)) cL DL eL cR DR eR X
+
+theorem checkSaved_sound {cL : Code} {DL : Dom} {eL : Word} {cR : Code} {DR : Dom} {eR : Word}
+    {X : Cert} (checked : checkSaved cL DL eL cR DR eR X = true) :
+    PreservesD cL DL eL cR DR eR X :=
+  checkSavedWith_sound (decArithWith_sound (refutesT_sound X.table X.search)) checked
+
 end NoCompiler.ISA.AArch64.Rel.ExactVec

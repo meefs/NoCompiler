@@ -475,15 +475,38 @@ impl MachineFunc {
     }
 
     pub fn from_thumb(func: &thumb::Func) -> Self {
+        // `b f` inside `f` (an assembly `while (1)`) branches to the entry, as in the checker.
+        let mut owned = func.clone();
+        owned.labels.entry(owned.name.clone()).or_insert(0);
+        let func = &owned;
         let n = func.instrs.len();
         let succ: Vec<Vec<usize>> = (0..n).map(|i| thumb_successors(func, i)).collect();
+        // join points: instructions a branch reaches (not by falling through)
+        let targets: BTreeSet<usize> = succ
+            .iter()
+            .enumerate()
+            .flat_map(|(i, next)| next.iter().copied().filter(move |&s| s != i + 1))
+            .collect();
         let cfg = Cfg::new(n, succ);
         let rpo = compute_rpo(n, &cfg.successors);
         let points = func
             .instrs
             .iter()
-            .map(|p| {
-                let (op, cmp) = lower_thumb(&p.instr, &func.labels, n);
+            .enumerate()
+            .map(|(i, p)| {
+                let (op, cmp) = match &p.instr {
+                    // `movw rd, #lo; ...; movt rd, #hi`: the constant `hi * 65536 + lo`, when the
+                    // `movw` is the last write of `rd` on the straight-line run before.
+                    thumb::Instr::Movt { rd, imm } if movw_before(func, &targets, i, *rd) => (
+                        MachineOp::AddImm {
+                            rd: Reg(*rd),
+                            rs1: Reg(*rd),
+                            imm: i64::from(*imm) << 16,
+                        },
+                        None,
+                    ),
+                    _ => lower_thumb(&p.instr, &func.labels, n),
+                };
                 MachinePoint {
                     line: p.line,
                     op,
@@ -529,6 +552,8 @@ impl MachineFunc {
         let reachable: BTreeSet<usize> = self.reverse_postorder.iter().copied().collect();
         let mut successors = vec![vec![]; preds.len()];
         for &node in &reachable {
+            // Unreachable code (e.g. repeated inline-asm `b .` after the first) is no input.
+            preds[node].retain(|p| reachable.contains(p));
             if let Some((latches, _)) = loops.get(&node) {
                 preds[node].retain(|p| !latches.contains(p));
             }
@@ -1258,7 +1283,9 @@ fn thumb_successors(func: &thumb::Func, index: usize) -> Vec<usize> {
     let next = (index + 1 < n).then_some(index + 1);
     let label = |name: &str| func.labels.get(name).copied().filter(|&t| t < n);
     match &func.instrs[index].instr {
-        thumb::Instr::Bx { cond: None, .. } | thumb::Instr::Pop { pop_pc: true, .. } => vec![],
+        thumb::Instr::Bx { cond: None, .. }
+        | thumb::Instr::Pop { pop_pc: true, .. }
+        | thumb::Instr::Udf => vec![],
         thumb::Instr::B { target } => label(target).into_iter().collect(),
         thumb::Instr::BCond { target, .. } | thumb::Instr::Cbz { target, .. } => {
             let mut out = Vec::new();
@@ -1306,7 +1333,7 @@ fn lower_thumb(
             },
             Some(CmpUpdate::Clear),
         ),
-        T::Nop | T::It { .. } => (MachineOp::Nop, None),
+        T::Nop | T::Barrier | T::It { .. } => (MachineOp::Nop, None),
         T::MulLong { lo, hi, .. } => (
             MachineOp::Clobber {
                 clobbers: vec![Reg(*lo), Reg(*hi)],
@@ -1314,21 +1341,70 @@ fn lower_thumb(
             },
             None,
         ),
-        // A conditional move may or may not write its register; the flags are unchanged.
-        // The parser predicates only `mov` (register or immediate).
+        // A predicated instruction may or may not write its registers; the tracked comparison
+        // is dropped when the instruction may set the flags.
         T::Predicated { instr, .. } => {
-            let clobbers = match **instr {
-                T::MovImm { rd, .. } | T::MovReg { rd, .. } => vec![Reg(rd)],
-                _ => vec![],
-            };
+            let clobbers = crate::thumb_arch::written_regs(instr)
+                .into_iter()
+                .map(Reg)
+                .collect();
+            let flags = lower_thumb(instr, labels, n).1.map(|_| CmpUpdate::Clear);
             (
                 MachineOp::Clobber {
                     clobbers,
                     writeback: None,
                 },
+                flags,
+            )
+        }
+        T::Ldm {
+            rn,
+            regs,
+            writeback,
+        } => {
+            let clobbers: Vec<Reg> = regs.iter().copied().map(Reg).collect();
+            let wb = writeback.then(|| (Reg(*rn), 4 * regs.len() as i64));
+            (
+                MachineOp::Clobber {
+                    clobbers,
+                    writeback: wb,
+                },
                 None,
             )
         }
+        T::Ldrex { rt, .. } => (
+            MachineOp::Clobber {
+                clobbers: vec![Reg(*rt)],
+                writeback: None,
+            },
+            None,
+        ),
+        T::Strex { rd, .. } => (
+            MachineOp::Clobber {
+                clobbers: vec![Reg(*rd)],
+                writeback: None,
+            },
+            None,
+        ),
+        T::Clrex | T::Msr { .. } | T::Cps => (MachineOp::Nop, None),
+        T::Mrs { rd } => (
+            MachineOp::Clobber {
+                clobbers: vec![Reg(*rd)],
+                writeback: None,
+            },
+            None,
+        ),
+        T::Stm {
+            rn,
+            regs,
+            writeback,
+        } => (
+            MachineOp::Clobber {
+                clobbers: vec![],
+                writeback: writeback.then(|| (Reg(*rn), 4 * regs.len() as i64)),
+            },
+            None,
+        ),
         T::MovImm { rd, imm, set_flags } => (
             MachineOp::Const {
                 rd: Reg(*rd),
@@ -1476,7 +1552,7 @@ fn lower_thumb(
                 rhs: CmpRhs::Reg(Reg(*rm)),
             }),
         ),
-        T::CmnImm { .. } | T::CmnReg { .. } | T::TestFlags => {
+        T::CmnImm { .. } | T::CmnReg { .. } | T::CmpShifted { .. } | T::TestFlags => {
             (MachineOp::Nop, Some(CmpUpdate::Clear))
         }
         T::Saturate { rd } => (
@@ -1708,6 +1784,13 @@ fn lower_thumb(
             },
             Some(CmpUpdate::Clear),
         ),
+        T::Blx { .. } => (
+            MachineOp::Call {
+                callee: None,
+                tail: false,
+            },
+            Some(CmpUpdate::Clear),
+        ),
         T::Bx { cond: None, rm } if *rm == 14 => (MachineOp::Return, None),
         T::Bx { cond: None, .. } => (
             MachineOp::Call {
@@ -1718,4 +1801,29 @@ fn lower_thumb(
         ),
         T::Bx { .. } => (MachineOp::Nop, None),
     }
+}
+
+/// Whether the last write of `rd` before instruction `at` is a `movw`, on the straight-line run
+/// that ends at `at` (no branch target in between, so every path to `at` passes it).
+fn movw_before(func: &thumb::Func, targets: &BTreeSet<usize>, at: usize, rd: u8) -> bool {
+    let mut j = at;
+    while j > 0 && !targets.contains(&j) {
+        j -= 1;
+        let instr = &func.instrs[j].instr;
+        if let thumb::Instr::Movw { rd: written, .. } = instr {
+            if *written == rd {
+                return true;
+            }
+            continue;
+        }
+        if crate::thumb_arch::written_regs(instr).contains(&rd)
+            || matches!(
+                instr,
+                thumb::Instr::B { .. } | thumb::Instr::Bx { .. } | thumb::Instr::Predicated { .. }
+            )
+        {
+            return false;
+        }
+    }
+    false
 }

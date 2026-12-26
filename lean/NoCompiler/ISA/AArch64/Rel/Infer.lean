@@ -1,5 +1,6 @@
 import NoCompiler.ISA.AArch64.Rel.SigPre
 import NoCompiler.Rel.Checker.Gen.InferPoints
+import NoCompiler.Rel.Checker.Gen.Reason
 import NoCompiler.ISA.AArch64.Rel.Main
 import NoCompiler.Rel.Certificate.InferBase
 
@@ -367,8 +368,10 @@ def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) 
       if check cL DL eL cR DR eR X2 then return (withTable cL DL eL cR DR eR X2, true)
   return (last, false)
 
-/-- Why the checker rejects, with decider `dec`: the failing pairs of path ends, in words. -/
-def explainWith (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom) (eL : Word) (cR : Code)
+/-- Why the checker on the instruction set `I` rejects, with decider `dec`: the failing pairs of
+    path ends, in words. -/
+def explainI (I : NoCompiler.Rel.Gen.Isa) (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom)
+    (eL : Word) (cR : Code)
     (DR : Dom) (eR : Word) (X : Cert) : List String := Id.run do
   let mut out : List String := []
   for C in X.cuts do
@@ -379,23 +382,27 @@ def explainWith (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom) (eL :
       cutSide false C.pcLo C.regsL C.slotsL C.mem C.xregsL, cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory C.xregsR,
       factsPath C.facts, C.stepL, C.stepR, C.carry)
   for (nm, σL, σR, P, sl, sr, cr) in starts do
+    -- the first failing pair only: a failing pair costs the most (every split of `eqUnder`)
+    if !out.isEmpty then return out
     let en := nm == "entry"
-    match NoCompiler.Rel.Gen.sideRun isa (NoCompiler.Rel.Gen.cfgL isa dec X cL DL en) X.fuel sl σL P with
+    match NoCompiler.Rel.Gen.sideRun I (NoCompiler.Rel.Gen.cfgL I dec X cL DL en) X.fuel sl σL P with
     | none => out := out ++ [s!"{nm}: left exploration failed (unsupported instruction, unknown flags, jump out of the function, or fuel)"]
     | some outsL =>
       for oL in outsL do
-        match NoCompiler.Rel.Gen.sideRun isa (NoCompiler.Rel.Gen.cfgR isa dec X cR DR en) X.fuel sr σR oL.2 with
+        if !out.isEmpty then return out
+        match NoCompiler.Rel.Gen.sideRun I (NoCompiler.Rel.Gen.cfgR I dec X cR DR en) X.fuel sr σR oL.2 with
         | none => out := out ++ [s!"{nm}: right exploration failed after left end {showPc oL.1.pc}"]
         | some outsR =>
           for oR0 in outsR do
+            if !out.isEmpty then return out
             let oL := (atCut oL.1, oL.2)
             let oR := (atCut oR0.1, oR0.2)
-            if !NoCompiler.Rel.Gen.checkPair isa dec keep X cr oL.1 oR.1 oR.2 then
+            if !NoCompiler.Rel.Gen.checkPair I dec keep X cr oL.1 oR.1 oR.2 then
               let what := match oL.1.pc, oR.1.pc with
                 | none, none =>
                   let bad := (X.outs ++ keep).filter fun (r : Reg) =>
                     !eqUnder dec 4 oR.2 (NoCompiler.Rel.Gen.get oL.1 r) (NoCompiler.Rel.Gen.get oR.1 r)
-                  let mem := NoCompiler.Rel.Gen.memEq isa (eqUnder dec 4 oR.2) (some X.zone) oL.1.mem oR.1.mem
+                  let mem := NoCompiler.Rel.Gen.memEq I (eqUnder dec 4 oR.2) (some X.zone) oL.1.mem oR.1.mem
                   let terms := bad.map fun (r : Reg) =>
                     s!"x{r.val}: left {tmLean (norm (simpP dec oR.2 (NoCompiler.Rel.Gen.get oL.1 r)))} right {tmLean (norm (simpP dec oR.2 (NoCompiler.Rel.Gen.get oR.1 r)))}"
                   s!"both return; differing result registers {bad.map (fun (r : Reg) => r.val)}; memory equal: {mem}; {"; ".intercalate terms}; path {listLean (fun (q : Tm × Bool) => s!"{tmLean q.1}={q.2}") oR.2}"
@@ -404,13 +411,24 @@ def explainWith (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom) (eL :
                   | none => "the two sides stop at points that are not a cut pair"
                   | some C =>
                     let θ := NoCompiler.Rel.Gen.pin C cr oL.1 oR.1
-                    let bl := C.regsL.filter fun (q : Reg × Tm) => !eqUnder dec 4 oR.2 (substUsing θ (C.memories oL.1 oR.1) q.2) (NoCompiler.Rel.Gen.get oL.1 q.1)
-                    let br := C.regsR.filter fun (q : Reg × Tm) => !eqUnder dec 4 oR.2 (substUsing θ (C.memories oL.1 oR.1) q.2) (NoCompiler.Rel.Gen.get oR.1 q.1)
-                    let bf := C.facts.filter fun (f : Tm) => dec oR.2 (norm (substUsing θ (C.memories oL.1 oR.1) f)) != some true
-                    s!"invariant fails: left regs {bl.map (fun (q : Reg × Tm) => q.1.val)}, right regs {br.map (fun (q : Reg × Tm) => q.1.val)}, facts {bf.length}"
+                    -- the first failing register (each costs every split of `eqUnder`)
+                    let su := substUsing θ (C.memories oL.1 oR.1)
+                    match C.regsL.find? (fun (q : Reg × Tm) => !eqUnder dec 4 oR.2 (su q.2) (NoCompiler.Rel.Gen.get oL.1 q.1)) with
+                    | some q => s!"invariant fails: left reg {q.1.val}: cut {(tmLean (norm (simpP dec oR.2 (su q.2)))).take 4000} vs path {(tmLean (norm (simpP dec oR.2 (NoCompiler.Rel.Gen.get oL.1 q.1)))).take 4000}"
+                    | none =>
+                    match C.regsR.find? (fun (q : Reg × Tm) => !eqUnder dec 4 oR.2 (su q.2) (NoCompiler.Rel.Gen.get oR.1 q.1)) with
+                    | some q => s!"invariant fails: right reg {q.1.val}: cut {(tmLean (norm (simpP dec oR.2 (su q.2)))).take 4000} vs path {(tmLean (norm (simpP dec oR.2 (NoCompiler.Rel.Gen.get oR.1 q.1)))).take 4000}"
+                    | none =>
+                    let bf := C.facts.filter fun (f : Tm) => dec oR.2 (norm (su f)) != some true
+                    s!"invariant fails: registers agree; facts failing {bf.length} (or the memory)"
                 | _, _ => "one side returns while the other reaches a cut"
               out := out ++ [s!"{nm}: left end {showPc oL.1.pc}, right end {showPc oR.1.pc}: {what}"]
   return out
+
+/-- `explainI` on AArch64's own instruction set. -/
+def explainWith (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom) (eL : Word) (cR : Code)
+    (DR : Dom) (eR : Word) (X : Cert) : List String :=
+  explainI isa dec cL DL eL cR DR eR X
 
 /-- Why the checker rejects: the failing pairs of path ends, in words (the full decider). -/
 def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
@@ -503,5 +521,18 @@ def inferT (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
     let (X, ok) := inferU fL fR cL DL eL cR DR eR outs zone pre table
     if ok && table && uniCount X > 0 then (withTableU cL DL eL cR DR eR X, ok) else (X, ok)
   else infer cL DL eL cR DR eR outs zone pre table
+
+end NoCompiler.ISA.AArch64.Rel
+
+namespace NoCompiler.ISA.AArch64.Rel
+open NoCompiler.Rel
+
+/-- A rejection's reason (`Gen.checkWithR`) in words: the segment, the two path ends, what failed,
+    the terms compared (each cut at 4000 characters) and the path's conditions. -/
+def failLean (f : NoCompiler.Rel.Gen.Fail) : String :=
+  let terms := f.terms.map fun t => s!"{(tmLean (norm t)).take 4000}"
+  s!"{f.seg}: left end {showPc f.pcL}, right end {showPc f.pcR}: {f.what}" ++
+    (if terms.isEmpty then "" else s!"; terms {" vs ".intercalate terms}") ++
+    s!"; path ({f.path.length} conditions) {(listLean (fun (q : Tm × Bool) => s!"{tmLean q.1}={q.2}") f.path).take 8000}"
 
 end NoCompiler.ISA.AArch64.Rel

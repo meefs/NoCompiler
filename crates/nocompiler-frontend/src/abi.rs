@@ -268,6 +268,9 @@ pub enum Arg {
         size: u64,
         align: u64,
     },
+    /// A small struct passed by value in `n` consecutive word registers (AAPCS32 coerces it
+    /// to `[n x i32]`); each word is an integer.
+    Words(u8),
 }
 
 impl Arg {
@@ -279,6 +282,7 @@ impl Arg {
     pub fn registers_for(&self, target: Target) -> u8 {
         match self {
             Self::Slice { .. } => 2,
+            Self::Words(n) => *n,
             Self::Int(int) if int.is_pair_for(target) => 2,
             _ => 1,
         }
@@ -332,6 +336,7 @@ impl Arg {
             Self::Ref { .. } => "ref",
             Self::Slice { .. } => "slice",
             Self::Box { .. } => "box",
+            Self::Words(_) => "words",
         }
     }
     pub fn kind(&self) -> &'static str {
@@ -467,6 +472,7 @@ impl Arg {
                 permission,
             } => format!("slice:{element}:{align}:{}", permission.keyword()),
             Self::Box { size, align } => format!("box:{size}:{align}"),
+            Self::Words(n) => format!("words:{n}"),
             Self::Ref {
                 size,
                 align,
@@ -508,6 +514,13 @@ impl Arg {
         }
         if text == "ptr" {
             return Some(Self::Ptr);
+        }
+        if let Some(n) = text.strip_prefix("words:") {
+            return n
+                .parse()
+                .ok()
+                .filter(|n| (1..=4).contains(n))
+                .map(Self::Words);
         }
         let (kind, rest) = text.split_once(':')?;
         let mut parts = rest.splitn(4, ':');

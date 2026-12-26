@@ -159,10 +159,10 @@ pub struct ProveArgs {
     /// Without --image: rebuild the ledger from an existing JSON Lines file (needs --ledger).
     #[arg(long, value_name = "FILE")]
     pub ledger_from: Option<String>,
-    /// Without --image: memory limit per Lean job, e.g. 4G (KERNEL_MEM).
+    /// Memory limit per Lean job, e.g. 4G (KERNEL_MEM).
     #[arg(long)]
     pub mem: Option<String>,
-    /// Without --image: time limit per Lean job in seconds (KERNEL_TIMEOUT).
+    /// Time limit per Lean job in seconds (KERNEL_TIMEOUT).
     #[arg(long, value_name = "SECONDS")]
     pub timeout: Option<String>,
     /// Without --image: directory for Lean logs (KERNEL_LOGDIR).
@@ -272,8 +272,6 @@ impl ProveArgs {
             let kernel_only = [
                 ("--out", self.out.is_some()),
                 ("--ledger-from", self.ledger_from.is_some()),
-                ("--mem", self.mem.is_some()),
-                ("--timeout", self.timeout.is_some()),
                 ("--log-dir", self.log_dir.is_some()),
             ];
             if let Some((name, _)) = kernel_only.iter().find(|(_, on)| *on) {
@@ -284,7 +282,10 @@ impl ProveArgs {
             if self.checker.image.is_none() || self.checker.export_lean.is_none() {
                 return Err("a linked proof needs both --image and --export-lean".into());
             }
-            return checker_argv(&self.files, &self.checker, &self.single, true).map(Route::Linked);
+            let mut argv = checker_argv(&self.files, &self.checker, &self.single, true)?;
+            opt(&mut argv, "mem", &self.mem);
+            opt(&mut argv, "timeout", &self.timeout);
+            return Ok(Route::Linked(argv));
         }
         let c = &self.checker;
         let linked_only = [
@@ -417,6 +418,29 @@ mod tests {
     }
 
     #[test]
+    fn linked_proofs_forward_limits_for_one_file_and_groups() {
+        for files in [vec!["a.s"], vec!["a.s", "b.s"]] {
+            let mut args = files;
+            args.extend([
+                "--image",
+                "a.elf",
+                "--export-lean",
+                "A.lean",
+                "--timeout",
+                "23",
+                "--mem",
+                "2G",
+            ]);
+            let Route::Linked(argv) = prove(&args).unwrap() else {
+                panic!("expected linked checker")
+            };
+            assert!(
+                argv.ends_with(&["--prove", "--mem", "2G", "--timeout", "23"].map(String::from))
+            );
+        }
+    }
+
+    #[test]
     fn options_of_the_other_route_are_refused() {
         assert!(
             prove(&[
@@ -425,8 +449,8 @@ mod tests {
                 "a.elf",
                 "--export-lean",
                 "A.lean",
-                "--mem",
-                "4G"
+                "--out",
+                "rows.jsonl"
             ])
             .is_err()
         );

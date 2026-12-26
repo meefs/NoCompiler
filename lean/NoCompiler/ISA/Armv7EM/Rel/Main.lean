@@ -331,7 +331,8 @@ theorem typedRefinement {prof : Profile} {cL cR : Code} {fL fR : Fn} {X : Cert}
     (heR : Entry [(fR.entry, fR.byteSize)] fR.entry (s.setPc fR.entry))
     (hp : (Sig32.spec fL.sig T).pre a s)
     (hkL : Protected cL ((Sig32.spec fL.sig T).perm a s))
-    (hkR : Protected cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry))) :
+    (hkR : Protected cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry)))
+    (hfL : fL.sig.isPartial = false := by rfl) (hfR : fR.sig.isPartial = false := by rfl) :
     Core.TotalRefine (Step prof cL ((Sig32.spec fL.sig T).perm a s))
       (Step prof cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry)))
       (InD [(fL.entry, fL.byteSize)]) (InD [(fR.entry, fR.byteSize)])
@@ -340,8 +341,8 @@ theorem typedRefinement {prof : Profile} {cL cR : Code} {fL fR : Fn} {X : Cert}
     (∃ l r, Core.Run (Step prof cL ((Sig32.spec fL.sig T).perm a s)) (InD [(fL.entry, fL.byteSize)]) s l ∧
       Core.Run (Step prof cR ((Sig32.spec fR.sig T).perm a (s.setPc fR.entry))) (InD [(fR.entry, fR.byteSize)]) (s.setPc fR.entry) r ∧ (obsOf X).Eq s l r) := by
   have hpR := preAtRight (fL := fL) (fR := fR) hs hin hp
-  have left := fL.check_sound cL T hL hnL
-  have right := fR.check_sound cR T hR hnR
+  have left := fL.check_sound cL T hL hnL hfL
+  have right := fR.check_sound cR T hR hnR hfR
   have hpre : Pre prof X s := fun _ hm =>
     entryBound_sound (a := a) prof hp (List.all_eq_true.mp bounds _ hm)
   have partialAt : PartialEquiv prof cL [(fL.entry,fL.byteSize)] fL.entry
@@ -602,7 +603,8 @@ theorem equiv_of_sigU {prof : Profile} {cL cR : Code} {fL fR : Fn} {TL TR : TokE
     (hpR : (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec fR.sig TR).pre b (s.setPc fR.entry))
     (hkR : Protected cR ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec fR.sig TR).perm b (s.setPc fR.entry)))
     (hsp : (obsOf X).zone ≤ (s.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat)
-    (hpre : Pre prof X s) :
+    (hpre : Pre prof X s)
+    (hfL : fL.sig.isPartial = false := by rfl) (hfR : fR.sig.isPartial = false := by rfl) :
     (∃ sL sR, Run prof cL [(fL.entry, fL.byteSize)] s sL ∧
       Run prof cR [(fR.entry, fR.byteSize)] (s.setPc fR.entry) sR) ∧
     (∀ sL, Run prof cL [(fL.entry, fL.byteSize)] s sL → (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec fL.sig TL).Done a s sL) ∧
@@ -610,7 +612,7 @@ theorem equiv_of_sigU {prof : Profile} {cL cR : Code} {fL fR : Fn} {TL TR : TokE
       (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec fR.sig TR).Done b (s.setPc fR.entry) sR) ∧
     (∀ sL sR, Run prof cL [(fL.entry, fL.byteSize)] s sL →
       Run prof cR [(fR.entry, fR.byteSize)] (s.setPc fR.entry) sR → (obsOf X).Eq s sL sR) :=
-  equiv_of_meets (Fn.check_sound fL cL TL hL hnL) (Fn.check_sound fR cR TR hR hnR) hpe s a b
+  equiv_of_meets (Fn.check_sound fL cL TL hL hnL hfL) (Fn.check_sound fR cR TR hR hnR hfR) hpe s a b
     heL hpL hkL heR hpR hkR hsp
     ⟨hpre, uniFrom_of_typed hL hR hnL hnR (fun _ hm => hm) (fun _ hm => hm) huni
       heL hpL hkL heR hpR hkR⟩

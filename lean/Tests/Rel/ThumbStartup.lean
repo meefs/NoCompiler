@@ -18,7 +18,7 @@ def img : NoCompiler.Deployment.ELF.Image.Image :=
 def board : Board := ⟨0x08000000, 0x20000000, 0x20004000⟩
 
 def seed : NoCompiler.ISA.Armv7EM.State :=
-  ⟨fun _ => 0, 0, false, false, false, false, false, 0, fun _ => 0, false⟩
+  ⟨fun _ => 0, 0, false, false, false, false, false, 0, fun _ => 0, false, false, false⟩
 
 def bootBody : Dom32 := [(0x08000008, 4)]
 def leafBody : Dom32 := [(0x0800000e, 2)]

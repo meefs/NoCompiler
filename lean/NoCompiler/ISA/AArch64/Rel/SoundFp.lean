@@ -1,4 +1,5 @@
 import NoCompiler.ISA.AArch64.Rel.SoundVecMove
+import NoCompiler.FP.Sqrt
 
 /-!
 Floating point as uninterpreted functions (`fpStep`, Exec.lean): each covered operation's result
@@ -235,6 +236,71 @@ theorem flOk_uf (C : Ctx ld ρ σ s p) (k : Nat) (a b : Tm) (x : Bool)
   show (ρ.u k (a.eval ρ).W (b.eval ρ).W ((Tm.lit 0).eval ρ).W != 0) = x
   rw [C.uf]; simp only [Tm.eval_W, Tm.W_lit]; rw [h]; cases x <;> decide
 
+theorem fpCmp_v_self (fmt : FpFormat) (s : Bool) (r : BitVec fmt.width) :
+    (fpCmp fmt s r r).1.v = fpIsNaN fmt r := by
+  unfold fpCmp
+  cases h : fpIsNaN fmt r
+  · simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    split
+    · rfl
+    · split <;> rfl
+  · simp
+
+/-- `sqrtArg`'s flag: V of comparing `√m` with itself is `m`'s `lt` against `0`. -/
+theorem fpU_sqrtV (dbl : Bool) (sg : Nat) (hs : sg < 2) (w : Word) :
+    fpU (fpK 6 dbl (sg + 2 * 4)) w 0 0 =
+      fpU (fpK 6 dbl (sg + 2 * 3)) (fpU (fpK 3 dbl 3) w 0 0) (fpU (fpK 3 dbl 3) w 0 0) 0 := by
+  simp only [fpU, fpK_tag (show 6 < 16 by decide), fpK_tag (show 3 < 16 by decide),
+    fpK_dbl 6 (by decide), fpK_dbl 3 (by decide), fpK_f 6 (by decide), fpK_f 3 (by decide)]
+  have h4 : (sg + 2 * 4) / 2 = 4 := by omega
+  have h3 : (sg + 2 * 3) / 2 = 3 := by omega
+  have hm : ((sg + 2 * 4) % 2 == 1) = ((sg + 2 * 3) % 2 == 1) := by
+    congr 1; omega
+  rw [h4, h3, hm]
+  generalize ((sg + 2 * 3) % 2 == 1) = b
+  cases dbl
+  · simp only [Bool.false_eq_true, ↓reduceIte, flagOf]
+    have e : ∀ x : BitVec 32, (BitVec.truncate 32 (BitVec.zeroExtend 64 x)) = x := by
+      intro x; apply BitVec.eq_of_toNat_eq; simp
+    rw [e]
+    have h1 := fpCmp_v_self fpFormat32 b (evalFp1Op32 3#6 (w.truncate 32))
+    have h2 := FP.fpSqrt32_nan b (w.truncate 32)
+    congr 1
+    exact (h1.trans h2).symm
+  · simp only [↓reduceIte, flagOf]
+    have h1 := fpCmp_v_self fpFormat64 b (evalFp1Op64 3#6 w)
+    have h2 := FP.fpSqrt64_nan b w
+    congr 1
+    exact (h1.trans h2).symm
+
+theorem flOk_sqrtV (C : Ctx ld ρ σ s p) {dbl : Bool} {sg : Nat} (hs : sg < 2) {a b : Tm} {x : Bool}
+    (h3 : fpU (fpK 6 dbl (sg + 2 * 3)) (a.W ρ) (b.W ρ) 0 = bool64 x) :
+    FlOk ρ (match sqrtArg dbl a b with
+      | some m => Tm.br .bne (.uf (fpK 6 dbl (sg + 2 * 4)) m (.lit 0) (.lit 0)) (.lit 0)
+      | none => Tm.br .bne (.uf (fpK 6 dbl (sg + 2 * 3)) a b (.lit 0)) (.lit 0)) x := by
+  split
+  · rename_i m hm
+    unfold sqrtArg at hm
+    split at hm
+    · rename_i hab
+      have hab : a = b := by simpa using hab
+      subst hab
+      split at hm
+      · rename_i k m'
+        split at hm
+        · rename_i hk
+          cases hm; subst hk
+          apply flOk_uf C
+          rw [Tm.W_lit, fpU_sqrtV dbl sg hs, ← h3]
+          have hW : (Tm.uf (fpK 3 dbl 3) m (.lit 0#64) (.lit 0#64)).W ρ = fpU (fpK 3 dbl 3) (m.W ρ) 0 0 := by
+            show (ρ.u _ (m.eval ρ).W ((Tm.lit 0).eval ρ).W ((Tm.lit 0).eval ρ).W) = _
+            rw [C.uf]; simp only [Tm.eval_W, Tm.W_lit]
+          rw [hW]
+        · cases hm
+      · cases hm
+    · cases hm
+  · exact flOk_uf C _ _ _ _ h3
+
 theorem cov_fpCompare (C : Ctx ld ρ σ s p) (ftype : BitVec 2) (rm : BitVec 5) (op : BitVec 2) (rn : BitVec 5)
     (opc2 : BitVec 5) {σ' : Side} (hv : fpStep σ (.fpCompare ftype rm op rn opc2) = some σ') :
     Cov ρ (exec (.fpCompare ftype rm op rn opc2) s) (.next { σ' with pc := some (p + 4) }) := by
@@ -278,7 +344,7 @@ theorem cov_fpCompare (C : Ctx ld ρ σ s p) (ftype : BitVec 2) (rm : BitVec 5) 
       rw [e32] at k2
       have hsig : (if opc2.getLsbD 4 = true then 1 else 0) = (if opc2.getLsbD 4 then 1 else 0) := rfl
       refine rep_advance (rep_setFl C.rep _ (flOk_uf C _ _ _ _ (k2 0)) (flOk_uf C _ _ _ _ (k2 1))
-        (flOk_uf C _ _ _ _ (k2 2)) (flOk_uf C _ _ _ _ (k2 3)) (flOk_uf C _ _ _ _ (k2 4))
+        (flOk_uf C _ _ _ _ (k2 2)) (flOk_sqrtV C (by split <;> decide) (k2 3)) (flOk_uf C _ _ _ _ (k2 4))
         (flOk_uf C _ _ _ _ (k2 5)) (flOk_uf C _ _ _ _ (k2 6))) ?_
       exact C.pc
     · cases hv

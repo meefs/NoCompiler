@@ -4,8 +4,9 @@
 //! docs/trust.md "Proof modes": native by default, `--kernel-only` the standard axioms only).
 
 use nocompiler_proof::axioms::{
-    AXIOM_REPORT, accepted, axiom_command, parse_axiom_report, run_module,
+    AXIOM_REPORT, accepted, axiom_command, parse_axiom_report, run_module_with_limits,
 };
+use nocompiler_proof::lean_runtime::Limits;
 use std::path::Path;
 
 /// The certificate path (docs/implementation/typed.md "Certificates"): the exported module's record and
@@ -14,7 +15,16 @@ use std::path::Path;
 /// program's theorem D with one kernel theorem per point (`prog_meets`, in the root namespace).
 /// Returns that module's text. The certificates are hints: the kernel re-checks every one.
 pub fn certify(lean_dir: &Path, module_text: &str, module: &str) -> Result<String, String> {
-    crate::certgen::generate(lean_dir, &rv64_cert_input(module_text, module)?)
+    certify_with_limits(lean_dir, module_text, module, Limits::default())
+}
+
+pub(crate) fn certify_with_limits(
+    lean_dir: &Path,
+    module_text: &str,
+    module: &str,
+    limits: Limits<'_>,
+) -> Result<String, String> {
+    crate::certgen::generate_with_limits(lean_dir, &rv64_cert_input(module_text, module)?, limits)
 }
 
 struct PartialLeaf {
@@ -83,12 +93,13 @@ impl PartialProofModule {
         module: &str,
         ids: impl IntoIterator<Item = String>,
         certs: bool,
+        limits: Limits<'_>,
     ) -> Result<Self, String> {
         use crate::rv64::export::{write_partial_leaf, write_search_check};
         let (shared, end, leaves, text) = if certs {
             let input = rv64_cert_input(&text, module)?;
             let crate::certgen::Rv64Certificates { shared, checks } =
-                crate::certgen::generate_rv64(lean_dir, &input)?;
+                crate::certgen::generate_rv64(lean_dir, &input, limits)?;
             let mut text = shared.clone();
             let leaves = checks
                 .into_iter()
@@ -126,11 +137,12 @@ impl PartialProofModule {
         &self,
         lean_dir: &Path,
         path: &str,
+        limits: Limits<'_>,
     ) -> std::collections::BTreeMap<String, Result<AuditedLeaf, String>> {
         let leaves: Vec<_> = self.leaves.iter().map(|(_, leaf)| leaf).collect();
         // A failed process's reports are discarded. The independent jobs contain only the
         // shared definitions and the requested leaf's proof, including its certificates.
-        let batch = audit_partial_job(lean_dir, &self.text, &leaves);
+        let batch = audit_partial_job(lean_dir, &self.text, &leaves, limits);
         self.leaves
             .iter()
             .enumerate()
@@ -140,13 +152,15 @@ impl PartialProofModule {
                     Err(error) if leaves.len() == 1 => Err(error.clone()),
                     Err(_) => {
                         let body = format!("{}{}{}", self.shared, leaf.body, self.end);
-                        audit_partial_job(lean_dir, &body, &[leaf]).and_then(|mut results| {
-                            let axioms = results.remove(0)?;
-                            let standalone = format!("{path}.leaf-{index}.lean");
-                            std::fs::write(&standalone, body)
-                                .map_err(|e| format!("{standalone}: {e}"))?;
-                            Ok((standalone, axioms))
-                        })
+                        audit_partial_job(lean_dir, &body, &[leaf], limits).and_then(
+                            |mut results| {
+                                let axioms = results.remove(0)?;
+                                let standalone = format!("{path}.leaf-{index}.lean");
+                                std::fs::write(&standalone, body)
+                                    .map_err(|e| format!("{standalone}: {e}"))?;
+                                Ok((standalone, axioms))
+                            },
+                        )
                     }
                 };
                 let theorem = &leaf.theorem;
@@ -169,12 +183,13 @@ fn audit_partial_job(
     lean_dir: &Path,
     body: &str,
     leaves: &[&PartialLeaf],
+    limits: Limits<'_>,
 ) -> Result<Vec<AxiomAudit>, String> {
     let mut source = format!("import Lean\n{body}\n");
     for leaf in leaves {
         source.push_str(&leaf.audit_command());
     }
-    let job = run_module(lean_dir, &source)?;
+    let job = run_module_with_limits(lean_dir, &source, limits, None)?;
     let reports: Vec<_> = job
         .stdout()
         .lines()
@@ -217,6 +232,15 @@ fn rv64_cert_input(module_text: &str, module: &str) -> Result<String, String> {
 /// `certify` for an AArch64 record (`a64::export::to_lean` without theorems): the module
 /// closed and reopened at the root, then `certgen::generate_a64`.
 pub fn certify_a64(lean_dir: &Path, module_text: &str, module: &str) -> Result<String, String> {
+    certify_a64_with_limits(lean_dir, module_text, module, Limits::default())
+}
+
+pub(crate) fn certify_a64_with_limits(
+    lean_dir: &Path,
+    module_text: &str,
+    module: &str,
+    limits: Limits<'_>,
+) -> Result<String, String> {
     let end = format!("end {module}");
     let body = module_text
         .rfind(&end)
@@ -225,7 +249,7 @@ pub fn certify_a64(lean_dir: &Path, module_text: &str, module: &str) -> Result<S
     let input = format!(
         "{body}{end}\n\nopen {module}\nopen NoCompiler NoCompiler.ISA.AArch64 NoCompiler.ISA.AArch64.Typed\nopen NoCompiler.Typed (Sig TokEnv CertMode rangeAll_succ rangeAll_zero)\nopen NoCompiler.Logic (Constr)\n"
     );
-    crate::certgen::generate_a64(lean_dir, &input)
+    crate::certgen::generate_a64_with_limits(lean_dir, &input, limits)
 }
 
 /// Generate a Lean module with logged certificates and per-point kernel theorems.
@@ -270,6 +294,7 @@ def fn_leaf : Fn := {
                 &lean,
                 &format!("{shared}\n{declaration}\nend Audit"),
                 &[&leaf],
+                Limits::default(),
             )
         };
         let wrong_type = |declaration: &str| {

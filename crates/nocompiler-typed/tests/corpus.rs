@@ -223,18 +223,19 @@ fn thumb_verdicts(name: &str, path: &std::path::Path, expects: &[(String, String
         .filter_map(|(function, want)| {
             let rejected = format!("{function}: rejected [");
             let accepted = format!("{function}: checked ");
-            let got =
-                if run.status.success() && stdout.lines().any(|line| line.starts_with(&accepted)) {
-                    "accept".into()
-                } else {
-                    stderr
-                        .lines()
-                        .find_map(|line| {
-                            let (rule, _) = line.strip_prefix(&rejected)?.split_once(']')?;
-                            Some(format!("reject {rule}"))
-                        })
-                        .unwrap_or_else(|| "missing".into())
-                };
+            // `checked` lines are printed only once every function that is checked has passed;
+            // a function left out by the parser makes the exit status 1 on its own.
+            let got = if stdout.lines().any(|line| line.starts_with(&accepted)) {
+                "accept".into()
+            } else {
+                stderr
+                    .lines()
+                    .find_map(|line| {
+                        let (rule, _) = line.strip_prefix(&rejected)?.split_once(']')?;
+                        Some(format!("reject {rule}"))
+                    })
+                    .unwrap_or_else(|| "missing".into())
+            };
             (got != *want)
                 .then(|| format!("{name}: {function}: expected {want}, got {got} ({stderr})"))
         })

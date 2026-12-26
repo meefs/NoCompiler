@@ -7,7 +7,8 @@ open Machine
 
 namespace Lowering
 
-abbrev Aux := BitVec 8 × Bool
+/-- ITSTATE, `halted`, the local exclusive monitor, and PRIMASK. -/
+abbrev Aux := BitVec 8 × Bool × Bool × Bool
 abbrev Reg := Option Reg4
 
 inductive Opaque where
@@ -24,6 +25,16 @@ inductive Opaque where
   | wideHalfMultiply (nTop mTop : Bool)
   /-- DSP `SMLALD{X}`: sum of two signed halfword products added to `(rdHi ++ rdLo)`. -/
   | wideDualMultiply (swap : Bool)
+  /-- Set (`true`) or clear the local exclusive monitor. -/
+  | setExclusive (on : Bool)
+  /-- The status a `STREX` writes: `0` if the local exclusive monitor is set, else `1`. -/
+  | exclusiveStatus
+  /-- PRIMASK as a word (`0` or `1`). -/
+  | readPrimask
+  /-- PRIMASK := bit 0 of the one operand. -/
+  | setPrimask
+  /-- PRIMASK := `on`. -/
+  | setPrimaskTo (on : Bool)
   /-- One opaque result with a kernel-checked unsigned bound. -/
   | boundedData (bound : Nat) (operation : List Word32 → Flags → {x : Word32 // x.toNat < bound} × Bool)
 
@@ -47,12 +58,12 @@ def wideDualMultiplyWords (swap : Bool) : List Word32 → List Word32
 def view (s : State) : MState 32 Reg Aux :=
   { reg := fun r => r.elim 0 s.regs, mem := s.mem,
     flags := ⟨s.flagN, s.flagZ, s.flagC, s.flagV, s.flagQ⟩,
-    pc := s.pc, aux := (s.itState, s.halted) }
+    pc := s.pc, aux := (s.itState, s.halted, s.excl, s.primask) }
 
 def unview (s : MState 32 Reg Aux) : State :=
   { regs := fun r => s.reg (some r), mem := s.mem, pc := s.pc, flagN := s.flags.n, flagZ := s.flags.z,
     flagC := s.flags.c, flagV := s.flags.v, flagQ := s.flags.q, itState := s.aux.1,
-    halted := s.aux.2 }
+    halted := s.aux.2.1, excl := s.aux.2.2.1, primask := s.aux.2.2.2 }
 
 theorem unview_view (s : State) : unview (view s) = s := by cases s; rfl
 
@@ -87,6 +98,11 @@ def sem : OpSem 32 Reg Opaque Aux where
       ([result.val], { flags with q }, aux)
     | .condValue cond =>
       ([if condHolds cond flags.n flags.z flags.c flags.v then 1 else 0], flags, aux)
+    | .setExclusive on => ([], flags, (aux.1, aux.2.1, on, aux.2.2.2))
+    | .exclusiveStatus => ([if aux.2.2.1 then 0#32 else 1#32], flags, aux)
+    | .readPrimask => ([if aux.2.2.2 then 1#32 else 0#32], flags, aux)
+    | .setPrimask => ([], flags, (aux.1, aux.2.1, aux.2.2.1, (operands.headD 0).getLsbD 0))
+    | .setPrimaskTo on => ([], flags, (aux.1, aux.2.1, aux.2.2.1, on))
 
 @[simp] theorem sem_accessOk (aux : Aux) (write : Bool) (addr : Addr32) (bytes : Nat) :
     sem.accessOk aux write addr bytes = true := rfl

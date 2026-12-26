@@ -98,7 +98,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
       cases happ : f.applyCall S sig q.ty.it with
       | none => simp [hfound, happ] at hcheck
       | some TyRet =>
-        have hedge : f.edgeOk k (k + 1) TyRet = true := by simpa [hfound, happ] using hcheck
+        have hedge : f.callNext k sig TyRet = true := by simpa [hfound, happ] using hcheck
         have ⟨hlink, hmem, hregs⟩ := NoCompiler.ISA.Armv7EM.Lowering.link_effects_lowered hjLink hjLegal hcond hex
         have hpcNext : s.pc + BitVec.ofNat 32 j.width = f.pcOf (k + 1) := by
           rw [hpc]
@@ -111,7 +111,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
   · exact linearStep hi hprof (by cases i <;> simp_all only [Fn.linearTransfer,returnOp,Bool.not_eq_true',Bool.false_eq_true]) (by simpa only [NoCompiler.ISA.Armv7EM.Typed.Fn.stepBody, hlinear, ↓reduceIte] using hstep)
   simp only [NoCompiler.ISA.Armv7EM.Typed.Fn.stepBody, hlinear] at hstep
   cases i with
-  | nop | it =>
+  | nop | it | barrier =>
     simp only [Bool.false_eq_true, ↓reduceIte] at hstep
     obtain ⟨q, hok, hex, hpost⟩ := NoCompiler.ISA.Armv7EM.Lowering.checkTaken_sound prof _ hpc h.it hitWf hcond hstep
     obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
@@ -451,14 +451,44 @@ theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
     (sf : StructFacts f) (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
     (hck : ∀ k < f.size, f.instrOk prof c k = true)
     {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : State}
-    (he : Entry D f.entry s0) (hcall : f.CalleesOk prof c D T)
+    (he : Entry D f.entry s0) (hcall : f.CalleesOkA prof c D T)
     (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig T ιp F s0)
     (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0))
     (hitTypes : ∀ p ∈ f.types, (p.2.it.toNat &&& 0xF) = 0 → p.2.it = 0#8)
+    (hf : f.sig.isPartial = false)
     (a : Nat × Val) (s : State) (hat : At f ⟨T, ιp, F, s0⟩ a s) :
     Reach prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0) D
       (PointPost f ⟨T, ιp, F, s0⟩ D a) s :=
-  (point_progress_with sf hD hck he hcall.withTrivial hpre hprot hitTypes a s hat).toReach
+  (point_progress_with sf hD hck he hcall.withTrivial hpre hprot hitTypes a s hat).toReach hf
+
+/-- Progress of a `partial` function without ranks: one checked step from a point, after which
+    every prefix reaches a clean exit or another point (a call runs the callee's `ExecP`). -/
+theorem PointProgressWith.toReachP {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
+    {resolved : Addr32 → NoCompiler.Typed.Sig → Dom32 → Prop} {a : Nat × Val} {s : State}
+    (h : PointProgressWith prof c f E D resolved a s) :
+    InD D s ∧
+      (∃ t, Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t) ∧
+      ∀ t, Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t →
+        ∀ m, ReachP prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D
+          (fun u => (¬ InD D u ∧ (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).Done (E.ιp, E.F) E.s0 u ∧
+              Frame ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) E.s0.mem u.mem) ∨
+            ∃ a', At f E a' u) m t := by
+  cases h with
+  | one hd hs hp _ =>
+    refine ⟨hd, ⟨_, hs⟩, fun t' ht' m => ?_⟩
+    obtain rfl := Step.det hs ht'
+    refine Core.ReachP.of_done ?_ m
+    unfold PointPost at hp
+    rcases hp with hret | ⟨a', hat', _⟩
+    · exact .inl hret
+    · exact .inr ⟨a', hat'⟩
+  | call tr =>
+    obtain ⟨t, tgt, sig, Dg, ιg, tr⟩ := tr
+    refine ⟨tr.inside, ⟨t, tr.step⟩, fun t' ht' m => ?_⟩
+    obtain rfl := Step.det tr.step ht'
+    have run := tr.meets.partial (ιg, E.F) t tr.entryG tr.preG tr.protG m
+    exact ((thumbTarget prof).liftPrefix (img := c) tr.dgSub tr.permLe run).mono
+      (fun v ⟨_, hDone, hFrame⟩ => .inr (let ⟨a', hat', _⟩ := tr.resume v hDone hFrame; ⟨a', hat'⟩))
 
 /-! ## Top-level soundness theorems (`Fn.check_sound*` and `Prog.check_sound`) -/
 
@@ -595,11 +625,12 @@ theorem Fn.reach_inv {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
     · exact absurd ht hret.1
     · exact ⟨a', hat'⟩
 
-/-- **Soundness of the ARMv7E-M checker**, with callees (`MeetsF`). -/
-theorem Fn.check_soundIn {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
+/-- **Soundness of the ARMv7E-M checker** for a total function whose callees meet `MeetsFA`. -/
+theorem Fn.check_soundInA {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
     (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
-    (hcall : f.CalleesOk prof c D T)
-    (h : f.check prof c = true) :
+    (hcall : f.CalleesOkA prof c D T)
+    (h : f.check prof c = true)
+    (hf : f.sig.isPartial = false) :
     MeetsF prof c D f.entry T f.sig := by
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
@@ -612,22 +643,82 @@ theorem Fn.check_soundIn {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D 
     rw [hty0] at hentry
     obtain ⟨a, hat⟩ := at_entry sf he hpre hty0 hentry
     exact Core.Reach.points f.rk (fun a s => At f ⟨T, ιp, F, s0⟩ a s)
-      (point_sound sf hD hinstr he hcall hpre hprot (itTypesWf_spec sf.itWf))
+      (fun b s hb => (point_sound sf hD hinstr he hcall hpre hprot (itTypesWf_spec sf.itWf) hf
+        b s hb).mono fun u hu => by
+          unfold PointPost at hu
+          rcases hu with hret | ⟨b', hat', hdesc⟩
+          · exact .inl hret
+          · rw [hf] at hdesc
+            exact .inr ⟨b', hat', hdesc.resolve_left Bool.false_ne_true⟩)
       a s0 hat
+
+/-- **Soundness of the ARMv7E-M checker**, with callees (`MeetsF`). -/
+theorem Fn.check_soundIn {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
+    (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
+    (hcall : f.CalleesOk prof c D T)
+    (h : f.check prof c = true)
+    (hf : f.sig.isPartial = false := by rfl) :
+    MeetsF prof c D f.entry T f.sig :=
+  f.check_soundInA c T hD hcall.toA h hf
+
+/-- **Soundness of the ARMv7E-M checker** for a `partial` function (`MeetsFP`): every finite
+    prefix of every run is safe, and a run that returns meets the signature with frame. Callees
+    may be total or `partial`; one with `post false` never returns, so the caller needs no point
+    after the call. -/
+theorem Fn.check_soundP {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
+    (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
+    (hcall : f.CalleesOkA prof c D T)
+    (h : f.check prof c = true) :
+    MeetsFP prof c D f.entry T f.sig := by
+  unfold Fn.check at h
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
+  have sf := structOk_spec hst
+  intro ⟨ιp, F⟩ s0 he hpre hprot
+  cases hty0 : f.tyAt 0 with
+  | none => rw [hty0] at hentry; cases hentry
+  | some S0 =>
+    rw [hty0] at hentry
+    obtain ⟨a, hat⟩ := at_entry sf he hpre hty0 hentry
+    intro n
+    exact Core.ReachP.points (fun a s => At f ⟨T, ιp, F, s0⟩ a s)
+      (fun b s hb => (point_progress_with sf hD hinstr he hcall.withTrivial hpre hprot
+        (itTypesWf_spec sf.itWf) b s hb).toReachP) n a s0 hat
+
+/-- **Soundness of the ARMv7E-M checker**, total or `partial` (`MeetsFA`). A total function's
+    callees are total (`Fn.structOk`). -/
+theorem Fn.check_soundA {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
+    (hD : Machine.Dom.sub [(f.entry, f.byteSize)] D)
+    (hcall : f.CalleesOkA prof c D T)
+    (h : f.check prof c = true) :
+    MeetsFA prof c D f.entry T f.sig := by
+  unfold MeetsFA
+  split
+  · exact f.check_soundP c T hD hcall h
+  · rename_i hp
+    exact f.check_soundInA c T hD hcall h (by simpa using hp)
 
 /-- **Soundness of the ARMv7E-M checker** for a leaf function (no callees), with memory frame (`MeetsF`). -/
 theorem Fn.check_soundF {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32)
     (h : f.check prof c = true)
-    (hn : f.callees = [] := by rfl) :
+    (hn : f.callees = [] := by rfl) (hf : f.sig.isPartial = false := by rfl) :
     MeetsF prof c [(f.entry, f.byteSize)] f.entry T f.sig :=
-  f.check_soundIn c T (fun _ hm => hm) (fun _ hp => by rw [hn] at hp; cases hp) h
+  f.check_soundIn c T (fun _ hm => hm) (fun _ hp => by rw [hn] at hp; cases hp) h hf
+
+/-- **Soundness of the ARMv7E-M checker** for a `partial` leaf function (`MeetsFP`): every
+    finite prefix of a run from a precondition state is safe, and a return meets the
+    postcondition (`ensures false`: it never returns). -/
+theorem Fn.check_soundFP {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32)
+    (h : f.check prof c = true) (hn : f.callees = [] := by rfl) :
+    MeetsFP prof c [(f.entry, f.byteSize)] f.entry T f.sig :=
+  f.check_soundP c T (fun _ hm => hm) (fun _ hp => by rw [hn] at hp; cases hp) h
 
 /-- **Soundness of the ARMv7E-M checker** for a leaf function (`Meets`). -/
 theorem Fn.check_sound {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32)
     (h : f.check prof c = true)
-    (hn : f.callees = [] := by rfl) :
+    (hn : f.callees = [] := by rfl) (hf : f.sig.isPartial = false := by rfl) :
     Meets prof c [(f.entry, f.byteSize)] f.entry T f.sig :=
-  (f.check_soundF c T h hn).meets
+  (f.check_soundF c T h hn hf).meets
 
 /-- **Hardware adequacy corollary**: a checked function running on actual loaded RAM bytes
     (mixed-width 16-bit/32-bit Thumb-2 halfwords) terminates cleanly and meets its signature. -/
@@ -638,18 +729,20 @@ theorem Fn.check_sound_hw {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D
     {ιp : Val} {F : TokFp32} {s0 : State}
     (he : Entry D f.entry s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig T ιp F s0)
     (hload : c.Loaded s0.mem)
-    (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0)) :
+    (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0))
+    (hf : f.sig.isPartial = false := by rfl) :
     (∀ t, HwRun prof D s0 t → InD D t →
       (∃ t', HwStep prof t t') ∧
         ∀ t', HwStep prof t t' → Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).perm (ιp, F) s0) t t') ∧
     (∀ t, HwRun prof D s0 t → ¬ InD D t → (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig T).Done (ιp, F) s0 t) ∧
     (¬ ∃ seq : Nat → State, seq 0 = s0 ∧ ∀ n, InD D (seq n) ∧ HwStep prof (seq n) (seq (n + 1))) :=
-  VerifiedImg.hw (f.check_soundIn c T hD hcall h).meets (a := (ιp, F)) he hpre hprot hload
+  VerifiedImg.hw (f.check_soundIn c T hD hcall h hf).meets (a := (ιp, F)) he hpre hprot hload
 
 /-! ## Multi-function program soundness (`Prog.check_sound`) -/
 
+/-- Every library entry meets its signature: `MeetsF`, or `MeetsFP` if it is `partial`. -/
 def Lib.Ok (prof : Profile) (c : Code) (T : TokEnv32) (L : Lib) : Prop :=
-  ∀ e σ Dg, L.lookup e = some (σ, Dg) → MeetsF prof c Dg e T σ
+  ∀ e σ Dg, L.lookup e = some (σ, Dg) → MeetsFA prof c Dg e T σ
 
 theorem apartFrom_spec {f : Fn} {Dg : Dom32} (h : f.apartFrom Dg = true) :
     ∀ a, Machine.Dom.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a := by
@@ -709,7 +802,7 @@ theorem Prog.check_sound {prof : Profile} {c : Code} {T : TokEnv32} {L : Lib}
     unfold Prog.check at h
     simp only [Bool.and_eq_true] at h
     obtain ⟨⟨hfc, hcalls⟩, hrest⟩ := h
-    have hcalOk : f.CalleesOk prof c (f.domIn L) T := by
+    have hcalOk : f.CalleesOkA prof c (f.domIn L) T := by
       intro p hp
       unfold Fn.callsOk at hcalls
       rw [List.all_eq_true] at hcalls
@@ -723,8 +816,8 @@ theorem Prog.check_sound {prof : Profile} {c : Code} {T : TokEnv32} {L : Lib}
         obtain ⟨hσ, hap⟩ := hc
         subst hσ
         exact ⟨Dg, domIn_sub_callee hp hlu, apartFrom_spec hap, hL p.1 p.2 Dg hlu⟩
-    have hfMeets : MeetsF prof c (f.domIn L) f.entry T f.sig :=
-      f.check_soundIn c T (domIn_sub_self f L) hcalOk hfc
+    have hfMeets : MeetsFA prof c (f.domIn L) f.entry T f.sig :=
+      f.check_soundA c T (domIn_sub_self f L) hcalOk hfc
     have hL' : Lib.Ok prof c T ((f.entry, f.sig, f.domIn L) :: L) := by
       intro e σ Dg hlu
       simp only [List.lookup] at hlu
@@ -743,7 +836,7 @@ theorem Prog.meets_of_mem {prof : Profile} {c : Code} {T : TokEnv32} {L : Lib}
     (h : Prog.check prof c L fs = true)
     {e : Addr32} {σ : NoCompiler.Typed.Sig} {Dg : Dom32}
     (hlu : (Prog.lib L fs).lookup e = some (σ, Dg)) :
-    MeetsF prof c Dg e T σ :=
+    MeetsFA prof c Dg e T σ :=
   Prog.check_sound fs hL h e σ Dg hlu
 
 end NoCompiler.ISA.Armv7EM.Typed

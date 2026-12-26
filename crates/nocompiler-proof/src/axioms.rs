@@ -245,7 +245,7 @@ pub fn run_module(lean_dir: &Path, source: &str) -> Result<Run, String> {
     run_module_with_limits(lean_dir, source, Limits::default(), None)
 }
 
-fn run_module_with_limits(
+pub fn run_module_with_limits(
     lean_dir: &Path,
     source: &str,
     limits: Limits<'_>,

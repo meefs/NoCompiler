@@ -21,8 +21,8 @@ example (f : NoCompiler.ISA.AArch64.Typed.Fn) (c : Code) (T : Typed.TokEnv) (h :
   ISA.AArch64.Typed.MeetsTotal.ends (ISA.AArch64.Typed.Fn.check_soundF f c T h hn hp)
 
 example (prof : NoCompiler.ISA.Armv7EM.Profile) (f : NoCompiler.ISA.Armv7EM.Typed.Fn) (c : NoCompiler.ISA.Armv7EM.Code) (T : NoCompiler.ISA.Armv7EM.Typed.TokEnv32)
-    (h : f.check prof c = true) (hn : f.callees = []) :
+    (h : f.check prof c = true) (hn : f.callees = []) (hp : f.sig.isPartial = false) :
     ISA.Armv7EM.Typed.MeetsTotalWith prof c [(f.entry, f.byteSize)] f.entry T f.sig .returns ∧
       ISA.Armv7EM.Typed.MeetsTotalWith prof c [(f.entry, f.byteSize)] f.entry T f.sig .mayExit :=
-  have hm := ISA.Armv7EM.Typed.Fn.check_soundF f c T h hn
+  have hm := ISA.Armv7EM.Typed.Fn.check_soundF f c T h hn hp
   ⟨ISA.Armv7EM.Typed.MeetsTotal.returns hm, ISA.Armv7EM.Typed.MeetsTotal.ends hm⟩

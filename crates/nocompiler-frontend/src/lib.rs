@@ -33,6 +33,10 @@ mod scope;
 mod source_annotations;
 mod target;
 mod thumb_arch;
+mod thumb_contracts;
+use thumb_contracts::*;
+mod thumb_data;
+mod thumb_layout;
 
 use crate::target::Target;
 
@@ -161,7 +165,8 @@ fn metadata(dir: &Path) -> Result<(TextMap, BTreeMap<String, contracts::Layout>)
 }
 type Unsupported = BTreeMap<String, (abi::Unsupported, String)>;
 
-/// `#: extern fn NAME ... stack N` lines, by name, with the stack budget.
+/// `#: extern fn NAME ... stack N` lines (or `#: partial extern fn`, a callee that may run
+/// forever, e.g. one that never returns: `where false` on exit), by name, with the stack budget.
 fn extern_contracts(text: &str) -> Result<BTreeMap<String, (String, i128)>> {
     let mut contracts = BTreeMap::new();
     for line in text
@@ -171,6 +176,7 @@ fn extern_contracts(text: &str) -> Result<BTreeMap<String, (String, i128)>> {
     {
         let rest = line
             .strip_prefix("#: extern fn ")
+            .or_else(|| line.strip_prefix("#: partial extern fn "))
             .ok_or_else(|| format!("expected `#: extern fn`: {line}"))?;
         let name = rest
             .split_whitespace()
@@ -277,7 +283,7 @@ fn compact_order(image: &build::Build, targets: &TextMap, target: Target) -> Opt
     let global: BTreeSet<_> = image
         .assembly
         .lines()
-        .filter_map(|line| directive(line, ".globl"))
+        .filter_map(|line| directive(line, ".globl").or_else(|| directive(line, ".weak")))
         .collect();
     let selected: BTreeSet<_> = targets
         .values()
@@ -464,7 +470,7 @@ fn retain_checker_artifacts(
 
 impl Args {
     /// `--checker`, `$NOCOMPILER_TYPED`, `nocompiler-typed` next to this binary, or
-    /// `nocompiler safe` when only `nocompiler` is next to it.
+    /// `nocompiler safe` when invoked through the unified CLI or only that binary is installed.
     fn checker(&self) -> Checker {
         if let Some(program) = self
             .checker
@@ -479,7 +485,7 @@ impl Args {
         let exe = std::env::current_exe().unwrap_or_default();
         let typed = exe.with_file_name(format!("nocompiler-typed{}", std::env::consts::EXE_SUFFIX));
         let cli = exe.with_file_name(format!("nocompiler{}", std::env::consts::EXE_SUFFIX));
-        if !typed.is_file() && cli.is_file() {
+        if exe == cli || (!typed.is_file() && cli.is_file()) {
             return Checker {
                 program: cli,
                 prefix: Some("safe"),
@@ -493,6 +499,71 @@ impl Args {
 }
 
 type Annotations = BTreeMap<String, BTreeMap<usize, String>>;
+
+/// Thumb functions that may run forever get `partial` (Lean `MeetsFP`: every step is safe,
+/// termination is not claimed): those the compiler marks `noreturn` (which also get
+/// `ensures false`: no run returns), those with a loop the compiler found no measure for,
+/// and callers of `partial` functions (a total function cannot call a `partial` one).
+fn thumb_partial(
+    signatures: &TextMap,
+    annotations: &Annotations,
+    noreturn: &BTreeSet<String>,
+    external: &BTreeMap<String, String>,
+    calls: impl Fn(&str) -> Vec<String>,
+) -> TextMap {
+    let measureless = |name: &str| {
+        annotations.get(name).is_some_and(|points| {
+            points
+                .values()
+                .any(|line| line.trim_start().starts_with("#: inv") && !line.contains("decreases"))
+        })
+    };
+    let external_partial = |name: &str| {
+        external.get(name).is_some_and(|text| {
+            text.lines().any(|line| {
+                let words: Vec<_> = line.split_whitespace().collect();
+                words.first() == Some(&"#:")
+                    && words.iter().position(|w| *w == "fn").is_some_and(|at| {
+                        words[1..at].contains(&"partial") && words.get(at + 1) == Some(&name)
+                    })
+            })
+        })
+    };
+    let mut partial: BTreeSet<&str> = signatures
+        .keys()
+        .map(String::as_str)
+        .filter(|name| noreturn.contains(*name) || measureless(name))
+        .collect();
+    loop {
+        let more: Vec<&str> = signatures
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !partial.contains(name))
+            .filter(|name| {
+                calls(name)
+                    .iter()
+                    .any(|callee| partial.contains(callee.as_str()) || external_partial(callee))
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        partial.extend(more);
+    }
+    signatures
+        .iter()
+        .map(|(name, sig)| {
+            let mut sig = sig.clone();
+            if partial.contains(name.as_str()) {
+                sig.push_str(" partial");
+                if noreturn.contains(name) {
+                    sig.push_str(" ensures false");
+                }
+            }
+            (name.clone(), sig)
+        })
+        .collect()
+}
 
 /// Contracts and loop annotations generated under one set of type invariants.
 struct Generated {
@@ -715,7 +786,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     }
     let build_started = std::time::Instant::now();
     let mut source_requirements = BTreeMap::new();
-    let (image, targets, mut layouts, mir, mut unsupported, frontend_report, no_mir_hints) =
+    let (mut image, targets, mut layouts, mir, mut unsupported, frontend_report, no_mir_hints) =
         match frontend {
             Frontend::Rust(rust) => {
                 let mut image = build::compile(
@@ -769,6 +840,14 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             }
             Frontend::Clang(clang) => {
                 let image = clang::compile(clang, !args.no_source_trace, dir, target)?;
+                for (name, annotations) in &image.annotations {
+                    if annotations
+                        .iter()
+                        .any(|text| text.split_whitespace().next() == Some("nocompiler.inv"))
+                    {
+                        return Err(format!("{name}: nocompiler.inv is unsupported in C/C++ source. Use #: inv in typed assembly").into());
+                    }
+                }
                 let struct_parameters = c_types::struct_parameters(&image.image, target);
                 let signed_word = abi::Int::signed_word(target);
                 let unsigned_word = abi::Int::unsigned_word(target);
@@ -780,7 +859,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                         targets.insert(name.clone(), name.clone());
                         let mut layout = layout.clone();
                         // A pointer to a complete struct names an object of that type.
-                        if let Some(params) = struct_parameters.get(name) {
+                        if let Some(params) = struct_parameters
+                            .get(name)
+                            .map(|p| source_parameters(&image.llvm_hints, name, p))
+                        {
                             for (index, arg) in layout.args.iter_mut().enumerate() {
                                 if *arg == abi::Arg::Int(signed_word)
                                     && let Some(Some(word @ abi::Arg::Int(_))) = params.get(index)
@@ -853,7 +935,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     }
                 }
                 let report = json!({
-                    "frontend":"clang", "target":target.clang_target(), "clang_version":image.version,
+                    "frontend":"clang", "target":image.target_triple, "clang_version":image.version,
                     "source":clang.source, "llvm_ir_file":"clang.ll", "llvm_hints":true,
                 });
                 (
@@ -901,7 +983,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     let global: BTreeSet<_> = image
         .assembly
         .lines()
-        .filter_map(|line| directive(line, ".globl"))
+        .filter_map(|line| directive(line, ".globl").or_else(|| directive(line, ".weak")))
         .collect();
     let mut selected: BTreeSet<_> = targets
         .values()
@@ -948,6 +1030,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         Some(path) => extern_contracts(&fs::read_to_string(path)?)?,
         None => BTreeMap::new(),
     };
+    for path in &args.function {
+        let symbol = targets.get(path).unwrap_or(path);
+        if declared_externs.contains_key(symbol) {
+            return Err(format!(
+                "{path}: cannot both verify --function and assume its --extern-contracts entry"
+            )
+            .into());
+        }
+    }
     // Dependency callees without a contract are checked with the selection.
     let closure = closure::close(
         &funcs,
@@ -974,16 +1065,40 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         let signed_word = abi::Int::signed_word(target);
         for _ in 0..64 {
             let mut next = BTreeSet::new();
-            for (callee, _) in funcs.all_calls() {
+            // With the callees a `blx` may reach (`thumb_data::indirect`).
+            let indirect: Vec<&str> = selected
+                .iter()
+                .filter_map(|caller| image.indirect.get(caller))
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            let calls = funcs.all_calls();
+            for callee in calls.iter().map(|(callee, _)| *callee).chain(indirect) {
+                // A `noreturn` callee is assumed, except on Thumb, where one defined in the
+                // module is checked as a `partial … ensures false` function.
                 if selected.contains(callee)
                     || declared_externs.contains_key(callee)
-                    || image.noreturn.contains(callee)
+                    || (image.noreturn.contains(callee) && target != Target::Thumb)
                     || heap::operation(callee).is_some()
                     || !image.llvm_hints.defined.contains(callee)
                 {
                     continue;
                 }
-                let reason = if !global.contains(callee) {
+                let parse_error = (target == Target::Thumb)
+                    .then(|| {
+                        let single = BTreeSet::from([callee.to_owned()]);
+                        let (snippet, _) = select(&image.assembly, &single, target);
+                        nocompiler_typed::thumb::parse::parse(&snippet).err()
+                    })
+                    .flatten();
+                let reason = if let Some(error) = parse_error {
+                    // As for the selection: a callee outside the Thumb parser's profile is not
+                    // checked, so its callers are rejected [call-sig] rather than the whole run.
+                    Some(format!("outside the Thumb-2 profile: {}", error.msg))
+                } else if !global.contains(callee) && target != Target::Thumb {
+                    // On Thumb an internal callee is checked against the contract of its final
+                    // IR signature (after LLVM's interprocedural rewrites); a mismatch rejects
+                    // the callee or its caller, never accepts one.
                     Some("internal linkage: LLVM may specialize its calling convention".to_owned())
                 } else if !image.symbols.contains_key(callee) {
                     Some("not in the linked image".to_owned())
@@ -1012,8 +1127,11 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             for callee in next {
                 let mut layout = image.llvm_hints.entry_layouts[&callee].clone();
                 // Unsigned word parameters by their C type, as for the selection.
-                if let Some(params) = struct_parameters.get(&callee) {
-                    for (arg, param) in layout.args.iter_mut().zip(params) {
+                if let Some(params) = struct_parameters
+                    .get(&callee)
+                    .map(|p| source_parameters(&image.llvm_hints, &callee, p))
+                {
+                    for (arg, param) in layout.args.iter_mut().zip(params.iter()) {
                         if *arg == abi::Arg::Int(signed_word)
                             && let Some(word @ abi::Arg::Int(_)) = param
                         {
@@ -1040,7 +1158,46 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         .iter()
         .map(|name| (name.clone(), contracts::pointers(&layouts[name], target)))
         .collect();
-    let (requirements, chc_refinement) = funcs.requirements(&raw, args.chc_solver.as_deref());
+    // Thumb: a parameter passed on to an assumed callee is lent what that callee borrows there.
+    let callee_borrows: BTreeMap<String, Vec<thumb_arch::CalleeBorrow>> = if target == Target::Thumb
+    {
+        declared_externs
+            .iter()
+            .map(|(name, (text, _))| (name.clone(), thumb_arch::callee_borrows(text)))
+            .filter(|(_, borrows)| !borrows.is_empty())
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let (requirements, chc_refinement) =
+        funcs.requirements(&raw, args.chc_solver.as_deref(), &callee_borrows);
+    // Nested borrows start at any pointer parameter: a raw one, or a reference to a complete type
+    // (a struct whose pointer fields the function reads).
+    let pointer_params: BTreeMap<_, _> = selected
+        .iter()
+        .map(|name| {
+            let pointers = layouts[name]
+                .registers_for(target)
+                .filter(|(_, arg, _)| matches!(arg, abi::Arg::Ptr | abi::Arg::Ref { .. }))
+                .map(|(_, _, register)| {
+                    (
+                        nocompiler_typed::language::Reg(register),
+                        nocompiler_logic::integer::checked::lin::Var(register.into()),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            (name.clone(), pointers)
+        })
+        .collect();
+    let mut nested = funcs.nested_requirements(&pointer_params, &requirements, &callee_borrows);
+    if target == Target::Thumb && matches!(frontend, Frontend::Clang(_)) {
+        nested_from_types(
+            &mut nested,
+            &c_types::pointer_fields(&image.image, target),
+            &source_requirements,
+            &layouts,
+        )?;
+    }
     let shim_names: BTreeSet<_> = image
         .symbols
         .keys()
@@ -1093,6 +1250,31 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         external.insert(name.clone(), contract.clone());
         budgets.insert(name.clone(), *stack);
     }
+    if target == Target::Thumb {
+        // A function that calls an assumed callee is lent the fixed-address data and device
+        // blocks that the callee's contract borrows (e.g. the System Control Space of a reset
+        // handler), as it is lent those of a checked callee; the checker then checks each call
+        // against these loans.
+        let mut uses = image.data.clone();
+        let mut added = false;
+        for (name, contract) in &external {
+            let lent = thumb_data::literal_borrows(contract);
+            if !lent.is_empty() {
+                uses.entry(name.clone()).or_default().extend(lent);
+                added = true;
+            }
+        }
+        if added {
+            let externs = external.keys().map(String::as_str).collect();
+            image.data = thumb_data::reached(
+                &uses,
+                &thumb_data::with_indirect(
+                    thumb_data::calls_to(&image.assembly, &externs),
+                    &image.indirect,
+                ),
+            );
+        }
+    }
     let declared: contracts::Rules = if let Some(path) = &args.invariants {
         serde_json::from_str(&fs::read_to_string(path)?)?
     } else {
@@ -1109,6 +1291,39 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     let inferred_report = funcs.discover_invariants(&layouts);
     let symbolic = funcs.symbolic_requirements(&layouts);
     let stack = funcs.stack(&requirements, budgets, target);
+    // Thumb: the static objects that a callee (assumed, or of this unit) borrows together with
+    // a pointer argument, by caller (`statics_apart`).
+    let apart_needed: BTreeMap<String, BTreeSet<String>> = if target == Target::Thumb {
+        let externs: BTreeSet<&str> = external.keys().map(String::as_str).collect();
+        thumb_data::calls_to(&image.assembly, &externs)
+            .into_iter()
+            .map(|(caller, callees)| {
+                let mut statics = BTreeSet::new();
+                for callee in &callees {
+                    if let Some(text) = external.get(callee) {
+                        let borrows = byte_borrows(text);
+                        if borrows.iter().any(|(base, _, _)| !base.starts_with("0x")) {
+                            statics.extend(
+                                borrows
+                                    .into_iter()
+                                    .filter(|(base, _, _)| base.starts_with("0x"))
+                                    .map(|(base, _, _)| base),
+                            );
+                        }
+                    } else if layouts.get(callee).is_some_and(has_pointer_arg)
+                        && let Some(globals) = image.data.get(callee)
+                    {
+                        // an in-unit callee with a pointer argument and static data (its own or
+                        // its callees'): the machine requirements may not name the pointer
+                        statics.extend(globals.iter().map(|g| format!("0x{:x}", g.address)));
+                    }
+                }
+                (caller, statics)
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     // Contracts and annotations for every checked function under the type invariants `declared`.
     let generate = |declared: &contracts::Rules| -> Result<Generated> {
         let mut signatures = TextMap::new();
@@ -1183,6 +1398,56 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     heap_users.contains(name) || contracts::owned(layout),
                     target,
                 )
+            };
+            // Thumb: the static data the function and its callees address (`thumb_data`).
+            let mut data = image
+                .data
+                .get(name)
+                .map(thumb_data::borrow_clause)
+                .unwrap_or_default();
+            // A parameter borrow that does not overlap a static object (`nocompiler.disjoint p
+            // SYMBOL`): an entry condition with the object's address and size in the image.
+            if let Some(requirements) = source_requirements.get(name) {
+                let mut apart = vec![];
+                for (argument, other) in &requirements.disjoint {
+                    let source_annotations::Other::Symbol(symbol) = other else {
+                        continue;
+                    };
+                    let global = image.globals.get(symbol).ok_or_else(|| {
+                        format!("{name}: disjoint: no data symbol {symbol} in the image")
+                    })?;
+                    let bytes = requirements.borrows.get(argument).ok_or_else(|| {
+                        format!("{name}: disjoint: parameter {argument} has no borrow")
+                    })?;
+                    let length = bytes.bytes.render(contracts::input_name);
+                    apart.push(format!(
+                        "(p{argument} + ({length}) <= {address} || {address} + {size} <= p{argument})",
+                        address = global.address,
+                        size = global.size
+                    ));
+                }
+                if !apart.is_empty() {
+                    data.push_str(&format!(" requires {}", apart.join(", ")));
+                }
+            }
+            let build_contract = |llvm| {
+                build_contract(llvm).map(|mut contract: contracts::Contract| {
+                    let apart = statics_apart(
+                        &contract.text,
+                        &data,
+                        apart_needed.get(name.as_str()).unwrap_or(&BTreeSet::new()),
+                    );
+                    contract.text.push_str(&data);
+                    contract.text.push_str(&apart);
+                    if let Some(nested) = nested.get(name.as_str()) {
+                        contract.text = nested_borrows(
+                            &contract.text,
+                            nested,
+                            apart_needed.get(name.as_str()).unwrap_or(&BTreeSet::new()),
+                        );
+                    }
+                    contract
+                })
             };
             let mut contract = build_contract((llvm_range, llvm_result))?;
             if (llvm_range.is_some() || llvm_result.is_some()) && selected.contains(name) {
@@ -1289,6 +1554,26 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     };
     let assemble = |signatures: &TextMap,
                     annotations: &BTreeMap<String, BTreeMap<usize, String>>| {
+        let marked;
+        let signatures = if target == Target::Thumb {
+            marked = thumb_partial(
+                signatures,
+                annotations,
+                &image.noreturn,
+                &external,
+                |name| {
+                    funcs
+                        .calls_of(name)
+                        .into_iter()
+                        .map(|(callee, _)| callee.to_owned())
+                        .chain(image.indirect.get(name).into_iter().flatten().cloned())
+                        .collect()
+                },
+            );
+            &marked
+        } else {
+            signatures
+        };
         let mut text = render_contracts(true, signatures);
         let points: BTreeMap<_, _> = annotations
             .values()
@@ -1382,13 +1667,22 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             fs::write(&annotated, assemble(&signatures, &annotations))?;
             let checker_started = std::time::Instant::now();
             let mut command = checker.command();
-            command.arg("check").arg(&annotated);
+            let unified = checker.prefix.is_some();
+            command
+                .arg(if unified && mode.prove {
+                    "prove"
+                } else {
+                    "check"
+                })
+                .arg(&annotated);
             if target != Target::Riscv64 {
                 command.args(["--target", target.as_str()]);
             }
             command.arg("--image").arg(&image.image);
             if mode.prove {
-                command.arg("--prove");
+                if !unified {
+                    command.arg("--prove");
+                }
                 if target.prove_uses_certs() {
                     command.arg("--certs");
                 }
@@ -1443,7 +1737,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     .collect();
                 let mut merged = report["functions"].as_array().cloned().unwrap_or_default();
                 for sym in &selected {
-                    if checked_names.contains(sym) {
+                    if checked_names.contains(sym)
+                        || merged.iter().any(|seen| seen["name"].as_str() == Some(sym))
+                    {
                         continue;
                     }
                     let mut single_sigs = TextMap::new();
@@ -1451,6 +1747,25 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                         single_sigs.insert(sym.clone(), sig.clone());
                     } else {
                         continue;
+                    }
+                    // With its callees checked in this run (transitively, `blx` targets
+                    // included), which are checked again with it.
+                    let mut pending = vec![sym.clone()];
+                    while let Some(caller) = pending.pop() {
+                        let direct = funcs.calls_of(&caller);
+                        let indirect = image.indirect.get(&caller).into_iter().flatten();
+                        for callee in direct
+                            .iter()
+                            .map(|(callee, _)| *callee)
+                            .chain(indirect.map(String::as_str))
+                        {
+                            if !single_sigs.contains_key(callee)
+                                && let Some(sig) = signatures.get(callee)
+                            {
+                                single_sigs.insert(callee.to_owned(), sig.clone());
+                                pending.push(callee.to_owned());
+                            }
+                        }
                     }
                     let single_file = dir.join(format!("single-{sym}.s"));
                     fs::write(&single_file, assemble(&single_sigs, &annotations))?;
@@ -1482,9 +1797,42 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                             serde_json::from_str::<Value>(&fs::read_to_string(&sub_ledger)?)
                         && let Some(arr) = sub_rep["functions"].as_array()
                     {
-                        merged.extend(arr.iter().cloned());
+                        // One verdict per function: a callee checked again keeps its first.
+                        // Error lines are lines of the kept `single-SYM.s`.
+                        let file = format!("single-{sym}.s");
+                        for item in arr {
+                            let name = item["name"].as_str();
+                            if !merged.iter().any(|seen| seen["name"].as_str() == name) {
+                                let mut item = item.clone();
+                                if item["error"].is_object() {
+                                    item["error"]["file"] = json!(file);
+                                }
+                                merged.push(item);
+                            }
+                        }
+                        // Only a callee was rejected: the function is rejected for it.
+                        if !arr.iter().any(|item| item["name"].as_str() == Some(sym))
+                            && let Some(callee) = arr.iter().find(|item| {
+                                item["status"] == "rejected"
+                                    && single_sigs
+                                        .contains_key(item["name"].as_str().unwrap_or_default())
+                            })
+                        {
+                            let callee_name = callee["name"].as_str().unwrap_or_default();
+                            let line = callee["error"]["line"].as_u64().unwrap_or(0);
+                            let msg = format!("callee {callee_name} is rejected");
+                            checker_stdout.push_str(&format!(
+                                "{sym}: REJECTED {}:{line}: [call-sig] {msg}\n",
+                                single_file.display()
+                            ));
+                            merged.push(json!({
+                                "name": sym,
+                                "status": "rejected",
+                                "error": {"rule": "call-sig", "line": line, "msg": msg,
+                                          "file": format!("single-{sym}.s")},
+                            }));
+                        }
                     }
-                    let _ = fs::remove_file(&single_file);
                 }
                 report["functions"] = json!(merged);
             }
@@ -1523,6 +1871,75 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             if !retry {
                 retain_checker_artifacts(attempt.path(), dir, &mut report, &theorem_map)?;
                 break;
+            }
+        }
+    }
+    if let Some(functions) = report["functions"].as_array_mut() {
+        // An error without a file is at a line of the run's `annotated.s`.
+        for item in functions.iter_mut() {
+            if item["error"].is_object() && item["error"]["file"].is_null() {
+                item["error"]["file"] = json!("annotated.s");
+            }
+        }
+        let accepted: BTreeSet<&str> = functions
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item["status"].as_str(),
+                    Some("checked" | "proved" | "proved_assuming")
+                )
+            })
+            .filter_map(|item| item["name"].as_str())
+            .collect();
+        let callees: BTreeMap<&str, Vec<&str>> = functions
+            .iter()
+            .filter_map(|item| {
+                let name = item["name"].as_str()?;
+                let direct = item["assumed_callee_contracts"].as_array()?;
+                accepted.contains(name).then(|| {
+                    (
+                        name,
+                        direct.iter().filter_map(Value::as_str).collect::<Vec<_>>(),
+                    )
+                })
+            })
+            .collect();
+        let mut rests: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        loop {
+            let mut grew = false;
+            for (&name, direct) in &callees {
+                let mut set = rests.get(name).cloned().unwrap_or_default();
+                let before = set.len();
+                for &callee in direct {
+                    if accepted.contains(callee) {
+                        set.extend(rests.get(callee).into_iter().flatten().copied());
+                    } else {
+                        set.insert(callee);
+                    }
+                }
+                grew |= set.len() != before;
+                rests.insert(name, set);
+            }
+            if !grew {
+                break;
+            }
+        }
+        let rests: BTreeMap<String, Vec<String>> = rests
+            .into_iter()
+            .filter(|(_, set)| !set.is_empty())
+            .map(|(name, set)| {
+                (
+                    name.to_owned(),
+                    set.into_iter().map(str::to_owned).collect(),
+                )
+            })
+            .collect();
+        for item in functions.iter_mut() {
+            if let Some(all) = item["name"].as_str().and_then(|name| rests.get(name)) {
+                item["assumed_contracts"] = json!(all);
+                if item["status"] == "proved" {
+                    item["status"] = json!("proved_assuming");
+                }
             }
         }
     }
@@ -1751,6 +2168,113 @@ fn check_function_names(args: &Args) -> Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn statics_apart_pairs_parameter_and_static_borrows() {
+        let contract = "#: fn f [p0, x1] in r0: int(p0), r1: int(x1) borrow p0 |-> bytes[4*x1] rw where 4 | p0";
+        let data = " borrow 0x800e148 |-> bytes[4] ro, 0x20000078 |-> bytes[4] ro {0: i32(5)}";
+        let needed = std::collections::BTreeSet::from(["0x20000078".to_owned()]);
+        // only the static that a callee borrows with a pointer argument
+        assert_eq!(
+            super::statics_apart(contract, data, &needed),
+            " requires (p0 + (4*x1) <= 0x20000078 || 0x20000078 + 4 <= p0)"
+        );
+        // two read-only borrows may overlap
+        let ro = contract.replace(" rw", " ro");
+        assert_eq!(super::statics_apart(&ro, data, &needed), "");
+    }
+
+    #[test]
+    fn nested_borrows_name_the_stored_pointer() {
+        use crate::memory::Region;
+        use nocompiler_typed::language::Reg;
+        let nested = |bytes, writable| {
+            crate::thumb_arch::Nested::from([(
+                (Reg(0), 20),
+                Region {
+                    bytes,
+                    alignment: 4,
+                    writable,
+                },
+            )])
+        };
+        let none = std::collections::BTreeSet::new();
+        // a read-only struct gets the field
+        let ro = "#: fn f [p0] in r0: int(p0) borrow p0 |-> bytes[24] ro where 4 | p0 out r0: int";
+        assert_eq!(
+            super::nested_borrows(ro, &nested(16, false), &none),
+            "#: fn f [p0, p0_f20] in r0: int(p0) borrow p0 |-> bytes[24] ro {20: i32(p0_f20)} \
+             where 4 | p0 out r0: int borrow p0_f20 |-> bytes[16] ro requires p0_f20 < \
+             2147483648, 4 | p0_f20"
+        );
+        // a writable struct too (a store over the word drops the fact); a writable pointee is
+        // apart from it
+        let rw = ro.replace(" ro ", " rw ");
+        assert_eq!(
+            super::nested_borrows(&rw, &nested(16, true), &none),
+            "#: fn f [p0, p0_f20] in r0: int(p0) borrow p0 |-> bytes[24] rw {20: i32(p0_f20)} \
+             where 4 | p0 out r0: int borrow p0_f20 |-> bytes[16] rw requires p0_f20 < \
+             2147483648, 4 | p0_f20, (p0 + (24) <= p0_f20 || p0_f20 + 16 <= p0)"
+        );
+    }
+
+    #[test]
+    fn nested_borrows_apart_from_each_other() {
+        use crate::memory::Region;
+        use nocompiler_typed::language::Reg;
+        let region = |bytes, writable| Region {
+            bytes,
+            alignment: 4,
+            writable,
+        };
+        // `mbedtls_md_free`: a read-only `md_info` and a writable `md_ctx` (a caller lends both)
+        let nested = crate::thumb_arch::Nested::from([
+            ((Reg(0), 0), region(8, false)),
+            ((Reg(0), 4), region(368, true)),
+        ]);
+        let text = "#: fn f [p0] in r0: int(p0) borrow p0 |-> bytes[12] rw where 4 | p0";
+        let out = super::nested_borrows(text, &nested, &std::collections::BTreeSet::new());
+        assert!(
+            out.ends_with(
+                "borrow p0_f4 |-> bytes[368] rw requires p0_f4 < 2147483648, 4 | p0_f4, (p0 + \
+                 (12) <= p0_f4 || p0_f4 + 368 <= p0), (p0_f0 + 8 <= p0_f4 || p0_f4 + 368 <= p0_f0)"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn pointer_arguments_of_a_layout() {
+        use crate::abi::{Arg, Int, Layout, Ret};
+        let int = Arg::Int(Int {
+            bits: 32,
+            signed: false,
+        });
+        let layout = |args| Layout {
+            output: Ret::Void,
+            args,
+            is_unsafe: false,
+        };
+        assert!(!super::has_pointer_arg(&layout(vec![int.clone()])));
+        assert!(super::has_pointer_arg(&layout(vec![int, Arg::Ptr])));
+    }
+
+    #[test]
+    fn extern_contracts_accept_partial_callees() {
+        let contracts = super::extern_contracts(
+            "// a comment\n\
+             #: extern fn HAL_GetTick [] out r0: int stack 16\n\
+             #: partial extern fn Error_Handler [] out r0: int where false stack 0\n",
+        )
+        .unwrap();
+        assert_eq!(contracts["HAL_GetTick"].1, 16);
+        assert!(
+            contracts["Error_Handler"]
+                .0
+                .starts_with("#: partial extern fn")
+        );
+        assert!(super::extern_contracts("#: unsafe fn f [] stack 0\n").is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn checker_retry_cannot_read_the_previous_ledger() {

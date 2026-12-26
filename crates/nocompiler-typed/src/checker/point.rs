@@ -74,16 +74,22 @@ pub(crate) fn merge_capability<Id: Clone, Origin: Clone>(
             guards.push(peer.guard.clone());
         }
         if let (
-            CapKind::Bytes { fields, u8s, .. },
+            CapKind::Bytes {
+                fields, u8s, i32s, ..
+            },
             CapKind::Bytes {
                 fields: known,
                 u8s: known_bytes,
+                i32s: known_words,
                 ..
             },
         ) = (&mut cap.kind, &peer.kind)
         {
+            // A field fact survives a join only when every edge has it (Lean `sub`: each edge's
+            // `fld` covers the point's).
             fields.retain(|offset, value| known.get(offset) == Some(value));
             u8s.retain(|offset, value| known_bytes.get(offset) == Some(value));
+            i32s.retain(|offset, value| known_words.get(offset) == Some(value));
         }
     }
     if guards.len() > 1 {

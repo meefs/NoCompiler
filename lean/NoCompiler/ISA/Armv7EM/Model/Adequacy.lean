@@ -104,6 +104,8 @@ private theorem loadRegs_mem (s : State) (m : Addr32 → Byte) (base : Addr32) :
 @[simp] private theorem mem_setReg (s : State) (r : Reg4) (v : Word32) : (s.setReg r v).mem = s.mem := by
   unfold State.setReg; split <;> rfl
 @[simp] private theorem mem_setPc (s : State) (p : Addr32) : (s.setPc p).mem = s.mem := rfl
+@[simp] private theorem mem_setExcl (s : State) (b : Bool) : (s.setExcl b).mem = s.mem := rfl
+@[simp] private theorem mem_setPrimask (s : State) (b : Bool) : (s.setPrimask b).mem = s.mem := rfl
 @[simp] private theorem mem_setMem (s : State) (m : Addr32 → Byte) : (s.setMem m).mem = m := rfl
 @[simp] private theorem mem_setNZCV (s : State) (n z c v : Bool) : (s.setNZCV n z c v).mem = s.mem := rfl
 @[simp] private theorem mem_setNZC (s : State) (n z c : Bool) : (s.setNZC n z c).mem = s.mem := rfl
@@ -150,6 +152,19 @@ theorem Step.frame {prof : Profile} {c : Code} {P : Perm32} {s s' : State}
               have hf := writeLE_frame (m := s.mem) (v := (s.reg rt).toNat) hok
               intro x hnw
               cases (evalAddrMode s rn mode).2 <;> simp <;> (try split) <;> simpa using hf x hnw
+          | strex w rd rt rn imm =>
+            dsimp only at hexec hok
+            split at hexec
+            · cases hexec
+            · cases hex : s.excl
+              · simp only [hex, Bool.false_eq_true, ↓reduceIte] at hexec
+                cases hexec
+                intro x _; simp
+              · simp only [hex, ↓reduceIte] at hexec hok
+                cases hexec
+                have hf := writeLE_frame (m := s.mem) (v := (s.reg rt).toNat) hok
+                intro x hnw
+                simpa using hf x hnw
           | strd rt rt2 rn mode =>
             dsimp only at hexec hok
             split at hexec
