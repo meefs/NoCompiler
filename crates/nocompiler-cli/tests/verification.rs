@@ -2386,3 +2386,60 @@ fn thumb_compile_stack_arguments() {
         "{stdout}"
     );
 }
+
+#[test]
+fn thumb_compile_rejected_contract_is_transitive() {
+    if !lean_ready("thumb_compile_rejected_contract_is_transitive") {
+        return;
+    }
+    let dir = Temp::new("thumb-assume-rejected");
+    let source = dir.path("caller.c");
+    std::fs::write(
+        &source,
+        r#"
+        __attribute__((noinline)) int bad(int *p, int n) {
+            int s = 0;
+            for (int i = 0; i < n; i++) s += p[i * i];
+            return s;
+        }
+        __attribute__((noinline)) int uses_bad(int *p) { return bad(p, 4) + 1; }
+        int outer(int *p) { return uses_bad(p) + 2; }
+    "#,
+    )
+    .unwrap();
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    nc(
+        &[
+            "compile",
+            &source,
+            "--target",
+            "thumb",
+            "--cpu",
+            "cortex-m33",
+            "--opt-level",
+            "s",
+            "--function",
+            "outer",
+            "--function",
+            "uses_bad",
+            "--function",
+            "bad",
+            "--assume-rejected-callees",
+            "--prove",
+            "--lean-dir",
+            lean.to_str().unwrap(),
+            "-o",
+            &dir.path("out"),
+        ],
+        1,
+    );
+    let report: Value =
+        serde_json::from_slice(&std::fs::read(dir.path("out/current/report.json")).unwrap())
+            .unwrap();
+    assert_eq!(report["functions"]["bad"]["status"], "rejected");
+    for name in ["outer", "uses_bad"] {
+        let item = &report["functions"][name];
+        assert_eq!(item["status"], "proved_assuming");
+        assert_eq!(item["assumed_rejected_callees"], serde_json::json!(["bad"]));
+    }
+}
