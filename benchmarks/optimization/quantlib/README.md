@@ -124,18 +124,106 @@ The [workflow](../../../.github/workflows/quantlib.yaml) rebuilds both ELFs
 on AArch64, checks regenerated code and replays the image checks and proofs.
 The [library audit](../../../crates/nocompiler-proof/examples/audit_library.rs)
 uses NoCompiler's native policy, replays native equations and checks dependencies
-of 38 public results. It trusts the machine model and its imports. Contracts
+of 44 public results. It trusts the machine model and its imports. Contracts
 are reviewed in source, with no independently supplied expected statement.
 Dependencies include `propext`, `Classical.choice`, `Quot.sound` and generated
 `_native.bv_decide.ax_*` equations. This requires native evaluation.
 
 [probe.py](probe.py) runs exploratory `equiv check --strategy path` on the
 linked ranges with `--infer rust` or `--infer lean`. The default CLI observation
-and contiguous ranges omit some hooks and disjoint paths. Neither run inferred
-a certificate. Rust reported unsupported control flow for Sobol, unsupported
-integer lifting at floating-point instructions for five kernels and different
-loop counts for indirect Thomas. Lean timed out at 120 seconds for Sobol,
-mult and NinePoint and stopped during entry exploration for the other four.
+and contiguous ranges omit some hooks and disjoint paths. These runs use the
+release build of this branch. On upstream `07ea1b546` the six placed ranges
+are rejected before inference because they lie outside `.text`.
+
+The Rust sampler now skips the unreachable Sobol call and accepts lifted FP
+operations. Sobol has one loop on the left and none on the right. Indirect
+Thomas has two and six, respectively. Direct Thomas exceeds the 256-instruction
+sampling limit. Cache, mult and both apply regions produced no complete matching
+sample pairs. NinePoint took about 186 seconds for 220 cut choices in Rust,
+including 2,402 solver queries. A sample that jumps out of the selected range
+cannot stand in for a return to the caller.
+
+Lean reported the first out-of-domain PC on the original side for Cache
+(`0xd2d798`), TripleBand apply (`0xa3b514`), direct Thomas (`0xa3bdb0`) and
+indirect Thomas (`0xa3ba80`). Sobol, mult and NinePoint reached the 120-second
+process timeout. These probes do not establish a counterexample or replace the
+proofs above.
+
+## TbMult with the AArch64 path checker
+
+### Arbitrary fast-path lengths and array addresses
+
+[TbMultLoop.lean](lean/QuantLib/TbMultLoop.lean) covers every
+`2 ≤ n < 2^32` satisfying the kernel's 15 separation checks. Each of the
+seven arrays has its own base. Input arrays may overlap one another.
+The path checker explores one iteration of each loop on the ELF words
+in `QuantLib.Code`, retaining each load's position in the sequence of
+stores. This lets the proof reuse `Stencils.tbMult_full_equiv` for
+separation and store reordering without repeated alias queries.
+
+The Lean invariant relates the scalar element index to x9 and the NEON
+byte offset to x0. It tracks pointers, the loop limit and memory after
+each iteration. The checker also verifies the exit dispatch at
+`0x1f00318` and the shared scalar tail in the patched image for odd n.
+Changing the first vector FMUL to FADD fails the symbolic check.
+
+* `TbMultLoop.hybrid` proves equal output bytes from a shared initial byte
+  view. `hybridZ` allows distinct images agreeing outside Z and uses the
+  existing `MemOk` witness to keep input reads outside Z. Both prove
+  running status at `0xa3afac` and equality of x18–x30 and SP.
+* Both loop lemmas start after the guards and take completed
+  `Step c Perm.top` runs. [TbMultEquiv.lean](lean/QuantLib/TbMultEquiv.lean)
+  supplies these runs on the fast path. Each `Traced` step records hardware
+  execution and its decoded instruction. `hardware` projects the progress
+  proof and `replay` derives the checker runs up to the segment exits.
+  The fast path uses `hybridZ` to establish `ExitObs` for both parities.
+  Hardware execution also preserves the unused raw register slot 31,
+  which the checker observes as SP in its architectural numbering.
+* `tbMult_regionRefines` and `tbMult_totalRefineFunction` use this result
+  through `tbMult_match_run`. The hardware proof still handles entry
+  checks, fallback and candidate progress. The region contract requires
+  no new return-address alignment or candidate termination assumption.
+  The CLI certificate below remains bounded.
+* The three checker results (`checked_ok`, `hook_ok`, `last_ok`) use only
+  the standard three axioms. The two composed results also use four native
+  `bv_decide` equations from `Guards` and `IEEE`.
+
+### Four elements with a hand-written cut
+
+The bounded experiment compares four scalar iterations with two NEON
+iterations. The seven arrays occupy consecutive 32-byte slices in x10 through
+x16 order. Their base and all input bits are symbolic.
+
+* [TbMultHybrid.lean](lean/QuantLib/TbMultHybrid.lean) runs the AArch64
+  path checker directly on the two loop bodies from `QuantLib.Code`.
+  `Gen.sideRun_sound` connects each symbolic result to a completed
+  `Step c Perm.top` run. The proof handles the different exit PCs
+  (`0xa3afac` and `0x1f00318`) separately and checks running status,
+  x18–x30, SP and every memory byte. The audit of `TbMultHybrid.hybrid`
+  reports only `propext`, `Classical.choice` and `Quot.sound`.
+* [tb_mult_hybrid.py](tb_mult_hybrid.py) extracts the same loop words from
+  the built libraries and wraps them with register setup and a return for
+  the CLI. [tb_mult.cert](tb_mult.cert) checks the midpoint. Counting the
+  initial arrival, visit 3 on the left and visit 2 on the right coincide
+  after two elements. The CLI proves partial equivalence in kernel mode.
+  Changing the first vector FMUL to FADD causes rejection at that cut
+  (`unknown`). This negative test checks the verdict only.
+
+Run from the repository root after building the release CLI and the two
+libraries, using AArch64 GNU as and ld for the wrappers.
+
+```sh
+(cd lean && lake build QuantLib.BoundRegions)
+bash benchmarks/optimization/quantlib/audit.sh
+python3 -B benchmarks/optimization/quantlib/tb_mult_hybrid.py --work /tmp/ql-work
+```
+
+Both results assume a shared initial data state and completed runs.
+The general hardware proof in `TbMultEquiv` still handles arbitrary lengths,
+the runtime separation guards, fallback, odd tails and distinct code images.
+On the raw loop ranges a certificate with 15 separation conditions timed
+out at 45 seconds. The two fall-through exits also require an explicit
+endpoint relation. The bounded checks needed no extra `--lemmas` goals.
 
 ## Reproduce the native build
 

@@ -3,6 +3,12 @@
 set -euo pipefail
 theorems=(
   QuantLib.boundRegions
+  QuantLib.TbMultHybrid.hybrid
+  QuantLib.TbMultLoop.checked_ok
+  QuantLib.TbMultLoop.hook_ok
+  QuantLib.TbMultLoop.last_ok
+  QuantLib.TbMultLoop.hybrid
+  QuantLib.TbMultLoop.hybridZ
   QuantLib.ThomasDirectEquiv.orig_direct_overwrites_scratch
   QuantLib.ThomasIndirectEquiv.orig_indirect_overwrites_scratch
 )

@@ -1,3 +1,4 @@
+import QuantLib.TbMultLoop
 import NoCompiler.ISA.AArch64.Model.Adequacy
 import NoCompiler.ISA.AArch64.Rel.Spec
 import NoCompiler.Core.RelComposition
@@ -13,7 +14,11 @@ import Std.Tactic.BVDecide
 Connects the actual ELF machine code (`tbMultOrigCode` at `0xa3af70..0xa3afac` vs
 `tbMultHookCode` + `tbMultOptCode` at `0x1f000e0..0x1f00330`) directly on **NoCompiler's
 standard `NoCompiler.ISA.AArch64.HwStep`** (`HwS`) to `QuantLib.Stencils.tbMult_full_equiv`,
-discharging all four standard NoCompiler theorems:
+discharging all four standard NoCompiler theorems. On the fast path, the
+hardware traces provide progress and decoded steps. The latter discharge
+both execution premises of `TbMultLoop.hybridZ`, which supplies the observed
+memory and architectural register agreement.
+
 - `tbMult_relSim` (`NoCompiler.Core.RelSim`)
 - `tbMult_regionRefines` (`NoCompiler.Core.RegionRefines`)
 - `tbMult_partialEquiv` (`NoCompiler.Core.PartialEquiv`)
@@ -75,39 +80,37 @@ def ExitObs (Z : Word → Prop) (l r : State) : Prop :=
   MemZ Z l.mem r.mem ∧
   (∀ j : BitVec 5, j.toNat ≥ 18 → l.regs.read j = r.regs.read j)
 
-/-- Memory-permission precondition for the 7 double arrays of length `n` and `x19+56`. -/
-structure MemOk (Z : Word → Prop) (p : MultPtrs) (x19 : Word) (n : Nat) (m : Memory) : Prop where
-  hdrRead  : m.canRead (x19 + 56#64) 8 = true
-  hdrMissZ : ∀ k < 8, ¬ Z (x19 + 56#64 + BitVec.ofNat 64 k)
-  rdR      : ∀ i < n, m.canRead (p.r + off8 i) 8 = true
-  rdL      : ∀ i < n, m.canRead (p.l + off8 i) 8 = true
-  rdD      : ∀ i < n, m.canRead (p.d + off8 i) 8 = true
-  rdU      : ∀ i < n, m.canRead (p.u + off8 i) 8 = true
-  wrRL     : ∀ i < n, m.canWrite (p.rl + off8 i) 8 = true
-  wrRD     : ∀ i < n, m.canWrite (p.rd + off8 i) 8 = true
-  wrRU     : ∀ i < n, m.canWrite (p.ru + off8 i) 8 = true
-  missZ    : ∀ i < n, ∀ k < 8,
-    ¬ Z (p.r + off8 i + BitVec.ofNat 64 k) ∧
-    ¬ Z (p.l + off8 i + BitVec.ofNat 64 k) ∧
-    ¬ Z (p.d + off8 i + BitVec.ofNat 64 k) ∧
-    ¬ Z (p.u + off8 i + BitVec.ofNat 64 k)
+/-- Record the same execution for the hardware progress proof and symbolic
+checker. The smaller domain stops at the checker segment's exit. -/
+def Traced (c : Code) (slice : Dom) (s t : State) : Prop :=
+  HwS s t ∧ InD slice s ∧ (t.status = .Running → Step c NoCompiler.Perm.top s t)
 
-private theorem memOk_write64 {Z : Word → Prop} {p : MultPtrs} {x19 : Word} {n : Nat} {m : Memory}
-    (h : MemOk Z p x19 n m) (a v : Word) : MemOk Z p x19 n (m.write64 a v) where
-  hdrRead := canRead_write64 h.hdrRead
-  hdrMissZ := h.hdrMissZ
-  rdR := fun i hi => canRead_write64 (h.rdR i hi)
-  rdL := fun i hi => canRead_write64 (h.rdL i hi)
-  rdD := fun i hi => canRead_write64 (h.rdD i hi)
-  rdU := fun i hi => canRead_write64 (h.rdU i hi)
-  wrRL := fun i hi => canWrite_write64 (h.wrRL i hi)
-  wrRD := fun i hi => canWrite_write64 (h.wrRD i hi)
-  wrRU := fun i hi => canWrite_write64 (h.wrRU i hi)
-  missZ := h.missZ
+private theorem trace_instr {c : Code} {slice : Dom} {s : State} {pc : Word} {i : Instr}
+    (live : s.status = .Running) (loaded : c.LoadedA s.mem) (dec : instrAt c pc = some i)
+    (atPC : s.pc = pc) (inside : slice.mem pc) (ns : i ≠ .system false 0#16 := by intro h; cases h)
+    (ok : InstrOk NoCompiler.Perm.top i s := by
+      first | exact True.intro | exact Machine.Perm.top_canRead _ _ | exact Machine.Perm.top_canWrite _ _) :
+    Traced c slice s (NoCompiler.ISA.AArch64.exec i s) := by
+  subst pc
+  exact ⟨hwStep_of_fetch live (fetchMem_of_instrAt loaded dec) ns, ⟨inside, live⟩,
+    fun h => .exec live dec ok h⟩
 
-private theorem memOk_write128 {Z : Word → Prop} {p : MultPtrs} {x19 : Word} {n : Nat} {m : Memory}
-    (h : MemOk Z p x19 n m) (a : Word) (v : BitVec 128) : MemOk Z p x19 n (m.write128 a v) := by
-  rw [write128_eq]; exact memOk_write64 (memOk_write64 h _ _) _ _
+private theorem hardware {c : Code} {slice D : Dom} {s t : State}
+    (steps : Core.Steps (Traced c slice) (InD D) s t) : Core.Steps HwS (InD D) s t := by
+  induction steps with
+  | refl => exact .refl _
+  | step h st _ ih => exact .step h st.1 ih
+
+private theorem replay {c : Code} {slice D : Dom} {s t : State}
+    (steps : Core.Steps (Traced c slice) (InD D) s t) (live : t.status = .Running)
+    (out : ¬ slice.mem t.pc) : Core.Run (Step c NoCompiler.Perm.top) (InD slice) s t := by
+  induction steps with
+  | refl => exact .done fun h => out h.1
+  | step _ st tail ih =>
+    refine .step st.2.1 (st.2.2 ?_) (ih live out)
+    cases tail with
+    | refl => exact live
+    | step h _ _ => exact h.2
 
 /-! ## 1. Exact Machine-Code Characterization of Original Scalar Loop (`0xa3af74..0xa3afac`)
 
@@ -199,7 +202,7 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
     (hx9 : s.regs.read 9#5 = BitVec.ofNat 64 i)
     (hmok : MemOk Z (ptrsOf s) (s.regs.read 19#5) n s.mem) :
     ∃ v0 v1 fpsr' ps',
-      Core.Steps HwS (InD D) s
+      Core.Steps (Traced c (TbMultLoop.domain false)) (InD D) s
         { s with
           pc := if i + 1 < n then 0xa3af74#64 else 0xa3afac#64
           regs := (s.regs.write 17#5 (off8 i)).write 9#5 (BitVec.ofNat 64 (i + 1))
@@ -249,35 +252,35 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
   let s12 : State := { s11 with pc := 0xa3afa4#64, vregs := ((s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (uv.zeroExtend 128)).write 0#5 (ruVal.zeroExtend 128), fpsr := f3 }
   let s13 : State := { s12 with pc := 0xa3afa8#64, mem := m3 }
   let s14 : State := { s13 with pc := if i + 1 < n then 0xa3af74#64 else 0xa3afac#64 }
-  have st0 : HwS s s1 := by
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hl h0 hpc) (by intro h; cases h)
+  have st0 : Traced c (TbMultLoop.domain false) s s1 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s) hrun hl h0 hpc (by decide)
     rw [exec_lsl3_64 s (by decide) (by decide)] at this
     simpa [s1, rf1, off, State.advancePC, setR, hpc, hx9, ofNat_lsl3] using this
-  have st1 : HwS s1 s2 := by
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hl h1) (by intro h; cases h)
+  have st1 : Traced c (TbMultLoop.domain false) s1 s2 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s1) hrun hl h1 rfl (by decide)
     rw [exec_add_imm32 s1 (by decide) (by decide) 1#12] at this
     have hread9 : s1.regs.read 9#5 = BitVec.ofNat 64 i := by
       simp [s1, rf1, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 17#5), hx9]
     rw [hread9, add32_ofNat i (by omega)] at this
     simpa [s1, s2, rf2, rf1, State.advancePC, setR] using this
-  have st2 : HwS s2 s3 := by
-    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hl h2) (by intro h; cases h)
+  have st2 : Traced c (TbMultLoop.domain false) s2 s3 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s2) hrun hl h2 rfl (by decide)
     rw [exec_cmp_reg s2 (by decide) (by decide)] at this
     simpa [s2, s3, ps, State.advancePC, State.setPState, hrf2_8, hrf2_9] using this
-  have st3 : HwS s3 s4 := by
+  have st3 : Traced c (TbMultLoop.domain false) s3 s4 := by
     have hr : s3.mem.canRead (s3.regs.read 10#5 + s3.regs.read 17#5) 8 = true := by
       simpa [s3, off, ptrsOf, hrf2 10#5 (by decide) (by decide), hrf2_17] using hmok.rdR i hi
-    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_instrAt hl h3) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s3) hrun hl h3 rfl (by decide)
     rw [exec_ldr_d_reg s3 0#5 (by decide) (by decide) hr] at this
     simpa [s3, s4, p, rv, ptrsOf, State.advancePC, setD, hrf2 10#5 (by decide) (by decide), hrf2_17] using this
-  have st4 : HwS s4 s5 := by
+  have st4 : Traced c (TbMultLoop.domain false) s4 s5 := by
     have hr : s4.mem.canRead (s4.regs.read 11#5 + s4.regs.read 17#5) 8 = true := by
       simpa [s4, s3, off, ptrsOf, hrf2 11#5 (by decide) (by decide), hrf2_17] using hmok.rdL i hi
-    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hl h4) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s4) hrun hl h4 rfl (by decide)
     rw [exec_ldr_d_reg s4 1#5 (by decide) (by decide) hr] at this
     simpa [s4, s5, s3, p, lv, ptrsOf, State.advancePC, setD, hrf2 11#5 (by decide) (by decide), hrf2_17] using this
-  have st5 : HwS s5 s6 := by
-    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_instrAt hl h5) (by intro h; cases h)
+  have st5 : Traced c (TbMultLoop.domain false) s5 s6 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s5) hrun hl h5 rfl (by decide)
     rw [exec_fmul64 s5 1#5 0#5 1#5] at this
     have hr0 : s5.readVReg64 0#5 = rv := by
       show (setD (setD s3 0#5 rv) 1#5 lv).readVReg64 0#5 = rv
@@ -286,25 +289,25 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
       show (setD (setD s3 0#5 rv) 1#5 lv).readVReg64 1#5 = lv
       rw [readVReg64_setD_eq]
     simpa [s5, s6, s4, s3, rlVal, f1, State.advancePC, State.orFpsr, setD, hr0, hr1, vreg_write_same] using this
-  have st6 : HwS s6 s7 := by
+  have st6 : Traced c (TbMultLoop.domain false) s6 s7 := by
     have hw : s6.mem.canWrite (s6.regs.read 13#5 + s6.regs.read 17#5) 8 = true := by
       simpa [s6, s5, s4, s3, off, ptrsOf, hrf2 13#5 (by decide) (by decide), hrf2_17] using hmok.wrRL i hi
-    have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_instrAt hl h6) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s6) hrun hl h6 rfl (by decide)
     rw [exec_str_d_reg s6 1#5 (by decide) (by decide) hw] at this
     have hr1 : s6.readVReg64 1#5 = rlVal := by
       show (setD (setD { s3 with fpsr := f1 } 0#5 rv) 1#5 rlVal).readVReg64 1#5 = rlVal
       rw [readVReg64_setD_eq]
     simpa [s6, s7, s5, s4, s3, p, m1, ptrsOf, State.advancePC, State.setMem, hr1,
       hrf2 13#5 (by decide) (by decide), hrf2_17] using this
-  have st7 : HwS s7 s8 := by
+  have st7 : Traced c (TbMultLoop.domain false) s7 s8 := by
     have hr : s7.mem.canRead (s7.regs.read 12#5 + s7.regs.read 17#5) 8 = true := by
       simpa [s7, s6, s5, s4, s3, m1, off, p, ptrsOf, hrf2 12#5 (by decide) (by decide), hrf2_17] using canRead_write64 (hmok.rdD i hi)
-    have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_instrAt hm1_l h7) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s7) hrun hm1_l h7 rfl (by decide)
     rw [exec_ldr_d_reg s7 1#5 (by decide) (by decide) hr] at this
     simpa [s7, s8, s6, s5, s4, s3, p, dv, ptrsOf, State.advancePC, setD,
       hrf2 12#5 (by decide) (by decide), hrf2_17, vreg_write_same] using this
-  have st8 : HwS s8 s9 := by
-    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_instrAt hm1_l h8) (by intro h; cases h)
+  have st8 : Traced c (TbMultLoop.domain false) s8 s9 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s8) hrun hm1_l h8 rfl (by decide)
     rw [exec_fmul64 s8 1#5 0#5 1#5] at this
     have hr0 : s8.readVReg64 0#5 = rv := by
       show (setD (setD { s7 with vregs := s.vregs } 0#5 rv) 1#5 dv).readVReg64 0#5 = rv
@@ -313,26 +316,26 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
       show (setD (setD { s7 with vregs := s.vregs } 0#5 rv) 1#5 dv).readVReg64 1#5 = dv
       rw [readVReg64_setD_eq]
     simpa [s8, s9, s7, s6, s5, s4, s3, rdVal, f2, State.advancePC, State.orFpsr, setD, hr0, hr1, vreg_write_same] using this
-  have st9 : HwS s9 s10 := by
+  have st9 : Traced c (TbMultLoop.domain false) s9 s10 := by
     have hw : s9.mem.canWrite (s9.regs.read 14#5 + s9.regs.read 17#5) 8 = true := by
       simpa [s9, s8, s7, s6, s5, s4, s3, m1, off, p, ptrsOf, hrf2 14#5 (by decide) (by decide), hrf2_17] using canWrite_write64 (hmok.wrRD i hi)
-    have := hwStep_of_fetch (s := s9) hrun (fetchMem_of_instrAt hm1_l h9) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s9) hrun hm1_l h9 rfl (by decide)
     rw [exec_str_d_reg s9 1#5 (by decide) (by decide) hw] at this
     have hr1 : s9.readVReg64 1#5 = rdVal := by
       show (setD (setD { s8 with fpsr := f2, vregs := s.vregs } 0#5 rv) 1#5 rdVal).readVReg64 1#5 = rdVal
       rw [readVReg64_setD_eq]
     simpa [s9, s10, s8, s7, s6, s5, s4, s3, p, m2, ptrsOf, State.advancePC, State.setMem, hr1,
       hrf2 14#5 (by decide) (by decide), hrf2_17] using this
-  have st10 : HwS s10 s11 := by
+  have st10 : Traced c (TbMultLoop.domain false) s10 s11 := by
     have hr : s10.mem.canRead (s10.regs.read 15#5 + s10.regs.read 17#5) 8 = true := by
       simpa [s10, s9, s8, s7, s6, s5, s4, s3, m2, m1, off, p, ptrsOf, hrf2 15#5 (by decide) (by decide), hrf2_17] using
         canRead_write64 (canRead_write64 (hmok.rdU i hi))
-    have := hwStep_of_fetch (s := s10) hrun (fetchMem_of_instrAt hm2_l h10) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s10) hrun hm2_l h10 rfl (by decide)
     rw [exec_ldr_d_reg s10 1#5 (by decide) (by decide) hr] at this
     simpa [s10, s11, s9, s8, s7, s6, s5, s4, s3, p, uv, ptrsOf, State.advancePC, setD,
       hrf2 15#5 (by decide) (by decide), hrf2_17, vreg_write_same] using this
-  have st11 : HwS s11 s12 := by
-    have := hwStep_of_fetch (s := s11) hrun (fetchMem_of_instrAt hm2_l h11) (by intro h; cases h)
+  have st11 : Traced c (TbMultLoop.domain false) s11 s12 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s11) hrun hm2_l h11 rfl (by decide)
     rw [exec_fmul64 s11 0#5 0#5 1#5] at this
     have hr0 : s11.readVReg64 0#5 = rv := by
       show (setD (setD { s10 with vregs := s.vregs } 0#5 rv) 1#5 uv).readVReg64 0#5 = rv
@@ -341,19 +344,19 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
       show (setD (setD { s10 with vregs := s.vregs } 0#5 rv) 1#5 uv).readVReg64 1#5 = uv
       rw [readVReg64_setD_eq]
     simpa [s11, s12, s10, s9, s8, s7, s6, s5, s4, s3, ruVal, f3, State.advancePC, State.orFpsr, setD, hr0, hr1] using this
-  have st12 : HwS s12 s13 := by
+  have st12 : Traced c (TbMultLoop.domain false) s12 s13 := by
     have hw : s12.mem.canWrite (s12.regs.read 16#5 + s12.regs.read 17#5) 8 = true := by
       simpa [s12, s11, s10, s9, s8, s7, s6, s5, s4, s3, m2, m1, off, p, ptrsOf, hrf2 16#5 (by decide) (by decide), hrf2_17] using
         canWrite_write64 (canWrite_write64 (hmok.wrRU i hi))
-    have := hwStep_of_fetch (s := s12) hrun (fetchMem_of_instrAt hm2_l h12) (by intro h; cases h)
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s12) hrun hm2_l h12 rfl (by decide)
     rw [exec_str_d_reg s12 0#5 (by decide) (by decide) hw] at this
     have hr0 : s12.readVReg64 0#5 = ruVal := by
       show (setD s11 0#5 ruVal).readVReg64 0#5 = ruVal
       rw [readVReg64_setD_eq]
     simpa [s12, s13, s11, s10, s9, s8, s7, s6, s5, s4, s3, p, m3, ptrsOf, State.advancePC, State.setMem, hr0,
       hrf2 16#5 (by decide) (by decide), hrf2_17] using this
-  have st13 : HwS s13 s14 := by
-    have := hwStep_of_fetch (s := s13) hrun (fetchMem_of_instrAt hm3_l h13) (by intro h; cases h)
+  have st13 : Traced c (TbMultLoop.domain false) s13 s14 := by
+    have := trace_instr (slice := (TbMultLoop.domain false)) (s := s13) hrun hm3_l h13 rfl (by decide)
     rw [exec_bCond] at this
     have hcond : ConditionHolds .HI ps = decide (i + 1 < n) := hi_iff_lt n (i + 1) (by omega) (by omega)
     simp only [s13, s12, s11, s10, s9, s8, s7, s6, s5, s4, s3, hcond, State.setPC, State.advancePC] at this
@@ -372,7 +375,7 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
       · simp [VRegFile.write, hk1, hk0]
   have hD0 : D.mem 0xa3af74#64 := by simpa using hD 0 (by omega)
   refine ⟨ruVal.zeroExtend 128, uv.zeroExtend 128, f3, ps, ?_⟩
-  have hst : Core.Steps HwS (InD D) s s14 :=
+  have hst : Core.Steps (Traced c (TbMultLoop.domain false)) (InD D) s s14 :=
     .step ⟨hpc ▸ hD0, hrun⟩ st0
     (.step ⟨hD 1 (by omega), hrun⟩ st1
     (.step ⟨hD 2 (by omega), hrun⟩ st2
@@ -402,7 +405,7 @@ theorem orig_scalar_loop_steps {D : Dom} {c : Code} {Z : Word → Prop} (hloop :
       s.regs.read 9#5 = BitVec.ofNat 64 i →
       MemOk Z (ptrsOf s) (s.regs.read 19#5) n s.mem →
       ∃ r17 v0 v1 fpsr' ps',
-        Core.Steps HwS (InD D) s
+        Core.Steps (Traced c (TbMultLoop.domain false)) (InD D) s
           { s with
             pc := 0xa3afac#64
             regs := (s.regs.write 17#5 r17).write 9#5 (BitVec.ofNat 64 n)
@@ -432,21 +435,7 @@ theorem orig_scalar_loop_steps {D : Dom} {c : Code} {Z : Word → Prop} (hloop :
         pstate := ps'
         fpsr := f'
         mem := tbMultScalarStep (ptrsOf s) s.mem i }
-      have hptrs : ptrsOf s' = ptrsOf s := by
-        simp [ptrsOf, s', read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 17#5),
-          read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 17#5),
-          read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 17#5),
-          read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 17#5),
-          read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 17#5),
-          read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 17#5),
-          read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 9#5),
-          read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 17#5)]
+      have hptrs : ptrsOf s' = ptrsOf s := rfl
       have hl' : c.LoadedA s'.mem := by
         dsimp only [s', tbMultScalarStep]
         exact loadedA_write64 (loadedA_write64 (loadedA_write64 hl (hmok.wrRL i (by omega)))
@@ -454,9 +443,7 @@ theorem orig_scalar_loop_steps {D : Dom} {c : Code} {Z : Word → Prop} (hloop :
           (canWrite_write64 (canWrite_write64 (hmok.wrRU i (by omega))))
       have hmok' : MemOk Z (ptrsOf s') (s'.regs.read 19#5) n s'.mem := by
         rw [hptrs]
-        have h19 : s'.regs.read 19#5 = s.regs.read 19#5 := by
-          simp [s', read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5),
-            read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 17#5)]
+        have h19 : s'.regs.read 19#5 = s.regs.read 19#5 := rfl
         rw [h19]
         dsimp only [s', tbMultScalarStep]
         exact memOk_write64 (memOk_write64 (memOk_write64 hmok _ _) _ _) _ _
@@ -500,7 +487,7 @@ theorem opt_vec_iter {Z : Word → Prop} {s : State} {n i pairs : Nat}
     (hx1 : s.regs.read 1#5 = off8 (2 * pairs))
     (hmok : MemOk Z (ptrsOf s) (s.regs.read 19#5) n s.mem) :
     ∃ v0 v1 fpsr' ps',
-      Core.Steps HwS (InD DR) s
+      Core.Steps (Traced tbMultOptCode (TbMultLoop.domain true)) (InD DR) s
         { s with
           pc := if i + 2 < 2 * pairs then 0x1f002e4#64 else 0x1f00318#64
           regs := s.regs.write 0#5 (off8 (i + 2))
@@ -574,16 +561,16 @@ theorem opt_vec_iter {Z : Word → Prop} {s : State} {n i pairs : Nat}
   let s13 : State := { s12 with pc := if i + 2 < 2 * pairs then 0x1f002e4#64 else 0x1f00318#64 }
   have hadd16 : off + (16#12 : BitVec 12).zeroExtend 64 = off8 (i + 2) := by
     apply BitVec.eq_of_toNat_eq; simp [off, off8, BitVec.zeroExtend, BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-  have st0 : HwS s s1 := by
-    have := hwStep_of_fetch (s := s) hrun (fetchMem_of_instrAt_pc hl h0 hpc) (by intro h; cases h)
+  have st0 : Traced tbMultOptCode (TbMultLoop.domain true) s s1 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s) hrun hl h0 hpc (by decide)
     rw [exec_ldr_q_reg s 0#5 (by decide) (by decide) (by simpa [p, ptrsOf, hx0, off] using hrR16)] at this
     simpa [s1, p, vr, ptrsOf, State.advancePC, setV, hpc, hx0, off] using this
-  have st1 : HwS s1 s2 := by
-    have := hwStep_of_fetch (s := s1) hrun (fetchMem_of_instrAt hl h1) (by intro h; cases h)
+  have st1 : Traced tbMultOptCode (TbMultLoop.domain true) s1 s2 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s1) hrun hl h1 rfl (by decide)
     rw [exec_ldr_q_reg s1 1#5 (by decide) (by decide) (by simpa [s1, p, ptrsOf, hx0, off] using hrL16)] at this
     simpa [s1, s2, p, vl, ptrsOf, State.advancePC, setV, hx0, off] using this
-  have st2 : HwS s2 s3 := by
-    have := hwStep_of_fetch (s := s2) hrun (fetchMem_of_instrAt hl h2) (by intro h; cases h)
+  have st2 : Traced tbMultOptCode (TbMultLoop.domain true) s2 s3 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s2) hrun hl h2 rfl (by decide)
     rw [exec_fmul_2d s2 1#5 0#5 1#5] at this
     have hv0 : s2.readVReg128 0#5 = vr := by
       show (setV (setV s 0#5 vr) 1#5 vl).readVReg128 0#5 = vr
@@ -591,18 +578,18 @@ theorem opt_vec_iter {Z : Word → Prop} {s : State} {n i pairs : Nat}
     have hv1 : s2.readVReg128 1#5 = vl := by
       show (setV (setV s 0#5 vr) 1#5 vl).readVReg128 1#5 = vl; rw [readVReg128_setV_eq]
     simpa [s2, s3, s1, r1, f1, State.advancePC, State.orFpsr, setV, hv0, hv1, vreg_write_same] using this
-  have st3 : HwS s3 s4 := by
-    have := hwStep_of_fetch (s := s3) hrun (fetchMem_of_instrAt hl h3) (by intro h; cases h)
+  have st3 : Traced tbMultOptCode (TbMultLoop.domain true) s3 s4 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s3) hrun hl h3 rfl (by decide)
     rw [exec_str_q_reg s3 1#5 (by decide) (by decide) (by simpa [s3, s2, s1, p, ptrsOf, hx0, off] using hwRL16)] at this
     have hv1 : s3.readVReg128 1#5 = r1.1 := by
       show (setV (setV { s with fpsr := f1 } 0#5 vr) 1#5 r1.1).readVReg128 1#5 = r1.1; rw [readVReg128_setV_eq]
     simpa [s3, s4, s2, s1, p, m1, ptrsOf, State.advancePC, State.setMem, hv1, hx0, off] using this
-  have st4 : HwS s4 s5 := by
-    have := hwStep_of_fetch (s := s4) hrun (fetchMem_of_instrAt hm1_l h4) (by intro h; cases h)
+  have st4 : Traced tbMultOptCode (TbMultLoop.domain true) s4 s5 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s4) hrun hm1_l h4 rfl (by decide)
     rw [exec_ldr_q_reg s4 1#5 (by decide) (by decide) (by simpa [s4, s3, s2, s1, p, ptrsOf, hx0, off] using canRead_write128 hrD16)] at this
     simpa [s4, s5, s3, s2, s1, p, vd, ptrsOf, State.advancePC, setV, hx0, off, vreg_write_same] using this
-  have st5 : HwS s5 s6 := by
-    have := hwStep_of_fetch (s := s5) hrun (fetchMem_of_instrAt hm1_l h5) (by intro h; cases h)
+  have st5 : Traced tbMultOptCode (TbMultLoop.domain true) s5 s6 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s5) hrun hm1_l h5 rfl (by decide)
     rw [exec_fmul_2d s5 1#5 0#5 1#5] at this
     have hv0 : s5.readVReg128 0#5 = vr := by
       show (setV (setV { s4 with vregs := s.vregs } 0#5 vr) 1#5 vd).readVReg128 0#5 = vr
@@ -610,18 +597,18 @@ theorem opt_vec_iter {Z : Word → Prop} {s : State} {n i pairs : Nat}
     have hv1 : s5.readVReg128 1#5 = vd := by
       show (setV (setV { s4 with vregs := s.vregs } 0#5 vr) 1#5 vd).readVReg128 1#5 = vd; rw [readVReg128_setV_eq]
     simpa [s5, s6, s4, s3, s2, s1, r2, f2, State.advancePC, State.orFpsr, setV, hv0, hv1, vreg_write_same] using this
-  have st6 : HwS s6 s7 := by
-    have := hwStep_of_fetch (s := s6) hrun (fetchMem_of_instrAt hm1_l h6) (by intro h; cases h)
+  have st6 : Traced tbMultOptCode (TbMultLoop.domain true) s6 s7 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s6) hrun hm1_l h6 rfl (by decide)
     rw [exec_str_q_reg s6 1#5 (by decide) (by decide) (by simpa [s6, s5, s4, s3, s2, s1, p, ptrsOf, hx0, off] using canWrite_write128 hwRD16)] at this
     have hv1 : s6.readVReg128 1#5 = r2.1 := by
       show (setV (setV { s5 with fpsr := f2, vregs := s.vregs } 0#5 vr) 1#5 r2.1).readVReg128 1#5 = r2.1; rw [readVReg128_setV_eq]
     simpa [s6, s7, s5, s4, s3, s2, s1, p, m2, ptrsOf, State.advancePC, State.setMem, hv1, hx0, off] using this
-  have st7 : HwS s7 s8 := by
-    have := hwStep_of_fetch (s := s7) hrun (fetchMem_of_instrAt hm2_l h7) (by intro h; cases h)
+  have st7 : Traced tbMultOptCode (TbMultLoop.domain true) s7 s8 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s7) hrun hm2_l h7 rfl (by decide)
     rw [exec_ldr_q_reg s7 1#5 (by decide) (by decide) (by simpa [s7, s6, s5, s4, s3, s2, s1, p, ptrsOf, hx0, off] using canRead_write128 (canRead_write128 hrU16))] at this
     simpa [s7, s8, s6, s5, s4, s3, s2, s1, p, vu, ptrsOf, State.advancePC, setV, hx0, off, vreg_write_same] using this
-  have st8 : HwS s8 s9 := by
-    have := hwStep_of_fetch (s := s8) hrun (fetchMem_of_instrAt hm2_l h8) (by intro h; cases h)
+  have st8 : Traced tbMultOptCode (TbMultLoop.domain true) s8 s9 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s8) hrun hm2_l h8 rfl (by decide)
     rw [exec_fmul_2d s8 0#5 0#5 1#5] at this
     have hv0 : s8.readVReg128 0#5 = vr := by
       show (setV (setV { s7 with vregs := s.vregs } 0#5 vr) 1#5 vu).readVReg128 0#5 = vr
@@ -629,27 +616,27 @@ theorem opt_vec_iter {Z : Word → Prop} {s : State} {n i pairs : Nat}
     have hv1 : s8.readVReg128 1#5 = vu := by
       show (setV (setV { s7 with vregs := s.vregs } 0#5 vr) 1#5 vu).readVReg128 1#5 = vu; rw [readVReg128_setV_eq]
     simpa [s8, s9, s7, s6, s5, s4, s3, s2, s1, r3, f3, State.advancePC, State.orFpsr, setV, hv0, hv1] using this
-  have st9 : HwS s9 s10 := by
-    have := hwStep_of_fetch (s := s9) hrun (fetchMem_of_instrAt hm2_l h9) (by intro h; cases h)
+  have st9 : Traced tbMultOptCode (TbMultLoop.domain true) s9 s10 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s9) hrun hm2_l h9 rfl (by decide)
     rw [exec_str_q_reg s9 0#5 (by decide) (by decide) (by simpa [s9, s8, s7, s6, s5, s4, s3, s2, s1, p, ptrsOf, hx0, off] using canWrite_write128 (canWrite_write128 hwRU16))] at this
     have hv0 : s9.readVReg128 0#5 = r3.1 := by
       show (setV s8 0#5 r3.1).readVReg128 0#5 = r3.1; rw [readVReg128_setV_eq]
     simpa [s9, s10, s8, s7, s6, s5, s4, s3, s2, s1, p, m3, ptrsOf, State.advancePC, State.setMem, hv0, hx0, off] using this
-  have st10 : HwS s10 s11 := by
-    have := hwStep_of_fetch (s := s10) hrun (fetchMem_of_instrAt hm3_l h10) (by intro h; cases h)
+  have st10 : Traced tbMultOptCode (TbMultLoop.domain true) s10 s11 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s10) hrun hm3_l h10 rfl (by decide)
     rw [exec_add_imm64 s10 (by decide) (by decide) 16#12] at this
     have hread0 : s10.regs.read 0#5 = off8 i := by simp [s10, s9, s8, s7, s6, s5, s4, s3, s2, s1, hx0]
     have hadd16' : off8 i + (16#12).zeroExtend 64 = off8 (i + 2) := by
       simpa using hadd16
     rw [hread0, hadd16'] at this
     simpa [s10, s11, s9, s8, s7, s6, s5, s4, s3, s2, s1, State.advancePC, setR] using this
-  have st11 : HwS s11 s12 := by
-    have := hwStep_of_fetch (s := s11) hrun (fetchMem_of_instrAt hm3_l h11) (by intro h; cases h)
+  have st11 : Traced tbMultOptCode (TbMultLoop.domain true) s11 s12 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s11) hrun hm3_l h11 rfl (by decide)
     rw [exec_cmp_reg s11 (by decide) (by decide)] at this
     simpa [s11, s12, s10, s9, s8, s7, s6, s5, s4, s3, s2, s1, ps, State.advancePC, State.setPState,
       read_write_eq, read_write_ne _ (by decide : (1#5 : BitVec 5) ≠ 0#5), hx1] using this
-  have st12 : HwS s12 s13 := by
-    have := hwStep_of_fetch (s := s12) hrun (fetchMem_of_instrAt hm3_l h12) (by intro h; cases h)
+  have st12 : Traced tbMultOptCode (TbMultLoop.domain true) s12 s13 := by
+    have := trace_instr (slice := (TbMultLoop.domain true)) (s := s12) hrun hm3_l h12 rfl (by decide)
     rw [exec_bCond] at this
     have hcond : ConditionHolds .CC ps = decide (i + 2 < 2 * pairs) := by
       have hlo := lo_iff_lt (8 * (i + 2)) (8 * (2 * pairs)) (by omega) (by omega)
@@ -673,7 +660,7 @@ theorem opt_vec_iter {Z : Word → Prop} {s : State} {n i pairs : Nat}
   have hmemEq : m3 = tbMultVecStep (ptrsOf s) s.mem i := by
     simp only [m3, m2, m1, hr1_eq, hr2_eq, hr3_eq]; rfl
   refine ⟨r3.1, vu, f3, ps, ?_⟩
-  have hst : Core.Steps HwS (InD DR) s s13 :=
+  have hst : Core.Steps (Traced tbMultOptCode (TbMultLoop.domain true)) (InD DR) s s13 :=
     .step ⟨memDR_of 0x1f002e4#64 hpc (by decide), hrun⟩ st0
     (.step ⟨memDR_of 0x1f002e8#64 rfl (by decide), hrun⟩ st1
     (.step ⟨memDR_of 0x1f002ec#64 rfl (by decide), hrun⟩ st2
@@ -699,7 +686,7 @@ theorem opt_vec_loop_steps {Z : Word → Prop} :
       s.regs.read 1#5 = off8 (2 * pairs) →
       MemOk Z (ptrsOf s) (s.regs.read 19#5) n s.mem →
       ∃ v0 v1 fpsr' ps',
-        Core.Steps HwS (InD DR) s
+        Core.Steps (Traced tbMultOptCode (TbMultLoop.domain true)) (InD DR) s
           { s with
             pc := 0x1f00318#64
             regs := s.regs.write 0#5 (off8 (2 * pairs))
@@ -729,14 +716,7 @@ theorem opt_vec_loop_steps {Z : Word → Prop} :
         pstate := ps'
         fpsr := f'
         mem := tbMultVecStep (ptrsOf s) s.mem i }
-      have hptrs : ptrsOf s' = ptrsOf s := by
-        simp [ptrsOf, s', read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 0#5),
-          read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 0#5),
-          read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 0#5),
-          read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 0#5),
-          read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 0#5),
-          read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 0#5),
-          read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 0#5)]
+      have hptrs : ptrsOf s' = ptrsOf s := rfl
       have haddr : ∀ base : Word, (base + off8 i) + 8#64 = base + off8 (i + 1) := fun base => by
         apply BitVec.eq_of_toNat_eq; simp [off8, BitVec.toNat_add, BitVec.toNat_ofNat]; omega
       have hl' : tbMultOptCode.LoadedA s'.mem := by
@@ -751,8 +731,7 @@ theorem opt_vec_loop_steps {Z : Word → Prop} :
           (canWrite_write128 (canWrite_write128 w3))
       have hmok' : MemOk Z (ptrsOf s') (s'.regs.read 19#5) n s'.mem := by
         rw [hptrs]
-        have h19 : s'.regs.read 19#5 = s.regs.read 19#5 := by
-          simp [s', read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 0#5)]
+        have h19 : s'.regs.read 19#5 = s.regs.read 19#5 := rfl
         rw [h19]
         dsimp only [s', tbMultVecStep]
         exact memOk_write128 (memOk_write128 (memOk_write128 hmok _ _) _ _) _ _
@@ -929,42 +908,6 @@ structure EntryRel (Z : Word → Prop) (l r : State) : Prop where
   memOkL : MemOk Z { ptrsOf l with ru := l.mem.read64 (l.regs.read 19#5 + 56#64) } (l.regs.read 19#5) (l.regs.read 8#5).toNat l.mem
   memOkR : MemOk Z { ptrsOf r with ru := r.mem.read64 (r.regs.read 19#5 + 56#64) } (r.regs.read 19#5) (r.regs.read 8#5).toNat r.mem
 
-private theorem memZ_tbMultScalarStep {Z : Word → Prop} {p : MultPtrs} {x19 : Word} {n i : Nat}
-    {m1 m2 : Memory} (hm : MemZ Z m1 m2) (hi : i < n) (hok : MemOk Z p x19 n m1) :
-    MemZ Z (tbMultScalarStep p m1 i) (tbMultScalarStep p m2 i) := by
-  dsimp only [tbMultScalarStep]
-  have hr : m1.read64 (p.r + off8 i) = m2.read64 (p.r + off8 i) := hm.read64 (fun k hk => (hok.missZ i hi k hk).1)
-  have hl : m1.read64 (p.l + off8 i) = m2.read64 (p.l + off8 i) := hm.read64 (fun k hk => (hok.missZ i hi k hk).2.1)
-  let r1 := m1.read64 (p.r + off8 i)
-  let m1a := m1.write64 (p.rl + off8 i) (fpMul64 r1 (m1.read64 (p.l + off8 i)))
-  let m2a := m2.write64 (p.rl + off8 i) (fpMul64 (m2.read64 (p.r + off8 i)) (m2.read64 (p.l + off8 i)))
-  have hma : MemZ Z m1a m2a := by
-    show MemZ Z (m1.write64 _ _) (m2.write64 _ _); rw [← hr, ← hl]; exact hm.write64 _ _
-  have hd : m1a.read64 (p.d + off8 i) = m2a.read64 (p.d + off8 i) :=
-    hma.read64 (fun k hk => (hok.missZ i hi k hk).2.2.1)
-  let m1b := m1a.write64 (p.rd + off8 i) (fpMul64 r1 (m1a.read64 (p.d + off8 i)))
-  let m2b := m2a.write64 (p.rd + off8 i) (fpMul64 (m2.read64 (p.r + off8 i)) (m2a.read64 (p.d + off8 i)))
-  have hmb : MemZ Z m1b m2b := by
-    show MemZ Z (m1a.write64 _ _) (m2a.write64 _ _); rw [← hr, ← hd]; exact hma.write64 _ _
-  have hu : m1b.read64 (p.u + off8 i) = m2b.read64 (p.u + off8 i) :=
-    hmb.read64 (fun k hk => (hok.missZ i hi k hk).2.2.2)
-  change MemZ Z (m1b.write64 (p.ru + off8 i) (fpMul64 (m1.read64 (p.r + off8 i)) (m1b.read64 (p.u + off8 i))))
-    (m2b.write64 (p.ru + off8 i) (fpMul64 (m2.read64 (p.r + off8 i)) (m2b.read64 (p.u + off8 i))))
-  rw [hr, hu]; exact hmb.write64 _ _
-
-private theorem memZ_tbMultScalarLoop {Z : Word → Prop} {p : MultPtrs} {x19 : Word} {n : Nat} :
-    ∀ (k i : Nat) (m1 m2 : Memory), i + k ≤ n → MemZ Z m1 m2 → MemOk Z p x19 n m1 →
-      MemZ Z (tbMultScalarLoop p i k m1) (tbMultScalarLoop p i k m2) := by
-  intro k
-  induction k with
-  | zero => intro _ _ _ _ hm _; exact hm
-  | succ k ih =>
-    intro i m1 m2 hik hm hok
-    simp only [tbMultScalarLoop]
-    apply ih (i + 1) _ _ (by omega) (memZ_tbMultScalarStep hm (by omega) hok)
-    unfold tbMultScalarStep
-    exact memOk_write64 (memOk_write64 (memOk_write64 hok _ _) _ _) _ _
-
 private theorem dec_L0 : (tbMultOrigCode.fetch 0xa3af70#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 16#5) (.Offset (.gpr 19#5) 56#64)) := by rfl
 private theorem dec_Rb : (tbMultHookCode.fetch 0xa3af70#64).bind Arm64.decode = some (.b (0x1f000e0#64 - 0xa3af70#64)) := by rfl
 private theorem dec_Re0 : (tbMultOptCode.fetch 0x1f000e0#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 16#5) (.Offset (.gpr 19#5) 56#64)) := by rfl
@@ -1022,18 +965,41 @@ private theorem tbMult_vec_pres {Z : Word → Prop} {p : MultPtrs} {x19 : Word} 
     · unfold tbMultVecStep
       exact memOk_write128 (memOk_write128 (memOk_write128 hm _ _) _ _) _ _
 
+
+private theorem traced_jump {s : State} {pc target : Word} (live : s.status = .Running)
+    (hl : tbMultOptCode.LoadedA s.mem)
+    (dec : instrAt tbMultOptCode pc = some (.b (target - pc))) (here : s.pc = pc)
+    (inside : TbMultLoop.endCfg.D.mem pc) :
+    Traced tbMultOptCode TbMultLoop.endCfg.D s { s with pc := target } := by
+  have h := trace_instr (s := s) live hl dec here inside
+  rw [exec_b, ← here] at h
+  simpa only [State.setPC, add_sub_cancel_bv] using h
+
+/-- The ISA register observation numbers SP as 31. The older region
+contract also observes the raw, unused RegFile slot 31 separately. -/
+private theorem observed {Z : Word → Prop} {f g : State}
+    (h : f.pc = 0xa3afac ∧ g.pc = 0xa3afac ∧ f.status = .Running ∧ g.status = .Running ∧
+      TbMultLoop.Preserved f g ∧ MemZ Z f.mem g.mem)
+    (raw : f.regs.read 31#5 = g.regs.read 31#5) : ExitObs Z f g := by
+  obtain ⟨pf, pg, lf, lg, regs, mem⟩ := h
+  refine ⟨pf, pg, lf, lg, (regs 31 (by decide) (by decide)).symm, mem, ?_⟩
+  intro j hj
+  by_cases lt : j.toNat < 31
+  · have eq := (regs j.toNat hj j.isLt).symm
+    simpa [Rel.regN, j.isLt, NoCompiler.ISA.AArch64.reg, lt] using eq
+  · have : j = 31#5 := by apply BitVec.eq_of_toNat_eq; simp; omega
+    exact this.symm ▸ raw
+
 private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat} {p : MultPtrs}
-    {r17L g0 g1 : Word} {v0L v1L : BitVec 128} {fL : BitVec 32} {psL gps : PState}
+    {g0 g1 : Word} {gps : PState}
     (he : EntryRel Z l r)
     (hn : n = (l.regs.read 8#5).toNat) (hn2 : ¬ (n < 2))
     (hp : p = { ptrsOf l with ru := l.mem.read64 (l.regs.read 19#5 + 56#64) })
     (hruEq : l.mem.read64 (l.regs.read 19#5 + 56#64) = r.mem.read64 (r.regs.read 19#5 + 56#64))
     (hG : tbMultGuards p n = true)
-    (hRunL_end : f = { l with
-      pc := 0xa3afac#64
-      regs := ((l.regs.write 16#5 (l.mem.read64 (l.regs.read 19#5 + 56#64))).write 17#5 r17L).write 9#5 (BitVec.ofNat 64 n)
-      vregs := (l.vregs.write 0#5 v0L).write 1#5 v1L, pstate := psL, fpsr := fL
-      mem := tbMultScalarLoop p 0 n l.mem })
+    (left : TbMultLoop.Run false tbMultOrigCode
+      { l with pc := 0xa3af74, regs := l.regs.write 16#5 p.ru } f)
+    (raw : f.regs.read 31#5 = r.regs.read 31#5)
     (r8 : State)
     (hr8 : r8 = { r with
       pc := 0x1f002d8#64
@@ -1071,22 +1037,10 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
     rw [exec_movz64_reg r10 (by decide)] at this
     simpa [r10, r11, State.advancePC, setR] using this
   have hptrsR11 : ptrsOf r11 = p := by
-    rw [hp]; unfold ptrsOf
-    simp [r11, rf7, ru, he.regsEq,
-      read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 17#5), read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 17#5), read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 17#5), read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 17#5), read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 17#5), read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 17#5), read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 0#5), read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 1#5),
-      read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 17#5)]
+    rw [hp]
+    unfold ptrsOf r11 rf7 ru
+    rw [he.regsEq]
+    rfl
   have hprR : p = { ptrsOf r with ru := r.mem.read64 (r.regs.read 19#5 + 56#64) } := by
     rw [hp]; simp [ptrsOf, ← he.regsEq, hruEq]
   have hmemOkR_n : MemOk Z p (r.regs.read 19#5) n r.mem := by
@@ -1095,11 +1049,7 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
     rw [hp, hn]; exact he.memOkL
   have hmokR11 : MemOk Z (ptrsOf r11) (r11.regs.read 19#5) n r11.mem := by
     rw [hptrsR11]
-    have h19 : r11.regs.read 19#5 = r.regs.read 19#5 := by
-      simp [r11, rf7, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 1#5),
-        read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 16#5)]
+    have h19 : r11.regs.read 19#5 = r.regs.read 19#5 := rfl
     rw [h19]; exact hmemOkR_n
   obtain ⟨v0V, v1V, fV, psV, stVec⟩ := opt_vec_loop_steps (n / 2) 0 (n / 2) n r11
     (by omega) (by omega) (by omega) hnLt32 rfl he.liveR he.loadRO
@@ -1119,12 +1069,12 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
   have hlsr3 : (off8 (2 * (n / 2))) >>> 3 = BitVec.ofNat 64 (2 * (n / 2)) := by
     apply BitVec.eq_of_toNat_eq
     simp only [off8, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow]; omega
-  have st318 : HwS r12 r13 := by
-    have := hwStep_of_fetch (s := r12) he.liveR (fetchMem_of_instrAt hVecRO dec_R318) (by intro h; cases h)
+  have st318 : Traced tbMultOptCode TbMultLoop.endCfg.D r12 r13 := by
+    have := trace_instr (slice := TbMultLoop.endCfg.D) (s := r12) he.liveR hVecRO dec_R318 rfl (by decide)
     rw [exec_lsr3_64 r12 (by decide) (by decide)] at this
     simpa [r12, r13, rf12, rf13, State.advancePC, setR, read_write_eq, hlsr3] using this
-  have st31c : HwS r13 r14 := by
-    have := hwStep_of_fetch (s := r13) he.liveR (fetchMem_of_instrAt hVecRO dec_R31c) (by intro h; cases h)
+  have st31c : Traced tbMultOptCode TbMultLoop.endCfg.D r13 r14 := by
+    have := trace_instr (slice := TbMultLoop.endCfg.D) (s := r13) he.liveR hVecRO dec_R31c rfl (by decide)
     rw [exec_cmp_reg r13 (by decide) (by decide)] at this
     simpa [r13, r14, rf13, rf12, r11, rf7, psEnd, State.advancePC, State.setPState, read_write_eq,
       read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5),
@@ -1133,68 +1083,76 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
       read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 17#5),
       read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 16#5), hx8R] using this
   have hhs : ConditionHolds .CS psEnd = decide (n ≤ 2 * (n / 2)) := hs_iff_ge (2 * (n / 2)) n (by omega) (by omega)
-  have hExact := tbMult_full_equiv p n r.mem
-  have hCondTrue : (n >= 2 && n < 2 ^ 32 && tbMultGuards p n) = true := by
-    simp only [Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨⟨by omega, hnLt32⟩, hG⟩
-  unfold tbMultOpt at hExact
-  simp only [hCondTrue, ↓reduceIte] at hExact
-  have stAllVec : Core.Steps HwS (InD DR) r8 r14 :=
+
+  let l1 : State := { l with pc := 0xa3af74, regs := l.regs.write 16#5 p.ru }
+  have invL : TbMultLoop.Inv false p n 0 l1.mem l1 := by
+    refine ⟨rfl, he.liveL, ?_, ?_, ?_, rfl⟩
+    · exact he.x9Zero
+    · change l.regs.read 8#5 = BitVec.ofNat 64 n
+      rw [he.regsEq, hx8R]
+    · change ptrsOf l1 = p
+      unfold l1
+      rw [hp]
+      rfl
+  have invR : TbMultLoop.Inv true p (2 * (n / 2)) 0 r11.mem r11 :=
+    ⟨rfl, he.liveR, rfl, rfl, hptrsR11, rfl⟩
+  have regs : TbMultLoop.Preserved l1 r11 := by
+    intro j lo hi
+    simp only [Rel.regN, hi, ↓reduceDIte, NoCompiler.ISA.AArch64.reg]
+    split
+    · have ne (x : BitVec 5) (hx : x.toNat < 18) : BitVec.ofNat 5 j ≠ x := by
+        intro eq
+        have := congrArg BitVec.toNat eq
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hi] at this
+        omega
+      simp [r11, rf7, l1, read_write_ne _ (ne 0#5 (by decide)), read_write_ne _ (ne 1#5 (by decide)),
+        read_write_ne _ (ne 16#5 (by decide)), read_write_ne _ (ne 17#5 (by decide)), he.regsEq]
+    · exact he.spEq.symm
+  have compare (g : State) (run : TbMultLoop.FastRun r11 g)
+      (slot : r.regs.read 31#5 = g.regs.read 31#5) : ExitObs Z f g :=
+    observed (TbMultLoop.hybridZ invL invR hx8R regs (by omega) hnLt32 hG he.memZ
+      hmemOkL_n left run) (raw.trans slot)
+  have vec : TbMultLoop.Run true tbMultOptCode r11 r12 :=
+    replay stVec he.liveR (by change ¬ (TbMultLoop.domain true).mem 0x1f00318; decide)
+  have stAllVec : Core.Steps HwS (InD DR) r8 r12 :=
     .step ⟨memDR_of 0x1f002d8#64 rfl (by decide), he.liveR⟩ st2d8
     (.step ⟨memDR_of 0x1f002dc#64 rfl (by decide), he.liveR⟩ st2dc
     (.step ⟨memDR_of 0x1f002e0#64 rfl (by decide), he.liveR⟩ st2e0
-    (Core.Steps.trans stVec
-      (.step ⟨memDR_of 0x1f00318#64 rfl (by decide), he.liveR⟩ st318
-      (.step ⟨memDR_of 0x1f0031c#64 rfl (by decide), he.liveR⟩ st31c (.refl _))))))
+    (hardware stVec)))
   by_cases hEven : n % 2 = 0
   · have hle : n ≤ 2 * (n / 2) := by omega
-    have hmod : (n % 2 == 1) = false := by simp [hEven]
-    simp only [hmod, Bool.false_eq_true, ↓reduceIte] at hExact
     let r15 : State := { r with pc := 0x1f00328#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
     let r16 : State := { r with pc := 0xa3afac#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
-    have st320 : HwS r14 r15 := by
-      have := hwStep_of_fetch (s := r14) he.liveR (fetchMem_of_instrAt hVecRO dec_R320) (by intro h; cases h)
+    have st320 : Traced tbMultOptCode TbMultLoop.endCfg.D r14 r15 := by
+      have := trace_instr (slice := TbMultLoop.endCfg.D) (s := r14) he.liveR hVecRO dec_R320 rfl (by decide)
       rw [exec_bCond] at this; simpa [r14, r15, hhs, hle, State.setPC] using this
-    have st328 : HwS r15 r16 :=
-      hwStep_b_to (s := r15) (target := 0xa3afac#64) he.liveR (fetchMem_of_instrAt hVecRO dec_R328)
-    refine ⟨r16, steps_trans_run stAllVec (.step ⟨memDR_of 0x1f00320#64 rfl (by decide), he.liveR⟩ st320
-      (.step ⟨memDR_of 0x1f00328#64 rfl (by decide), he.liveR⟩ st328 (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide))))), ?_⟩
-    rw [hRunL_end]
-    have hmZ : MemZ Z (tbMultScalarLoop p 0 n l.mem) mVec := by
-      have := memZ_tbMultScalarLoop n 0 l.mem r.mem (by omega) he.memZ hmemOkL_n
-      rwa [← hExact] at this
-    refine ⟨rfl, rfl, he.liveL, he.liveR, he.spEq, hmZ, ?_⟩
-    intro j hj
-    have hj9 : j ≠ 9#5 := by intro h; subst h; simp at hj
-    have hj17 : j ≠ 17#5 := by intro h; subst h; simp at hj
-    have hj16 : j ≠ 16#5 := by intro h; subst h; simp at hj
-    have hj0 : j ≠ 0#5 := by intro h; subst h; simp at hj
-    have hj1 : j ≠ 1#5 := by intro h; subst h; simp at hj
-    simp [r16, rf13, rf12, r11, rf7,
-      read_write_ne _ hj9, read_write_ne _ hj17, read_write_ne _ hj16,
-      read_write_ne _ hj0, read_write_ne _ hj1, he.regsEq]
+    have jump := traced_jump (s := r15) (target := 0xa3afac#64) he.liveR hVecRO dec_R328 rfl (by decide)
+    have endSteps : Core.Steps (Traced tbMultOptCode TbMultLoop.endCfg.D) (InD DR) r12 r16 :=
+      .step ⟨memDR_of 0x1f00318#64 rfl (by decide), he.liveR⟩ st318
+        (.step ⟨memDR_of 0x1f0031c#64 rfl (by decide), he.liveR⟩ st31c
+        (.step ⟨memDR_of 0x1f00320#64 rfl (by decide), he.liveR⟩ st320
+        (.step ⟨memDR_of 0x1f00328#64 rfl (by decide), he.liveR⟩ jump (.refl _))))
+    have dispatch : TbMultLoop.Finish r12 r16 :=
+      replay endSteps he.liveR (by change ¬ TbMultLoop.endCfg.D.mem 0xa3afac; decide)
+    refine ⟨r16, steps_trans_run (stAllVec.trans (hardware endSteps))
+      (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide))), ?_⟩
+    have donePC : r16.pc ≠ TbMultLoop.headPC false := by change (0xa3afac : Word) ≠ _; decide
+    exact compare _ ⟨r12, r16, vec, dispatch, by rw [ite_eq_right donePC]⟩ rfl
   · have hnle : ¬ (n ≤ 2 * (n / 2)) := by omega
-    have hmod : (n % 2 == 1) = true := by
-      have h1 : n % 2 = 1 := by omega
-      rw [h1]; rfl
-    simp only [hmod, ↓reduceIte] at hExact
     let r15 : State := { r with pc := 0x1f00324#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
     let r16 : State := { r with pc := 0xa3af74#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
-    have st320 : HwS r14 r15 := by
-      have := hwStep_of_fetch (s := r14) he.liveR (fetchMem_of_instrAt hVecRO dec_R320) (by intro h; cases h)
+    have st320 : Traced tbMultOptCode TbMultLoop.endCfg.D r14 r15 := by
+      have := trace_instr (slice := TbMultLoop.endCfg.D) (s := r14) he.liveR hVecRO dec_R320 rfl (by decide)
       rw [exec_bCond] at this; simpa [r14, r15, hhs, hnle, State.advancePC] using this
-    have st324 : HwS r15 r16 :=
-      hwStep_b_to (s := r15) (target := 0xa3af74#64) he.liveR (fetchMem_of_instrAt hVecRO dec_R324)
-    have hptrsR16 : ptrsOf r16 = p := by
-      rw [← hptrsR11]; unfold ptrsOf
-      simp [r16, rf13, rf12,
-        read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 0#5),
-        read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 9#5), read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 0#5)]
+    have jump := traced_jump (s := r15) (target := 0xa3af74#64) he.liveR hVecRO dec_R324 rfl (by decide)
+    have endSteps : Core.Steps (Traced tbMultOptCode TbMultLoop.endCfg.D) (InD DR) r12 r16 :=
+      .step ⟨memDR_of 0x1f00318#64 rfl (by decide), he.liveR⟩ st318
+        (.step ⟨memDR_of 0x1f0031c#64 rfl (by decide), he.liveR⟩ st31c
+        (.step ⟨memDR_of 0x1f00320#64 rfl (by decide), he.liveR⟩ st320
+        (.step ⟨memDR_of 0x1f00324#64 rfl (by decide), he.liveR⟩ jump (.refl _))))
+    have dispatch : TbMultLoop.Finish r12 r16 :=
+      replay endSteps he.liveR (by change ¬ TbMultLoop.endCfg.D.mem 0xa3af74; decide)
+    have hptrsR16 : ptrsOf r16 = p := hptrsR11
     obtain ⟨r17T, v0T, v1T, fT, psT, stTail⟩ := orig_scalar_loop_steps (D := DR) hookCode_hasLoop tbMult_DR_loop
       1 (2 * (n / 2)) n r16 (by omega) (by omega) hnLt32 rfl he.liveR hVecRH
       (by simp [r16, rf13, rf12, r11, rf7,
@@ -1206,31 +1164,15 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
       (by simp [r16, rf13])
       (by
         rw [hptrsR16]
-        have h19 : r16.regs.read 19#5 = r.regs.read 19#5 := by
-          simp [r16, rf13, rf12, r11, rf7,
-            read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 9#5),
-            read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 0#5),
-            read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 1#5),
-            read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 17#5),
-            read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 16#5)]
+        have h19 : r16.regs.read 19#5 = r.regs.read 19#5 := rfl
         rw [h19]; exact hVecOk)
-    refine ⟨_, steps_trans_run stAllVec (.step ⟨memDR_of 0x1f00320#64 rfl (by decide), he.liveR⟩ st320
-      (.step ⟨memDR_of 0x1f00324#64 rfl (by decide), he.liveR⟩ st324
-        (steps_trans_run stTail (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide)))))), ?_⟩
-    rw [hRunL_end, hptrsR16]
-    have hmZ : MemZ Z (tbMultScalarLoop p 0 n l.mem) (tbMultScalarLoop p (2 * (n / 2)) 1 mVec) := by
-      have := memZ_tbMultScalarLoop n 0 l.mem r.mem (by omega) he.memZ hmemOkL_n
-      simpa [tbMultScalarLoop, mVec, hExact] using this
-    refine ⟨rfl, rfl, he.liveL, he.liveR, he.spEq, hmZ, ?_⟩
-    intro j hj
-    have hj9 : j ≠ 9#5 := by intro h; subst h; simp at hj
-    have hj17 : j ≠ 17#5 := by intro h; subst h; simp at hj
-    have hj16 : j ≠ 16#5 := by intro h; subst h; simp at hj
-    have hj0 : j ≠ 0#5 := by intro h; subst h; simp at hj
-    have hj1 : j ≠ 1#5 := by intro h; subst h; simp at hj
-    simp [r16, rf13, rf12, r11, rf7,
-      read_write_ne _ hj9, read_write_ne _ hj17, read_write_ne _ hj16,
-      read_write_ne _ hj0, read_write_ne _ hj1, he.regsEq]
+    refine ⟨_, steps_trans_run (stAllVec.trans (hardware endSteps))
+      (steps_trans_run (hardware stTail)
+        (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide)))), ?_⟩
+    refine compare _ ?_ rfl
+    refine ⟨r12, r16, vec, dispatch, ?_⟩
+    rw [ite_eq_left (by rfl : r16.pc = TbMultLoop.headPC false)]
+    exact replay stTail he.liveR (by change ¬ (TbMultLoop.domain false).mem 0xa3afac; decide)
 
 /-- **Core Run-Matching Theorem** directly on `NoCompiler.ISA.AArch64.HwStep` (`HwS`):
     connects decoded `tbMultOrigCode` execution and decoded `tbMultHookCode + tbMultOptCode`
@@ -1253,13 +1195,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
     have := hwStep_of_fetch (s := l) he.liveL (fetchMem_of_instrAt_pc he.loadL dec_L0 he.pcL) (by intro h; cases h)
     rw [exec_ldr64_off l (by decide) (by decide) 56#64 he.memOkL.hdrRead] at this
     simpa [l1, ru, State.advancePC, setR, he.pcL] using this
-  have hptrsL1 : ptrsOf l1 = p := by
-    simp [ptrsOf, p, l1, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 16#5), read_write_eq]
+  have hptrsL1 : ptrsOf l1 = p := rfl
   obtain ⟨r17L, v0L, v1L, fL, psL, stLloop⟩ := orig_scalar_loop_steps (D := DL) origCode_hasLoop tbMult_DL_loop
     n 0 n l1 he.nPos (by omega) he.nLt32 rfl he.liveL he.loadL
     (by simp [l1, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 16#5), hx8L])
@@ -1270,7 +1206,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
       regs := (l1.regs.write 17#5 r17L).write 9#5 (BitVec.ofNat 64 n)
       vregs := (l1.vregs.write 0#5 v0L).write 1#5 v1L
       pstate := psL, fpsr := fL, mem := tbMultScalarLoop p 0 n l.mem } := by
-    have hfull := Core.Steps.step ⟨memDL_of 0xa3af70#64 he.pcL (by decide), he.liveL⟩ stL0 stLloop
+    have hfull := Core.Steps.step ⟨memDL_of 0xa3af70#64 he.pcL (by decide), he.liveL⟩ stL0 (hardware stLloop)
     have rRest := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) hfull runL
     have heq := run_end_of_not_mem rRest (by show ¬ DL.mem 0xa3afac#64; decide)
     simpa [l1, hptrsL1] using heq
@@ -1289,12 +1225,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
     rw [exec_cmp_imm64 r2 (by decide) 2#12] at this
     simpa [r2, r3, ps2, State.advancePC, State.setPState, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 16#5), hx8R] using this
   have hptrsR2 : ptrsOf r2 = p := by
-    simp [ptrsOf, p, r2, he.regsEq, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 16#5),
-      read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 16#5), read_write_eq]
+    unfold p ptrsOf; rw [he.regsEq]; rfl
   have finish_from_fb : ∀ (rf : RegFile) (ps' : PState),
       (∀ j : BitVec 5, j ≠ 0#5 → j ≠ 1#5 → j ≠ 17#5 → rf.read j = r2.regs.read j) →
       ∃ g, Core.Run HwS (InD DR) { r with pc := 0x1f00324#64, regs := rf, pstate := ps' } g ∧ ExitObs Z f g := by
@@ -1315,14 +1246,13 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
       (by simp [u1, hrf 9#5 (by decide) (by decide) (by decide), r2, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 16#5), ← he.regsEq, he.x9Zero])
       (by
         rw [hptrsU]
-        have h19 : u1.regs.read 19#5 = r.regs.read 19#5 := by
-          simp [u1, hrf 19#5 (by decide) (by decide) (by decide), r2, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 16#5)]
+        have h19 : u1.regs.read 19#5 = r.regs.read 19#5 := hrf 19#5 (by decide) (by decide) (by decide)
         rw [h19]
         have hpr : p = { ptrsOf r with ru := r.mem.read64 (r.regs.read 19#5 + 56#64) } := by
           simp [p, ptrsOf, he.regsEq, ru, hruEq]
         rw [hpr, ← hnEq]; exact he.memOkR)
     refine ⟨_, .step ⟨memDR_of 0x1f00324#64 rfl (by decide), he.liveR⟩ stFb
-      (steps_trans_run stLoopR (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide)))), ?_⟩
+      (steps_trans_run (hardware stLoopR) (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide)))), ?_⟩
     rw [hRunL_end, hptrsU]
     refine ⟨rfl, rfl, he.liveL, he.liveR, he.spEq, memZ_tbMultScalarLoop n 0 l.mem r.mem (by omega) he.memZ he.memOkL, ?_⟩
     intro j hj
@@ -1371,15 +1301,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
       simpa [r6, r7, r2, State.advancePC, setR,
         read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 17#5),
         read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 16#5), hx8R, ofNat_lsl3, reg_write_same] using this
-    have hptrsR7 : ptrsOf r7 = p := by
-      rw [← hptrsR2]; unfold ptrsOf
-      simp [r7, read_write_ne _ (by decide : (10#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (11#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (12#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (15#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (13#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (14#5 : BitVec 5) ≠ 17#5),
-        read_write_ne _ (by decide : (16#5 : BitVec 5) ≠ 17#5)]
+    have hptrsR7 : ptrsOf r7 = p := hptrsR2
     obtain ⟨g0, g1, gps, stGuards⟩ := opt_all_15_guards (s := r7) (n := n) rfl he.liveR he.loadRO (by simp [r7])
     rw [hptrsR7] at stGuards
     have stPrefix : Core.Steps HwS (InD DR) r r7 :=
@@ -1396,7 +1318,12 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
         simp [r7, read_write_ne _ hj1, read_write_ne _ hj0, read_write_ne _ hj17])
       exact ⟨g, steps_trans_run (Core.Steps.trans stPrefix stGuards) runFb, hobs⟩
     · simp only [hG, ↓reduceIte] at stGuards
-      obtain ⟨g, runFast, hobs⟩ := tbMult_fast_branch he rfl hn2 rfl hruEq hG hRunL_end
+      obtain ⟨g, runFast, hobs⟩ := tbMult_fast_branch he rfl hn2 rfl hruEq hG
+        (by
+          change TbMultLoop.Run false tbMultOrigCode l1 f
+          rw [hRunL_end, ← hptrsL1]
+          exact replay stLloop he.liveL (by change ¬ (TbMultLoop.domain false).mem 0xa3afac; decide))
+        (by rw [hRunL_end]; change l.regs.read 31#5 = _; rw [he.regsEq])
         { r7 with pc := 0x1f002d8#64, pstate := gps, regs := (r7.regs.write 0#5 g0).write 1#5 g1 } rfl
       exact ⟨g, steps_trans_run (Core.Steps.trans stPrefix stGuards) runFast, hobs⟩
 

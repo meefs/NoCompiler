@@ -4,6 +4,8 @@ import QuantLib.CacheFunction
 import QuantLib.SobolEquiv
 import QuantLib.CacheEquiv
 import QuantLib.TbMultEquiv
+import QuantLib.TbMultHybrid
+import QuantLib.TbMultLoop
 import QuantLib.TbApplyEquiv
 import QuantLib.NpApplyEquiv
 import QuantLib.ThomasDirectEquiv
