@@ -301,29 +301,37 @@ pub fn compile(
 }
 
 pub fn symbols(llvm_bin: &Path, image: &Path) -> Result<Symbols> {
+    Ok(text_symbols(&symbol_table(llvm_bin, image)?))
+}
+
+pub fn symbol_table(llvm_bin: &Path, image: &Path) -> Result<String> {
     let nm = llvm_bin.join("llvm-nm");
-    Ok(output(
+    output(
         Command::new(nm)
             .args(["--defined-only", "--format=posix"])
             .arg(image),
-    )?
-    .lines()
-    .filter_map(|line| {
-        let mut fields = line.split_whitespace();
-        let name = fields.next()?;
-        // `W`: a weak definition is the one the image links when no strong one is there
-        if !matches!(fields.next()?, "T" | "t" | "W") {
-            return None;
-        }
-        Some((
-            name.into(),
-            (
-                u64::from_str_radix(fields.next()?, 16).ok()?,
-                u64::from_str_radix(fields.next()?, 16).ok()?,
-            ),
-        ))
-    })
-    .collect())
+    )
+}
+
+pub fn text_symbols(table: &str) -> Symbols {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let name = fields.next()?;
+            // `W`: a weak definition is the one the image links when no strong one is there
+            if !matches!(fields.next()?, "T" | "t" | "W") {
+                return None;
+            }
+            Some((
+                name.into(),
+                (
+                    u64::from_str_radix(fields.next()?, 16).ok()?,
+                    u64::from_str_radix(fields.next()?, 16).ok()?,
+                ),
+            ))
+        })
+        .collect()
 }
 
 pub fn trace(

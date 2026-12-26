@@ -1064,7 +1064,7 @@ pub fn build(
 }
 
 /// The contract name of each source parameter: `x<i>` for an integer, `p<i>` for a pointer.
-pub(crate) fn source_names(layout: &Layout, names: &[String]) -> BTreeMap<String, String> {
+fn source_names(layout: &Layout, names: &[String]) -> BTreeMap<String, String> {
     layout
         .args
         .iter()

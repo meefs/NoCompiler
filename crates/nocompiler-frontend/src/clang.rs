@@ -152,7 +152,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
             .args(target.lld_flags())
             .arg("-o")
             .arg(&image)
-            .arg(object)
+            .arg(&object)
             .args(&args.link),
     )?;
     let mut assembly = fs::read_to_string(assembly)?;
@@ -195,16 +195,44 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
             crate::thumb_data::reached(&uses, &crate::thumb_data::with_indirect(calls, &indirect));
         assembly = resolved;
     }
+    let table = build::symbol_table(&llvm_bin, &image)?;
+    let mut llvm_hints = llvm::capture(&sysroot, &llvm_bin, &ir, dir, target)?;
+    let mut noreturn = crate::llvm_ir::noreturn_functions(&sysroot, &fs::read_to_string(&ir)?)?;
+    if !args.link.is_empty() {
+        // A linked strong definition supersedes the local weak body and its ABI hints.
+        let obj = build::symbol_table(&llvm_bin, &object)?;
+        let weak: std::collections::BTreeSet<_> = obj
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let name = fields.next()?;
+                (fields.next()? == "W").then_some(name)
+            })
+            .collect();
+        for line in table.lines() {
+            let mut fields = line.split_whitespace();
+            let Some(name) = fields.next() else { continue };
+            if weak.contains(name) && fields.next() == Some("T") {
+                llvm_hints.defined.remove(name);
+                llvm_hints.entry_layouts.remove(name);
+                llvm_hints.layout_unsupported.insert(
+                    name.to_owned(),
+                    "weak definition overridden by a linked object".into(),
+                );
+                noreturn.remove(name);
+            }
+        }
+    }
     Ok(build::Build {
         assembly,
         data,
         indirect,
         globals,
-        noreturn: crate::llvm_ir::noreturn_functions(&sysroot, &fs::read_to_string(&ir)?)?,
+        noreturn,
         dependencies: Default::default(),
         annotations: crate::llvm_ir::function_annotations(&sysroot, &fs::read_to_string(&ir)?)?,
-        symbols: build::symbols(&llvm_bin, &image)?,
-        llvm_hints: llvm::capture(&sysroot, &llvm_bin, &ir, dir, target)?,
+        symbols: build::text_symbols(&table),
+        llvm_hints,
         image,
         version: version.lines().next().unwrap_or_default().into(),
         target_triple: args.arch(target).0.into(),

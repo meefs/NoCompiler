@@ -1509,7 +1509,7 @@ pub(super) fn function(
                            from: Option<usize>,
                            back: bool| {
         let invariant = &invariants[&target];
-        // the loop's number as `nocompiler.inv` counts it: annotated heads in address order
+        // Number annotated loop heads in address order for diagnostics.
         let order = 1 + invariants
             .keys()
             .take_while(|&&head| head != target)

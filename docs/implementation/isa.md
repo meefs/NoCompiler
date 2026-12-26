@@ -355,7 +355,7 @@ incoming values: `lo <= x <= hi` when each is a constant (`movs r1, #20` and `#2
 `0 <= x <= 255` (or `65535`) when every edge entails it. The Lean checker re-checks each
 edge against the point, so these are candidates like the generated loop invariants.
 
-Loop-invariant failures name the loop (in address order from 1, as `nocompiler.inv` counts), the
+Loop-invariant failures name the loop (in address order from 1), the
 edge (the function's entry, an entry edge from a line, or the back edge) and the part that does not
 follow: a register, a stack slot, the capabilities, or the first conjunct (with its value on that
 edge). The frontend keeps the per-function `single-SYM.s` files its errors point into; each error

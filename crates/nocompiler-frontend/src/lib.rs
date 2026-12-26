@@ -113,22 +113,12 @@ struct Args {
     /// `#: extern fn NAME ...` line each, such as a C library's `memcpy`.
     #[arg(long)]
     extern_contracts: Option<PathBuf>,
-    /// A function the unit defines that the deployed image binds elsewhere (a weak definition
-    /// a strong one overrides): neither checked nor assumed here, so a call of it needs an
-    /// `--extern-contracts` contract (the strong definition's), else it is rejected [call-sig].
-    #[arg(long, value_name = "SYMBOL")]
-    opaque: Vec<String>,
     /// Assumed stack budget of a linked callee the compiler marks `noreturn`.
     #[arg(long, default_value_t = 4096)]
     noreturn_stack: u64,
     /// Accept a proof that assumes external contracts (`proved_assuming`) as a success.
     #[arg(long)]
     allow_assumptions: bool,
-    /// Thumb: a callee rejected for a reason of its own keeps that verdict, and its generated
-    /// contract becomes an assumed contract of its callers, which are checked again against it
-    /// (to a fixpoint). Their verdicts then assume it (`assumed_rejected_callees`).
-    #[arg(long)]
-    assume_rejected_callees: bool,
     /// Require a matching reviewed contract for every requested function.
     #[arg(long)]
     entry_contracts: Option<PathBuf>,
@@ -174,31 +164,6 @@ fn metadata(dir: &Path) -> Result<(TextMap, BTreeMap<String, contracts::Layout>)
     Ok((targets, layouts))
 }
 type Unsupported = BTreeMap<String, (abi::Unsupported, String)>;
-
-/// A rejection only because of a callee (rejected, or without a contract further down, or a
-/// cycle), as opposed to one of the function's own.
-fn rejected_for_callee(item: &Value) -> bool {
-    let msg = item["error"]["msg"]
-        .as_str()
-        .or_else(|| item["error"]["message"].as_str())
-        .unwrap_or_default();
-    msg.starts_with("callee ")
-        && (msg.ends_with(" is rejected")
-            || msg.ends_with(" is in a call cycle or calls a function without a contract"))
-}
-
-/// A generated `#: fn NAME ...` contract as the assumed `#: extern fn NAME ...` (a partial one as
-/// `#: partial extern fn`, the form the Thumb frontend reads for partial callees).
-fn assumed_contract(signature: &str) -> String {
-    let rest = signature.strip_prefix("#: fn ").unwrap_or(signature);
-    let words: Vec<&str> = rest.split(' ').collect();
-    if words.contains(&"partial") {
-        let kept: Vec<&str> = words.into_iter().filter(|w| *w != "partial").collect();
-        format!("#: partial extern fn {}", kept.join(" "))
-    } else {
-        format!("#: extern fn {rest}")
-    }
-}
 
 /// `#: extern fn NAME ... stack N` lines (or `#: partial extern fn`, a callee that may run
 /// forever, e.g. one that never returns: `where false` on exit), by name, with the stack budget.
@@ -875,6 +840,14 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             }
             Frontend::Clang(clang) => {
                 let image = clang::compile(clang, !args.no_source_trace, dir, target)?;
+                for (name, annotations) in &image.annotations {
+                    if annotations
+                        .iter()
+                        .any(|text| text.split_whitespace().next() == Some("nocompiler.inv"))
+                    {
+                        return Err(format!("{name}: nocompiler.inv is unsupported in C/C++ source. Use #: inv in typed assembly").into());
+                    }
+                }
                 let struct_parameters = c_types::struct_parameters(&image.image, target);
                 let signed_word = abi::Int::signed_word(target);
                 let unsigned_word = abi::Int::unsigned_word(target);
@@ -1057,13 +1030,21 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         Some(path) => extern_contracts(&fs::read_to_string(path)?)?,
         None => BTreeMap::new(),
     };
+    for path in &args.function {
+        let symbol = targets.get(path).unwrap_or(path);
+        if declared_externs.contains_key(symbol) {
+            return Err(format!(
+                "{path}: cannot both verify --function and assume its --extern-contracts entry"
+            )
+            .into());
+        }
+    }
     // Dependency callees without a contract are checked with the selection.
     let closure = closure::close(
         &funcs,
         |name| {
             selected.contains(name)
                 || declared_externs.contains_key(name)
-                || args.opaque.iter().any(|o| o == name)
                 || heap::operation(name).is_some()
                 || image.noreturn.contains(name)
         },
@@ -1097,7 +1078,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 // module is checked as a `partial … ensures false` function.
                 if selected.contains(callee)
                     || declared_externs.contains_key(callee)
-                    || args.opaque.iter().any(|o| o == callee)
                     || (image.noreturn.contains(callee) && target != Target::Thumb)
                     || heap::operation(callee).is_some()
                     || !image.llvm_hints.defined.contains(callee)
@@ -1489,18 +1469,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                                 None,
                             )
                         {
-                            let mut points = points;
-                            // The source loop facts hold under either contract.
-                            if let Some(requirements) = source_requirements.get(name)
-                                && !requirements.invariants.is_empty()
-                                && let Err(error) = source_annotations::conjoin_invariants(
-                                    &mut points,
-                                    &requirements.invariants,
-                                    &contracts::source_names(layout, &requirements.params),
-                                )
-                            {
-                                eprintln!("{name}: nocompiler.{error}; not used");
-                            }
                             baseline_annotations.insert(name.clone(), points);
                         }
                         llvm_fallbacks.insert(name.clone(), baseline.text);
@@ -1560,20 +1528,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     contract.ensures.as_deref(),
                 )
             {
-                let mut points = points;
-                // Source loop facts (`nocompiler.inv`), conjoined and then checked as usual.
-                if let Some(requirements) = source_requirements.get(name)
-                    && !requirements.invariants.is_empty()
-                {
-                    // A wrong loop number leaves the generated invariants as they are.
-                    if let Err(error) = source_annotations::conjoin_invariants(
-                        &mut points,
-                        &requirements.invariants,
-                        &contracts::source_names(layout, &requirements.params),
-                    ) {
-                        eprintln!("{name}: nocompiler.{error}; not used");
-                    }
-                }
                 annotations.insert(name.clone(), points);
             }
         }
@@ -1598,11 +1552,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         text.extend(external.values().map(String::as_str));
         text
     };
-    // `--assume-rejected-callees`: functions whose generated contract is assumed, not checked.
-    let assumed_names: std::cell::RefCell<BTreeSet<String>> = Default::default();
     let assemble = |signatures: &TextMap,
                     annotations: &BTreeMap<String, BTreeMap<usize, String>>| {
-        let mut marked;
+        let marked;
         let signatures = if target == Target::Thumb {
             marked = thumb_partial(
                 signatures,
@@ -1618,12 +1570,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                         .collect()
                 },
             );
-            // After the partial marking: a callee that may run forever stays partial.
-            for name in assumed_names.borrow().iter() {
-                if let Some(sig) = marked.get_mut(name) {
-                    *sig = assumed_contract(sig);
-                }
-            }
             &marked
         } else {
             signatures
@@ -1714,9 +1660,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     // The checker's stdout of the last attempt: the per-function verdicts.
     let mut checker_stdout = String::new();
     let theorem_map = theorem_renames(&targets);
-    // `--assume-rejected-callees`: the first verdict of each function whose generated contract
-    // its callers now assume.
-    let mut assumed_rejected: BTreeMap<String, Value> = BTreeMap::new();
     if should_check {
         let annotated = dir.join("annotated.s");
         let checker = args.checker();
@@ -1795,7 +1738,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 let mut merged = report["functions"].as_array().cloned().unwrap_or_default();
                 for sym in &selected {
                     if checked_names.contains(sym)
-                        || assumed_rejected.contains_key(sym)
                         || merged.iter().any(|seen| seen["name"].as_str() == Some(sym))
                     {
                         continue;
@@ -1894,38 +1836,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 }
                 report["functions"] = json!(merged);
             }
-            if args.assume_rejected_callees && target == Target::Thumb {
-                let called: BTreeSet<String> = selected
-                    .iter()
-                    .flat_map(|caller| {
-                        funcs
-                            .calls_of(caller)
-                            .into_iter()
-                            .map(|(callee, _)| callee.to_owned())
-                            .chain(image.indirect.get(caller).into_iter().flatten().cloned())
-                    })
-                    .collect();
-                let fresh: Vec<(String, Value)> = report["functions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|item| item["status"] == "rejected" && !rejected_for_callee(item))
-                    .filter_map(|item| {
-                        let name = item["name"].as_str()?;
-                        (called.contains(name)
-                            && !assumed_rejected.contains_key(name)
-                            && signatures.contains_key(name))
-                        .then(|| (name.to_owned(), item.clone()))
-                    })
-                    .collect();
-                if !fresh.is_empty() {
-                    for (name, item) in fresh {
-                        assumed_names.borrow_mut().insert(name.clone());
-                        assumed_rejected.insert(name, item);
-                    }
-                    continue;
-                }
-            }
             if llvm_fallbacks.is_empty()
                 || report["global_errors"]
                     .as_array()
@@ -1971,16 +1881,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 item["error"]["file"] = json!("annotated.s");
             }
         }
-        // Its own first verdict, not the `external` of the reruns that assumed its contract.
-        functions.retain(|seen| {
-            seen["name"]
-                .as_str()
-                .is_none_or(|name| !assumed_rejected.contains_key(name))
-        });
-        functions.extend(assumed_rejected.values().cloned());
-        // Per accepted function, every assumed contract it rests on, through the callees
-        // checked here: `assumed_contracts` (extern, noreturn and rejected callees' contracts)
-        // and, of those, `assumed_rejected_callees`.
         let accepted: BTreeSet<&str> = functions
             .iter()
             .filter(|item| {
@@ -2036,13 +1936,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             .collect();
         for item in functions.iter_mut() {
             if let Some(all) = item["name"].as_str().and_then(|name| rests.get(name)) {
-                let rejected: Vec<&String> = all
-                    .iter()
-                    .filter(|n| assumed_rejected.contains_key(*n))
-                    .collect();
-                if !rejected.is_empty() {
-                    item["assumed_rejected_callees"] = json!(rejected);
-                }
                 item["assumed_contracts"] = json!(all);
                 if item["status"] == "proved" {
                     item["status"] = json!("proved_assuming");
@@ -2207,7 +2100,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         "contract_file":"contracts.s","contract_ir_file":"contracts.json","mir_hints":!no_mir_hints,"infer_loops":!args.no_infer_loops,"functions":results,
         "chc_solver_enabled":args.chc_solver.is_some(),"chc_pruned_edges":chc_refinement,
         "declared_type_invariants":declared,"type_invariants":invariant_report,"inferred_type_invariants":inferred_report,"allocator_assumptions":specs,
-        "assumed_rejected_callees":assumed_rejected.keys().collect::<Vec<_>>(),
         "declared_extern_contracts":declared_externs.iter().map(|(name, (_, stack))| (name.clone(), json!({"stack": stack}))).collect::<serde_json::Map<_, _>>(),
         "noreturn_assumptions":diverging.keys().map(|name| (name.clone(), json!({"stack": args.noreturn_stack}))).collect::<serde_json::Map<_, _>>(),
         "static_call_scope":scope::report(&targets, &funcs, &image.symbols, &external),
@@ -2364,24 +2256,6 @@ mod tests {
         };
         assert!(!super::has_pointer_arg(&layout(vec![int.clone()])));
         assert!(super::has_pointer_arg(&layout(vec![int, Arg::Ptr])));
-    }
-
-    #[test]
-    fn assumed_contracts_keep_partiality() {
-        assert_eq!(
-            super::assumed_contract("#: fn f [x] in r0: int(x) out r0: int"),
-            "#: extern fn f [x] in r0: int(x) out r0: int"
-        );
-        assert_eq!(
-            super::assumed_contract("#: fn g [] in r0: int out r0: int partial ensures false"),
-            "#: partial extern fn g [] in r0: int out r0: int ensures false"
-        );
-        let own = serde_json::json!({"error": {"msg": "load is not covered"}});
-        let callee = serde_json::json!({"error": {"msg": "callee h is rejected"}});
-        let missing = serde_json::json!({"error": {"message": "callee h has no Thumb contract"}});
-        assert!(!super::rejected_for_callee(&own));
-        assert!(super::rejected_for_callee(&callee));
-        assert!(!super::rejected_for_callee(&missing));
     }
 
     #[test]

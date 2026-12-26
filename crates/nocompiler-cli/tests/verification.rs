@@ -1724,77 +1724,6 @@ fn thumb_compile_source_disjoint() {
 }
 
 #[test]
-fn thumb_compile_source_loop_invariants() {
-    if !lean_ready("thumb_compile_source_loop_invariants") {
-        return;
-    }
-    // `nocompiler.inv <k> <facts>`: facts at the head of the k-th loop, over the parameters and
-    // the registers there, conjoined with the generated invariant and checked with it. A true
-    // fact is accepted and proved; a false one is rejected, not assumed.
-    let dir = Temp::new("thumb-loop-inv");
-    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let compile = |name: &str, inv: &str, prove: bool, code: i32| {
-        let source = dir.path(&format!("{name}.c"));
-        std::fs::write(
-            &source,
-            format!(
-                "__attribute__((annotate(\"nocompiler.borrow a n rw\"), \
-                 annotate(\"nocompiler.borrow b m ro\"), annotate(\"nocompiler.requires m <= n\"), \
-                 annotate(\"nocompiler.inv {inv}\")))\n\
-                 void head(unsigned char *a, unsigned n, const unsigned char *b, unsigned m)\n\
-                 {{ for (unsigned i = 0; i < m; i++) a[i] = b[i]; }}\n"
-            ),
-        )
-        .unwrap();
-        let out = dir.path(name);
-        let mut args = vec![
-            "compile",
-            &source,
-            "--target",
-            "thumb",
-            "--cpu",
-            "cortex-m33",
-            "--opt-level",
-            "s",
-            "-o",
-            &out,
-            "--lean-dir",
-            lean.to_str().unwrap(),
-            "--function",
-            "head",
-        ];
-        if prove {
-            args.push("--prove");
-        }
-        let output = nc(&args, code);
-        (
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
-    };
-    let (stdout, _) = compile("true", "1 r3 <= n, r0 - a = r2 - b", true, 0);
-    assert!(
-        stdout.contains("prove: ") && stdout.contains("meets_head"),
-        "{stdout}"
-    );
-    let assembly = std::fs::read_to_string(dir.path("true/current/annotated.s")).unwrap();
-    let inv = assembly
-        .lines()
-        .find(|line| line.contains("#: inv"))
-        .unwrap();
-    assert!(inv.contains("(remaining) <= x1"), "{inv}");
-    let (stdout, _) = compile("false", "1 r0 = a", false, 1);
-    assert!(
-        stdout.contains("head: REJECTED") && stdout.contains("[loop-inv]"),
-        "{stdout}"
-    );
-    // A loop the function does not have: reported, and the generated invariants are used.
-    let (stdout, stderr) = compile("missing", "2 r0 = a", false, 0);
-    assert!(stdout.contains("head: checked (lean)"), "{stdout}");
-    assert!(stderr.contains("the function has 1 loops"), "{stderr}");
-}
-
-#[test]
 fn thumb_compile_indirect_calls() {
     if !lean_ready("thumb_compile_indirect_calls") {
         return;
@@ -2388,58 +2317,121 @@ fn thumb_compile_stack_arguments() {
 }
 
 #[test]
-fn thumb_compile_rejected_contract_is_transitive() {
-    if !lean_ready("thumb_compile_rejected_contract_is_transitive") {
+fn compile_rejects_removed_options() {
+    for flag in ["--opaque", "--assume-rejected-callees"] {
+        let output = nc(&["compile", "input.c", "--function", "f", flag], 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains(flag));
+    }
+}
+
+#[test]
+fn thumb_compile_rejects_machine_invariants_in_source() {
+    if !lean_ready("thumb_compile_rejects_machine_invariants_in_source") {
         return;
     }
-    let dir = Temp::new("thumb-assume-rejected");
-    let source = dir.path("caller.c");
+    let dir = Temp::new("thumb-loop-inv");
+    let source = dir.path("inv.c");
     std::fs::write(
         &source,
-        r#"
-        __attribute__((noinline)) int bad(int *p, int n) {
-            int s = 0;
-            for (int i = 0; i < n; i++) s += p[i * i];
-            return s;
-        }
-        __attribute__((noinline)) int uses_bad(int *p) { return bad(p, 4) + 1; }
-        int outer(int *p) { return uses_bad(p) + 2; }
-    "#,
+        r#"__attribute__((annotate("nocompiler.inv 2 r3 <= n decreases r3")))
+        int f(int n) { return n; }"#,
     )
     .unwrap();
-    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    nc(
+    let output = nc(
         &[
             "compile",
             &source,
             "--target",
             "thumb",
-            "--cpu",
-            "cortex-m33",
-            "--opt-level",
-            "s",
             "--function",
-            "outer",
-            "--function",
-            "uses_bad",
-            "--function",
-            "bad",
-            "--assume-rejected-callees",
-            "--prove",
-            "--lean-dir",
-            lean.to_str().unwrap(),
+            "f",
             "-o",
             &dir.path("out"),
         ],
-        1,
+        3,
     );
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        message.contains("nocompiler.inv") && message.contains("#: inv"),
+        "{message}"
+    );
+}
+
+#[test]
+fn thumb_compile_resolves_weak_callee_from_linked_image() {
+    if !lean_ready("thumb_compile_resolves_weak_callee_from_linked_image") {
+        return;
+    }
+    let dir = Temp::new("thumb-weak");
+    let source = dir.path("local.c");
+    let strong = dir.path("strong.c");
+    let object = dir.path("strong.o");
+    let contracts = dir.path("external.s");
+    std::fs::write(
+        &source,
+        r#"
+        __attribute__((weak,noinline)) int hook(int x) { return x+1; }
+        int caller(int x) { return hook(x)+3; }
+    "#,
+    )
+    .unwrap();
+    std::fs::write(&strong, "int hook(int x) { return x+2; }").unwrap();
+    std::fs::write(
+        &contracts,
+        "#: extern fn hook [x] in r0: int(x) out r0: int stack 0\n",
+    )
+    .unwrap();
+    assert!(
+        Command::new("clang")
+            .args([
+                "--target=thumbv8m.main-none-eabi",
+                "-O2",
+                "-c",
+                &strong,
+                "-o",
+                &object
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let out = dir.path("out");
+    let mut args = vec![
+        "compile",
+        &source,
+        "--target",
+        "thumb",
+        "--cpu",
+        "cortex-m33",
+        "--function",
+        "caller",
+        "-o",
+        &out,
+        "--lean-dir",
+        lean.to_str().unwrap(),
+    ];
+    let output = nc(&args, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hook: checked"));
+    args.extend(["--link", &object]);
+    let output = nc(&args, 1);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("callee hook has no Thumb contract"));
+    args.extend([
+        "--extern-contracts",
+        &contracts,
+        "--prove",
+        "--allow-assumptions",
+    ]);
+    nc(&args, 0);
     let report: Value =
         serde_json::from_slice(&std::fs::read(dir.path("out/current/report.json")).unwrap())
             .unwrap();
-    assert_eq!(report["functions"]["bad"]["status"], "rejected");
-    for name in ["outer", "uses_bad"] {
-        let item = &report["functions"][name];
-        assert_eq!(item["status"], "proved_assuming");
-        assert_eq!(item["assumed_rejected_callees"], serde_json::json!(["bad"]));
-    }
+    assert_eq!(report["functions"]["caller"]["status"], "proved_assuming");
+    assert_eq!(
+        report["functions"]["caller"]["assumed_contracts"],
+        serde_json::json!(["hook"])
+    );
+    args.extend(["--function", "hook"]);
+    let output = nc(&args, 3);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--extern-contracts"));
 }

@@ -292,7 +292,6 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
             ("cpu", "--cpu"),
             ("cmse", "--cmse"),
             ("device_regions", "--device-regions"),
-            ("assume_rejected_callees", "--assume-rejected-callees"),
         ] {
             if given(id) {
                 return Err(usage(format!("{flag} applies to --target thumb only")));
