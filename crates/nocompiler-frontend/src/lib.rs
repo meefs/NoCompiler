@@ -33,6 +33,7 @@ mod scope;
 mod source_annotations;
 mod target;
 mod thumb_arch;
+mod thumb_data;
 
 use crate::target::Target;
 
@@ -161,7 +162,8 @@ fn metadata(dir: &Path) -> Result<(TextMap, BTreeMap<String, contracts::Layout>)
 }
 type Unsupported = BTreeMap<String, (abi::Unsupported, String)>;
 
-/// `#: extern fn NAME ... stack N` lines, by name, with the stack budget.
+/// `#: extern fn NAME ... stack N` lines (or `#: partial extern fn`, a callee that may run
+/// forever, e.g. one that never returns: `where false` on exit), by name, with the stack budget.
 fn extern_contracts(text: &str) -> Result<BTreeMap<String, (String, i128)>> {
     let mut contracts = BTreeMap::new();
     for line in text
@@ -171,6 +173,7 @@ fn extern_contracts(text: &str) -> Result<BTreeMap<String, (String, i128)>> {
     {
         let rest = line
             .strip_prefix("#: extern fn ")
+            .or_else(|| line.strip_prefix("#: partial extern fn "))
             .ok_or_else(|| format!("expected `#: extern fn`: {line}"))?;
         let name = rest
             .split_whitespace()
@@ -494,6 +497,71 @@ impl Args {
 
 type Annotations = BTreeMap<String, BTreeMap<usize, String>>;
 
+/// Thumb functions that may run forever get `partial` (Lean `MeetsFP`: every step is safe,
+/// termination is not claimed): those the compiler marks `noreturn` (which also get
+/// `ensures false`: no run returns), those with a loop the compiler found no measure for,
+/// and callers of `partial` functions (a total function cannot call a `partial` one).
+fn thumb_partial(
+    signatures: &TextMap,
+    annotations: &Annotations,
+    noreturn: &BTreeSet<String>,
+    external: &BTreeMap<String, String>,
+    calls: impl Fn(&str) -> Vec<String>,
+) -> TextMap {
+    let measureless = |name: &str| {
+        annotations.get(name).is_some_and(|points| {
+            points
+                .values()
+                .any(|line| line.trim_start().starts_with("#: inv") && !line.contains("decreases"))
+        })
+    };
+    let external_partial = |name: &str| {
+        external.get(name).is_some_and(|text| {
+            text.lines().any(|line| {
+                let words: Vec<_> = line.split_whitespace().collect();
+                words.first() == Some(&"#:")
+                    && words.iter().position(|w| *w == "fn").is_some_and(|at| {
+                        words[1..at].contains(&"partial") && words.get(at + 1) == Some(&name)
+                    })
+            })
+        })
+    };
+    let mut partial: BTreeSet<&str> = signatures
+        .keys()
+        .map(String::as_str)
+        .filter(|name| noreturn.contains(*name) || measureless(name))
+        .collect();
+    loop {
+        let more: Vec<&str> = signatures
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !partial.contains(name))
+            .filter(|name| {
+                calls(name)
+                    .iter()
+                    .any(|callee| partial.contains(callee.as_str()) || external_partial(callee))
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        partial.extend(more);
+    }
+    signatures
+        .iter()
+        .map(|(name, sig)| {
+            let mut sig = sig.clone();
+            if partial.contains(name.as_str()) {
+                sig.push_str(" partial");
+                if noreturn.contains(name) {
+                    sig.push_str(" ensures false");
+                }
+            }
+            (name.clone(), sig)
+        })
+        .collect()
+}
+
 /// Contracts and loop annotations generated under one set of type invariants.
 struct Generated {
     signatures: TextMap,
@@ -780,7 +848,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                         targets.insert(name.clone(), name.clone());
                         let mut layout = layout.clone();
                         // A pointer to a complete struct names an object of that type.
-                        if let Some(params) = struct_parameters.get(name) {
+                        if let Some(params) = struct_parameters
+                            .get(name)
+                            .map(|p| source_parameters(&image.llvm_hints, name, p))
+                        {
                             for (index, arg) in layout.args.iter_mut().enumerate() {
                                 if *arg == abi::Arg::Int(signed_word)
                                     && let Some(Some(word @ abi::Arg::Int(_))) = params.get(index)
@@ -853,7 +924,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     }
                 }
                 let report = json!({
-                    "frontend":"clang", "target":target.clang_target(), "clang_version":image.version,
+                    "frontend":"clang", "target":image.target_triple, "clang_version":image.version,
                     "source":clang.source, "llvm_ir_file":"clang.ll", "llvm_hints":true,
                 });
                 (
@@ -983,7 +1054,18 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 {
                     continue;
                 }
-                let reason = if !global.contains(callee) {
+                let parse_error = (target == Target::Thumb)
+                    .then(|| {
+                        let single = BTreeSet::from([callee.to_owned()]);
+                        let (snippet, _) = select(&image.assembly, &single, target);
+                        nocompiler_typed::thumb::parse::parse(&snippet).err()
+                    })
+                    .flatten();
+                let reason = if let Some(error) = parse_error {
+                    // As for the selection: a callee outside the Thumb parser's profile is not
+                    // checked, so its callers are rejected [call-sig] rather than the whole run.
+                    Some(format!("outside the Thumb-2 profile: {}", error.msg))
+                } else if !global.contains(callee) {
                     Some("internal linkage: LLVM may specialize its calling convention".to_owned())
                 } else if !image.symbols.contains_key(callee) {
                     Some("not in the linked image".to_owned())
@@ -1012,8 +1094,11 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             for callee in next {
                 let mut layout = image.llvm_hints.entry_layouts[&callee].clone();
                 // Unsigned word parameters by their C type, as for the selection.
-                if let Some(params) = struct_parameters.get(&callee) {
-                    for (arg, param) in layout.args.iter_mut().zip(params) {
+                if let Some(params) = struct_parameters
+                    .get(&callee)
+                    .map(|p| source_parameters(&image.llvm_hints, &callee, p))
+                {
+                    for (arg, param) in layout.args.iter_mut().zip(params.iter()) {
                         if *arg == abi::Arg::Int(signed_word)
                             && let Some(word @ abi::Arg::Int(_)) = param
                         {
@@ -1184,6 +1269,18 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     target,
                 )
             };
+            // Thumb: the static data the function and its callees address (`thumb_data`).
+            let data = image
+                .data
+                .get(name)
+                .map(thumb_data::borrow_clause)
+                .unwrap_or_default();
+            let build_contract = |llvm| {
+                build_contract(llvm).map(|mut contract: contracts::Contract| {
+                    contract.text.push_str(&data);
+                    contract
+                })
+            };
             let mut contract = build_contract((llvm_range, llvm_result))?;
             if (llvm_range.is_some() || llvm_result.is_some()) && selected.contains(name) {
                 let mut baseline = build_contract((None, None))?;
@@ -1289,6 +1386,25 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     };
     let assemble = |signatures: &TextMap,
                     annotations: &BTreeMap<String, BTreeMap<usize, String>>| {
+        let marked;
+        let signatures = if target == Target::Thumb {
+            marked = thumb_partial(
+                signatures,
+                annotations,
+                &image.noreturn,
+                &external,
+                |name| {
+                    funcs
+                        .calls_of(name)
+                        .into_iter()
+                        .map(|(callee, _)| callee.to_owned())
+                        .collect()
+                },
+            );
+            &marked
+        } else {
+            signatures
+        };
         let mut text = render_contracts(true, signatures);
         let points: BTreeMap<_, _> = annotations
             .values()
@@ -1749,8 +1865,38 @@ fn check_function_names(args: &Args) -> Result<()> {
     }
     Ok(())
 }
+/// The C parameter types of `name` by LLVM parameter index: a hidden `sret` result pointer
+/// comes first and has no C parameter.
+fn source_parameters(
+    hints: &llvm::Hints,
+    name: &str,
+    params: &[Option<abi::Arg>],
+) -> Vec<Option<abi::Arg>> {
+    let hidden = usize::from(hints.hidden_result.contains(name));
+    std::iter::repeat_n(None, hidden)
+        .chain(params.iter().cloned())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extern_contracts_accept_partial_callees() {
+        let contracts = super::extern_contracts(
+            "// a comment\n\
+             #: extern fn HAL_GetTick [] out r0: int stack 16\n\
+             #: partial extern fn Error_Handler [] out r0: int where false stack 0\n",
+        )
+        .unwrap();
+        assert_eq!(contracts["HAL_GetTick"].1, 16);
+        assert!(
+            contracts["Error_Handler"]
+                .0
+                .starts_with("#: partial extern fn")
+        );
+        assert!(super::extern_contracts("#: unsafe fn f [] stack 0\n").is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn checker_retry_cannot_read_the_previous_ledger() {

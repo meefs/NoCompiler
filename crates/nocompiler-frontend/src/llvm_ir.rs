@@ -101,6 +101,8 @@ llvm_api! {
     icmp_predicate: LLVMGetICmpPredicate(Ref) -> c_uint,
     data_layout: LLVMGetModuleDataLayout(Ref) -> Ref,
     abi_size: LLVMABISizeOfType(Ref, Ref) -> u64,
+    type_attribute_value: LLVMGetTypeAttributeValue(Ref) -> Ref,
+    array_length: LLVMGetArrayLength(Ref) -> c_uint,
     gep_source: LLVMGetGEPSourceElementType(Ref) -> Ref,
     element_type: LLVMGetElementType(Ref) -> Ref,
     struct_element: LLVMStructGetTypeAtIndex(Ref, c_uint) -> Ref,
@@ -138,6 +140,9 @@ pub enum Type {
     NarrowInteger,
     Void,
     Pointer,
+    /// An array of 1 to 4 machine words: a small struct clang passes by value in
+    /// consecutive registers (AAPCS32 coerces such a struct to `[N x i32]`).
+    Words(u8),
     Other,
 }
 
@@ -278,6 +283,9 @@ pub struct Function {
     pub parameters: Vec<Parameter>,
     pub result: Type,
     pub direct_register_abi: bool,
+    /// The first parameter is the hidden `sret` pointer to the caller's result object
+    /// (Thumb only): its region is the result's size, writable.
+    pub hidden_result: bool,
     pub blocks: Vec<Block>,
     pub memory_accesses: Vec<MemoryAccess>,
     pub value_names: BTreeMap<Id, String>,
@@ -293,6 +301,16 @@ impl Api {
                 0 => Type::Void,
                 8 if (self.int_width)(ty) < word_bits => Type::NarrowInteger,
                 12 if (self.address_space)(ty) == 0 => Type::Pointer,
+                11 if {
+                    let element = (self.element_type)(ty);
+                    (self.type_kind)(element) == 8 && (self.int_width)(element) == word_bits
+                } =>
+                {
+                    match u8::try_from((self.array_length)(ty)) {
+                        Ok(n @ 1..=4) => Type::Words(n),
+                        _ => Type::Other,
+                    }
+                }
                 _ => Type::Other,
             }
         }
@@ -603,6 +621,7 @@ pub fn capture(
         "signext",
     ]
     .map(|name| unsafe { (api.attribute_kind)(name.as_ptr().cast(), name.len()) });
+    let sret = abi_attributes[2];
     let module = Module::parse(&api, ir)?;
     // We own all handles until Module drops.
     unsafe {
@@ -615,13 +634,21 @@ pub fn capture(
             let mut block = (api.first_block)(current);
             let ty = (api.function_type)(current);
             let count = (api.count_params)(current);
+            // Thumb passes word arguments after r3 on the stack (the entry contract names
+            // them); the other targets take only register arguments.
             if block.is_null()
-                || count > max_params
+                || (count > max_params && target != crate::target::Target::Thumb)
                 || (api.call_conv)(current) != 0
                 || (api.is_var_arg)(ty) != 0
             {
                 continue;
             }
+            // AAPCS32 passes the address of a returned struct in r0; other ABIs differ
+            // (AArch64 uses x8), so only Thumb reads it as an ordinary first argument.
+            let hidden_result = target == crate::target::Target::Thumb
+                && count > 0
+                && sret != 0
+                && !(api.attribute)(current, 1, sret).is_null();
             let parameters = (0..count)
                 .map(|i| {
                     let parameter = (api.param)(current, i);
@@ -637,7 +664,15 @@ pub fn capture(
                         let attribute = attr(kind);
                         (!attribute.is_null()).then(|| (api.attribute_value)(attribute))
                     };
-                    let region = if ty == Type::Pointer && attr(readnone).is_null() {
+                    let region = if hidden_result && i == 0 && ty == Type::Pointer {
+                        let result = (api.type_attribute_value)(attr(sret));
+                        Some(PointerRegion {
+                            bytes: (api.abi_size)(layout, result),
+                            alignment: value(align).unwrap_or(1),
+                            read_only: false,
+                        })
+                        .filter(|region| region.bytes > 0)
+                    } else if ty == Type::Pointer && attr(readnone).is_null() {
                         value(dereferenceable)
                             .filter(|&bytes| bytes > 0)
                             .map(|bytes| PointerRegion {
@@ -737,9 +772,12 @@ pub fn capture(
                     result,
                     direct_register_abi: (0..=count).all(|index| {
                         abi_attributes.iter().all(|&kind| {
-                            kind == 0 || (api.attribute)(current, index, kind).is_null()
+                            kind == 0
+                                || (hidden_result && index == 1 && kind == sret)
+                                || (api.attribute)(current, index, kind).is_null()
                         })
                     }),
+                    hidden_result,
                     blocks,
                     memory_accesses,
                     value_names,

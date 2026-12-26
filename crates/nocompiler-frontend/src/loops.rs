@@ -1396,6 +1396,37 @@ pub fn annotate_with(
                     },
                 );
                 state.regs.extend(regs);
+            } else if label && isa.target == Target::Thumb {
+                // No measure found: an invariant without `decreases`. The checker accepts it
+                // only in a `partial` function (one that may run forever, such as a polling
+                // loop or `while (1);`), which the compiler marks as such.
+                let written = &writes[&node];
+                let mut regs = Registers::new();
+                let mut params = Vec::new();
+                for (&r, expr) in &entry_before_filter.regs {
+                    if !isa.is_arch_reg(r)
+                        || r == isa.sp_reg
+                        || expr.vars().any(|v| context.hidden(v))
+                    {
+                        continue;
+                    }
+                    if !written.contains(&r) {
+                        regs.insert(r, expr.clone());
+                    } else {
+                        let v = context.names.fresh(&format!("v{}_{}", node, r.0));
+                        params.push(context.names.name(v).to_owned());
+                        regs.insert(r, Lin::var(v));
+                    }
+                }
+                annotations.insert(
+                    point.line,
+                    format!(
+                        "\t#: inv [{}] {}\n",
+                        params.join(", "),
+                        registers(&regs, context.names, isa)
+                    ),
+                );
+                state.regs.extend(regs);
             }
         }
         let opaque = point

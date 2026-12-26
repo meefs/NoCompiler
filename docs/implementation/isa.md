@@ -127,19 +127,45 @@ Part of base Armv8.0 AdvSIMD; no extra assembler flag.
 
 Results are stated over `Armv7em.Step prof c P`: fetch a 16- or 32-bit instruction from the code image,
 decode, check permissions, execute. `prof` is `Profile.base` (ARMv7-M) or `Profile.withDsp` (ARMv7E-M).
-Cortex-M4 and Cortex-M7 share the model.
+Cortex-M4 and Cortex-M7 share the model. So does Cortex-M33 (ARMv8-M Mainline with the DSP
+extension): every encoding the decoder accepts means the same in ARMv8-M Mainline, and the
+encodings ARMv8-M adds (security-state changes `sg`/`bxns`/`blxns`, `tt`, acquire/release loads and
+stores, the stack-limit registers) decode to no step. `nocompiler compile --cpu cortex-m33` builds
+for it.
 
-The model is compared with `qemu-arm` on random programs (both CPUs):
+The model is compared with `qemu-arm` on random programs (all three CPUs):
 
 - compared state: registers, the stack area, a scratch buffer, and the N, Z, C, V, Q flags;
 - covered: 16- and 32-bit encodings, IT blocks, shifts, multiplies and divides, bit-field, saturate, extend,
-  the modelled DSP instructions, and every load/store addressing mode.
+  the modelled DSP instructions, every load/store addressing mode, and the SY barriers.
 
 That test and an independent audit ([thumb2-isa.md](../audit/thumb2-isa.md)) found model bugs; each was
 fixed with a regression theorem. One consequence: a write to SP of a value with bits [1:0] set has no step,
 and the typed checker accepts an SP write only of a value it proves a multiple of 4.
 
-### 3.2 Not in the model (no step)
+### 3.2 Barriers
+
+`dmb sy`, `dsb sy` and `isb sy` decode to `Instr.barrier` and step like `nop`: the pc advances by 4
+and nothing else changes. That is exact for the machine the theorems are about, which has one core,
+memory that every load reads as the last store left it, and a fixed code image. In that machine a
+barrier cannot change a result:
+
+- DMB and DSB order this core's memory accesses as other observers see them (other cores, DMA, a
+  device behind a write buffer). The model has no other observer, and its loads and stores already
+  complete in program order.
+- DSB also waits for cache, branch-predictor and TLB maintenance and for an MPU or SCB write to take
+  effect. The model has no caches, no MPU and no system-register writes (`msr` has no step).
+- ISB flushes the pipeline so that later instructions are fetched again. Fetch reads the fixed code
+  image, which no store changes.
+
+So a barrier adds nothing to a memory-safety proof and takes nothing away. A function whose
+correctness depends on the ordering a barrier gives (a doorbell write after a buffer fill, code
+after an MPU change) gets no guarantee about that ordering. Its accesses are checked as usual.
+Other barrier options (`dmb ish`, …), `wfi`/`wfe`/`sev`, `cpsid`/`cpsie` and `mrs`/`msr` still
+have no step. The relational checker treats a barrier as unsupported, so an equivalence proof
+never relates code with a barrier to code without one.
+
+### 3.3 Not in the model (no step)
 
 - RRX, TEQ, SBC with an immediate;
 - DSP instructions beyond the modelled ones (APSR.GE is not modelled);
@@ -153,7 +179,7 @@ What this means for the theorems:
 - A **relational** theorem is a partial equivalence. It says nothing about an input on which either side
   reaches one, while the processor would continue.
 
-### 3.3 32-bit values in the 64-bit relational checker
+### 3.4 32-bit values in the 64-bit relational checker
 
 The relational checker works on 64-bit words. The ARMv7E-M instance:
 
@@ -166,7 +192,7 @@ address 0. Small test pairs check that accepted pairs are equal exactly modulo `
 comparison, extension, shifts, addresses wrapping to 0), and that pairs only a 64-bit reading would accept are
 rejected.
 
-### 3.4 What equivalence means: ABI-level function equivalence
+### 3.5 What equivalence means: ABI-level function equivalence
 
 Two functions called under AAPCS32 are entered in the same state and observed when each returns to the caller.
 
@@ -189,7 +215,7 @@ This is the right notion for replacing a compiled function behind its symbol. It
 Also, nothing yet forbids a pointer argument into the dead stack zone. No AAPCS-conforming caller passes one,
 but the checker does not enforce it.
 
-### 3.5 Capabilities in the Lean checker
+### 3.6 Capabilities in the Lean checker
 
 Signatures mean the same as elsewhere, at `w = 32, k = 4`: an `int` field is an aligned 4-byte word equal to
 its value modulo `2^32`; a `u8` field is a byte.
@@ -199,10 +225,52 @@ The Lean Thumb checker:
 - tracks known fields of the signature's borrows: loads read them, stores at constant offsets update or drop
   them, joins and the exit must entail them;
 - accepts guarded borrows in the function's own signature, usable only where the guard is entailed;
-- rejects `take`, `give`, tokens, heap capabilities, `partial` signatures, and callee signatures with fields
-  or guards.
+- rejects `take`, `give`, tokens, heap capabilities, and callee signatures with fields or guards.
+
+Stacked arguments: `in sp: int(e)` binds the entry `sp`; `Fn.inKept` adds `sp₀ ≡ e (mod 2^32)` to the base
+facts, and a field address may differ from its borrow's base by a constant only after replacing `sp₀` by
+`e` (`Fn.spAlias`), the offset then being checked under the facts (`fieldAddr?`). An `i32` field is an entry
+field fact like an `int` one (its value modulo `2^32`). Field facts are not kept across a call.
+
+A callee's borrow at a `bl` is covered by a borrow of the caller (`Fn.callerCovers`) or lies in the caller's
+own frame, between the current `sp` and the entry `sp` (`Fn.frameCovers`): an `sret` result object or another
+local whose address the caller passes. `applyCall_parts` proves the callee's entry condition from this: the
+lent bytes are in the caller's stack region, so they are writable to the caller, and they are at or above the
+current `sp`, so they are apart from the callee's stack below it. A stack slot survives the call only if it is
+at or above `sp` and apart from every writable loan not covered by a caller borrow (`Fn.slotKept`); the
+callee's frame condition then keeps its bytes.
 
 Features the Rust Thumb checker accepts beyond these give `checked` verdicts, not `proved` ones.
+
+### 3.7 Functions that may run forever (`partial`, `ensures false`)
+
+A `partial` Thumb signature means `MeetsFP` (`Typed/Sem.lean`): from every entry that meets the
+precondition, every finite prefix of every run is safe (each step stays in the code domain and is allowed by
+the signature's permissions), and a run that returns meets the postcondition and the memory frame. Nothing
+is claimed about termination. `Fn.check_soundP` proves it (`Fn.check_soundFP` for a leaf; `compile` states a `partial` function's theorem this way, under `Fn.CalleesOkA` when a callee is an assumed `partial extern fn`); `Fn.check_soundA` gives `MeetsFA` (`MeetsF` for a
+total signature, `MeetsFP` for a `partial` one), and `Lib.Ok`/`Prog.check_sound` carry `MeetsFA` per
+function.
+
+- Loops of a `partial` function need no measure: `Fn.edgeOk` checks only the subtyping into the target point
+  (its `inv`), and the driver is `Core.ReachP.points` (one checked step from each point, then every prefix
+  reaches a point or the exit) instead of the ranked `Core.Reach.points`. A total function's edges still
+  decrease the rank, so `Fn.check_soundIn` (total, `MeetsF`) holds as before; it takes
+  `f.sig.isPartial = false` (by `rfl` for a concrete function).
+- A total function may not call a `partial` one (`Fn.structOk`: `!callee.isPartial || f.sig.isPartial`);
+  a `partial` caller may call either. At a call the callee's `MeetsFP` run is lifted into the caller
+  (`CallTarget.liftPrefix`); where it returns, the caller resumes at its next point.
+- `ensures false` (`Sig.noReturn`): no state meets the exit condition, so a run that calls such a callee
+  never comes back to the caller. `Fn.callNext` then requires no edge to the next point, only that the return
+  address lies in the caller (`k + 1 < f.size`), which keeps it outside the callee's domain (the callee's
+  `Entry` needs `retOutside`). The callee's precondition is still checked at the call (borrows, registers,
+  stack), as for any call. A `bl` that ends a function (the return address would be the next function) is
+  rejected, so `compile` builds Thumb with `-trap-unreachable`: a `udf` follows such a call, an untyped point.
+- A function claimed `ensures false` that can return is rejected: its return must entail `false`.
+
+This is partial correctness for the function itself, and a safety property of every step: an
+`Error_Handler` that spins in `while (1);` or waits for a reset after writing `SCB->AIRCR`, and a polling loop
+such as `while (!(STATUS & READY));`, are `partial`, and so is every function that calls one. Total
+correctness (`MeetsF`) of their callers is then not claimed.
 
 ## 4. Adding an ISA
 

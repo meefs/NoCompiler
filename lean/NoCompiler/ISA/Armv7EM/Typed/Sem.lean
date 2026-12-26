@@ -94,4 +94,20 @@ theorem MeetsF.meets {prof c D entry T σ} (h : MeetsF prof c D entry T σ) :
 theorem MeetsF.partial {prof c D entry T σ} (h : MeetsF prof c D entry T σ) :
     MeetsFP prof c D entry T σ := VerifiedImgF.partial h
 
+theorem MeetsF.toA {prof c D entry T σ} (h : MeetsF prof c D entry T σ) :
+    MeetsFA prof c D entry T σ := by
+  unfold MeetsFA; split
+  · exact h.partial
+  · exact h
+
+theorem MeetsFA.total {prof c D entry T σ} (h : MeetsFA prof c D entry T σ)
+    (hp : σ.isPartial = false) : MeetsF prof c D entry T σ := by
+  unfold MeetsFA at h; simpa only [hp, Bool.false_eq_true, ↓reduceIte] using h
+
+theorem MeetsFA.partial {prof c D entry T σ} (h : MeetsFA prof c D entry T σ) :
+    MeetsFP prof c D entry T σ := by
+  unfold MeetsFA at h; split at h
+  · exact h
+  · exact h.partial
+
 end NoCompiler.ISA.Armv7EM.Typed

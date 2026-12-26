@@ -107,6 +107,14 @@ inductive RevKind
   | rev | rev16 | revsh | rbit
   deriving DecidableEq, Repr
 
+/-- Memory barriers DMB, DSB, ISB (option SY only). The model is one core with a sequentially
+    consistent memory and a fixed code image, no caches, write buffers, MPU or other bus master:
+    a barrier orders nothing the model can observe, so it executes as a no-op (A7.7.33, A7.7.34,
+    A7.7.37; the argument is in docs/implementation/isa.md, §3.2). -/
+inductive Barrier
+  | dmb | dsb | isb
+  deriving DecidableEq, Repr
+
 /-- Decoded ARMv7E-M Thumb-2 instruction. `width` is 2 (16-bit) or 4 (32-bit). -/
 inductive Instr
   -- Moves and constants
@@ -181,6 +189,8 @@ inductive Instr
   | blx (rm : Reg4)
   | it (firstCond : Cond) (mask : BitVec 4)
   | nop (width : Nat)
+  /-- DMB SY / DSB SY / ISB SY (32-bit): no architectural effect in this model (`Barrier`). -/
+  | barrier (kind : Barrier)
   -- Explicit ARMv7E-M DSP extension instructions (feature = .dsp)
   | smlaxy (rd rn rm ra : Reg4) (nTop mTop : Bool)
   | smlalxy (rdLo rdHi rn rm : Reg4) (nTop mTop : Bool)
@@ -220,7 +230,7 @@ def Instr.width : Instr → Nat
   | .movt .. | .mvnImm .. | .rsbReg .. | .cmnImm .. | .tstImm .. | .logImm ..
   | .bfx .. | .bfc .. | .bfi .. | .sat .. | .clz .. | .mla .. | .mls ..
   | .umull .. | .smull .. | .umlal .. | .smlal .. | .div ..
-  | .ldrd .. | .strd .. | .bl _
+  | .ldrd .. | .strd .. | .bl _ | .barrier _
   | .smlaxy .. | .smlalxy .. | .smlald .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 ..
   | .extendAdd .. | .extend16 .. | .pkh .. => 4
 
@@ -773,8 +783,12 @@ private def decodeBranchesMisc (w : Nat) : Option Instr :=
       some (.bCond cond (sextNat raw 21) 4)
     else
       -- Miscellaneous control instructions (MSR, MRS, DSB, DMB, ISB, NOP.W): all refused
-      -- except NOP.W, whose encoding is fixed (`f3af 8000`).
+      -- except NOP.W (`f3af 8000`) and the SY barriers (`f3bf 8f4f/8f5f/8f6f`).
       if w == 0xf3af8000 then some (.nop 4)
+      -- DSB SY / DMB SY / ISB SY (A7.7.34, A7.7.33, A7.7.37); other options stay refused.
+      else if w == 0xf3bf8f4f then some (.barrier .dsb)
+      else if w == 0xf3bf8f5f then some (.barrier .dmb)
+      else if w == 0xf3bf8f6f then some (.barrier .isb)
       else if bits w 26 20 == 0b0111010 then some (.sysUnsupported "hint32" 4)
       else if bits w 26 20 == 0b0111011 then some (.sysUnsupported "misc_ctrl" 4)
       else if bits w 26 20 == 0b0111000 || bits w 26 20 == 0b0111001 then

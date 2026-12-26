@@ -505,10 +505,10 @@ theorem constOf_eval {e : IExpr} {c : Int} (h : NoCompiler.ISA.Armv7EM.Typed.Fn.
     simp [Lin.eval, ht, Lin.evalT]
   · cases h
 
-theorem fieldAddr?_spec {f : Fn} {ea : IExpr} {i : Nat} {c : Int}
-    (h : f.fieldAddr? ea = some (i, c)) :
+theorem fieldAddr?_spec {f : Fn} {H : List Constr} {ea : IExpr} {i : Nat} {c : Int}
+    (h : f.fieldAddr? H ea = some (i, c)) :
     ∃ b bc, f.sig.borrow[i]? = some b ∧ b.cap.kind = .bytes bc ∧ b.cap.guard = .tt ∧
-      ∀ ι, ea.eval ι = bc.base.eval ι + c := by
+      ∀ ι, (∀ p ∈ H, p.holds ι) → ea.eval ι = bc.base.eval ι + c := by
   unfold NoCompiler.ISA.Armv7EM.Typed.Fn.fieldAddr? at h
   obtain ⟨⟨b, j⟩, hm, hf⟩ := List.exists_of_findSome?_eq_some h
   have hbj : f.sig.borrow[j]? = some b := List.mem_zipIdx_iff_getElem?.1 hm
@@ -523,12 +523,28 @@ theorem fieldAddr?_spec {f : Fn} {ea : IExpr} {i : Nat} {c : Int}
       split at hf
       · rename_i ht
         cases hf
-        refine ⟨b, bc, hbj, hk, by simpa using hg, fun ι => ?_⟩
+        refine ⟨b, bc, hbj, hk, by simpa using hg, fun ι _ => ?_⟩
         have := constOf_eval (e := ea.sub bc.base) (c := (ea.sub bc.base).toLin.c)
           (by unfold NoCompiler.ISA.Armv7EM.Typed.Fn.constOf; simp [ht]) ι
         simp only [IExpr.eval_sub] at this
         omega
-      · cases hf
+      · -- through the `in sp` alias: the offset is checked under `H`
+        cases hal : f.spAlias with
+        | none => rw [hal] at hf; cases hf
+        | some xe =>
+          obtain ⟨x, e⟩ := xe
+          rw [hal] at hf
+          simp only [Option.bind_some] at hf
+          split at hf
+          · rename_i hc
+            cases hf
+            simp only [Bool.and_eq_true] at hc
+            refine ⟨b, bc, hbj, hk, by simpa using hg, fun ι hH => ?_⟩
+            have := ent_sound hc.2 ι hH
+            simp only [Constr.holds, Constr.eval, IExpr.eval_sub, IExpr.eval_lit,
+              decide_eq_true_eq] at this
+            omega
+          · cases hf
     · cases hf
 
 /-- A checked store into a writable borrow keeps the field facts `fieldsAfterStore` lists. -/
@@ -543,7 +559,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
   intro g hg
   unfold NoCompiler.ISA.Armv7EM.Typed.Fn.fieldsAfterStore at hg
   dsimp only at hg
-  cases hfa : f.fieldAddr? ea with
+  cases hfa : f.fieldAddr? (f.hypsOf S) ea with
   | none => rw [hfa] at hg; cases hg
   | some ic =>
   obtain ⟨i, c⟩ := ic
@@ -566,7 +582,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
     Int.ofNat_eq_natCast] at hlo' hhi'
   have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hb
   obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk hgd
-  have he' := hea ι
+  have he' := hea ι hH
   have hatn : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
   -- written bytes, by numbers
   have hwb : ∀ j < width, ((a + BitVec.ofNat 32 j).toNat : Int) = bc.base.eval ι + c + j := by
@@ -781,14 +797,14 @@ theorem storeUpdate_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
 
 /-! ## Callee environment & `applyCall_sound` -/
 
-/-- Every callee of `f` has a verified `MeetsF` proof on a disjoint sub-domain inside `D`,
-    together with a resolution witness `resolved`. -/
+/-- Every callee of `f` has a verified `MeetsFA` proof (total, or `partial`) on a disjoint
+    sub-domain inside `D`, together with a resolution witness `resolved`. -/
 def Fn.CalleesWith (prof : Profile) (c : Code) (D : Dom32) (T : TokEnv32)
     (resolved : Addr32 → NoCompiler.Typed.Sig → Dom32 → Prop) (f : Fn) : Prop :=
   ∀ p ∈ f.callees, ∃ Dg : Dom32,
     Dg.sub D ∧
     (∀ a, Machine.Dom.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a) ∧
-    MeetsF prof c Dg p.1 T p.2 ∧
+    MeetsFA prof c Dg p.1 T p.2 ∧
     resolved p.1 p.2 Dg
 
 /-- Every callee of `f` has a verified `MeetsF` proof on a disjoint sub-domain inside `D`. -/
@@ -798,20 +814,36 @@ def Fn.CalleesOk (prof : Profile) (c : Code) (D : Dom32) (T : TokEnv32) (f : Fn)
     (∀ a, Machine.Dom.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a) ∧
     MeetsF prof c Dg p.1 T p.2
 
+/-- Every callee of `f` has a verified `MeetsFA` proof on a disjoint sub-domain inside `D`. -/
+def Fn.CalleesOkA (prof : Profile) (c : Code) (D : Dom32) (T : TokEnv32) (f : Fn) : Prop :=
+  ∀ p ∈ f.callees, ∃ Dg : Dom32,
+    Dg.sub D ∧
+    (∀ a, Machine.Dom.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a) ∧
+    MeetsFA prof c Dg p.1 T p.2
+
+theorem Fn.CalleesOkA.withTrivial {prof : Profile} {c : Code} {D : Dom32} {T : TokEnv32} {f : Fn}
+    (h : f.CalleesOkA prof c D T) : f.CalleesWith prof c D T (fun _ _ _ => True) :=
+  fun p hp => let ⟨Dg, h1, h2, h3⟩ := h p hp; ⟨Dg, h1, h2, h3, trivial⟩
+
+theorem Fn.CalleesOk.toA {prof : Profile} {c : Code} {D : Dom32} {T : TokEnv32} {f : Fn}
+    (h : f.CalleesOk prof c D T) : f.CalleesOkA prof c D T :=
+  fun p hp => let ⟨Dg, h1, h2, h3⟩ := h p hp; ⟨Dg, h1, h2, h3.toA⟩
+
 theorem Fn.CalleesOk.withTrivial {prof : Profile} {c : Code} {D : Dom32} {T : TokEnv32} {f : Fn}
     (h : f.CalleesOk prof c D T) : f.CalleesWith prof c D T (fun _ _ _ => True) :=
-  fun p hp => let ⟨Dg, h1, h2, h3⟩ := h p hp; ⟨Dg, h1, h2, h3, trivial⟩
+  h.toA.withTrivial
 
 /-- Runtime position `(k, ι)` inside `f`. -/
 def At (f : Fn) (E : Env32) (a : Nat × Val) (s : State) : Prop :=
   a.1 < f.size ∧ s.pc = f.pcOf a.1 ∧ ∃ S, f.tyAt a.1 = some S ∧ Holds f E S s a.2
 
 /-- Target postcondition of a single point inside `f`: either exit `D` cleanly meeting `f.sig`
-    and `Frame`, or land at another point of `f` with strictly smaller `Core.Rank`. -/
+    and `Frame`, or land at another point of `f` with strictly smaller `Core.Rank` (no rank
+    for a `partial` function). -/
 def PointPost (f : Fn) (E : Env32) (D : Dom32) (a : Nat × Val) (s' : State) : Prop :=
   (¬ InD D s' ∧ (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).Done (E.ιp, E.F) E.s0 s' ∧
     Frame ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) E.s0.mem s'.mem) ∨
-  ∃ a', At f E a' s' ∧ Core.RankLt (f.rk a') (f.rk a)
+  ∃ a', At f E a' s' ∧ (f.sig.isPartial = true ∨ Core.RankLt (f.rk a') (f.rk a))
 
 theorem spans_meas {f : Fn} (sf : StructFacts f) {ι ι' : Val}
     (h : ∀ x < f.fresh, ι' x = ι x) :
@@ -846,7 +878,8 @@ structure CallTransitionAt (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D :
   step : Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t
   dgSub : Dg.sub D
   dgApart : ∀ x, Machine.Dom.mem [(f.entry, f.byteSize)] x → ¬ Dg.mem x
-  meets : MeetsF prof c Dg tgt E.T sig
+  meets : MeetsFA prof c Dg tgt E.T sig
+  calleeOk : (!sig.isPartial || f.sig.isPartial) = true
   resolvedOk : resolved tgt sig Dg
   entryG : Entry Dg tgt t
   preG : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre sig E.T ιg E.F t
@@ -857,7 +890,7 @@ structure CallTransitionAt (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D :
   resume : ∀ s2,
     (NoCompiler.ISA.Armv7EM.Typed.Sig32.spec sig E.T).Done (ιg, E.F) t s2 →
     Frame ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec sig E.T).perm (ιg, E.F) t) t.mem s2.mem →
-    ∃ a', At f E a' s2 ∧ Core.RankLt (f.rk a') (f.rk a)
+    ∃ a', At f E a' s2 ∧ (f.sig.isPartial = true ∨ Core.RankLt (f.rk a') (f.rk a))
 
 /-- Existential wrapper for a checked `bl`/`blx` step. -/
 def CallTransition (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
@@ -867,9 +900,11 @@ def CallTransition (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
 /-- Turn a checked single-step call transition into summarized `Reach` via `Core.CallTarget`. -/
 theorem CallTransition.toReach {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {resolved : Addr32 → NoCompiler.Typed.Sig → Dom32 → Prop} {a : Nat × Val} {s : State}
-    (h : CallTransition prof c f E D resolved a s) :
+    (h : CallTransition prof c f E D resolved a s) (hf : f.sig.isPartial = false) :
     Reach prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D a) s := by
   obtain ⟨t, tgt, sig, Dg, ιg, tr⟩ := h
+  have hmeets : MeetsF prof c Dg tgt E.T sig := tr.meets.total (by
+    have h := tr.calleeOk; rw [hf] at h; simpa using h)
   let contract : Core.CallContract (thumbTarget prof) := {
     target := tgt
     returnAddr := some (f.pcOf (a.1 + 1))
@@ -899,7 +934,7 @@ theorem CallTransition.toReach {prof : Profile} {c : Code} {f : Fn} {E : Env32} 
       exact eq ▸ ⟨hcontract, rfl⟩)) tr.dgSub ?_ ?_
   · intro u _ hu
     subst u
-    have run := tr.meets (ιg, E.F) t tr.entryG tr.preG tr.protG
+    have run := hmeets (ιg, E.F) t tr.entryG tr.preG tr.protG
     exact Core.Exec.mono (fun _ hv => ⟨hv.1.2.1.trans tr.retPc, hv⟩) run
   · intro u s2 _ hu _ _ ⟨hDone, hFrame⟩
     subst u
@@ -933,11 +968,11 @@ abbrev PointProgress (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32
   PointProgressWith prof c f E D (fun _ _ _ => True) a s
 
 theorem PointProgressWith.toReach {prof c f E D resolved a s}
-    (h : PointProgressWith prof c f E D resolved a s) :
+    (h : PointProgressWith prof c f E D resolved a s) (hf : f.sig.isPartial = false) :
     Reach prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D a) s := by
   cases h with
   | one hd hs hp _ => exact Core.Reach.one hd ⟨_, hs⟩ (fun _ ht => Step.det hs ht ▸ hp)
-  | call tr => exact tr.toReach
+  | call tr => exact tr.toReach hf
 
 /-- Lift a single non-call instruction step landing at `k'` with checked edge `f.edgeOk k k' S'`
     into a local checked transition. -/
@@ -1106,10 +1141,18 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     (hs1_mem : s1.mem = s.mem)
     (hs1_regs : ∀ r : Reg4, r ≠ NoCompiler.ISA.Armv7EM.Reg4.lr → r ≠ NoCompiler.ISA.Armv7EM.Reg4.pc → s1.reg r = s.reg r)
     (happ : f.applyCall S σg nextIt = some S')
-    (hedge : f.edgeOk k (k + 1) S' = true) :
+    (hnext : f.callNext k σg S' = true) :
     CallTransition prof c f E D resolved (k, ι) s := by
   have hH := baseFacts_hold sf he rfl hpre h
-  obtain ⟨htgtEven, _, hsigG, _, hGoutNd, _⟩ := sf.calleesOk (tgt, σg) hmemCallee
+  have hlt1 : k + 1 < f.size := by
+    unfold Fn.callNext at hnext
+    split at hnext
+    · exact of_decide_eq_true hnext
+    · unfold Fn.edgeOk at hnext
+      split at hnext
+      · cases hnext
+      · rename_i hge; omega
+  obtain ⟨htgtEven, _, hsigG, hcalleeOk, _, hGoutNd, _⟩ := sf.calleesOk (tgt, σg) hmemCallee
   obtain ⟨Dg, hDgSub, hDgApart, hMeetsG, hResG⟩ := hcall (tgt, σg) hmemCallee
   unfold NoCompiler.ISA.Armv7EM.Typed.Fn.applyCall at happ
   have hIt0 : nextIt = 0#8 := by
@@ -1174,12 +1217,8 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         ent (f.hypsOf S) (.le (.lit 0) baseG) &&
         ent (f.hypsOf S) (.le (.lit 0) lenG) &&
         ent (f.hypsOf S) (.le (baseG.add lenG) (.lit (2 ^ 32))) &&
-        f.sig.borrow.any (fun bf =>
-          match bf.cap.kind with
-          | .bytes bcf =>
-            NoCompiler.ISA.Armv7EM.Typed.Fn.guardOk (f.hypsOf S) bf &&
-            NoCompiler.Typed.byteAccessCheck (ent (f.hypsOf S)) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
-          | .token _ => false)
+        (f.callerCovers (f.hypsOf S) bcg baseG lenG ||
+          NoCompiler.ISA.Armv7EM.Typed.Fn.frameCovers (f.hypsOf S) curSp (.var vsp) baseG lenG)
       | .token _ => false) &&
     (σg.borrow.zipIdx).all (fun (bi, i) =>
       match bi.cap.kind with
@@ -1202,7 +1241,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       facts := [σg.post.subst (θout0 ++ θ)] ++ S.facts,
       flags := none,
       it := 0#8,
-      slots4 := S.slots4.filter fun (c, _) => ent (f.hypsOf S) (.le curSp ((IExpr.var vsp).add (.lit c))) }
+      slots4 := S.slots4.filter fun (c, _) => f.slotKept (f.hypsOf S) σg θ curSp (.var vsp) c }
   have happ' : (if (!checks) = true then none else some resTy) = some S' := happ
   have hchecks : checks = true := by
     cases hc : checks with
@@ -1232,32 +1271,23 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         omega
       omega
     · rw [hretPc]
-      by_cases hlt1 : k + 1 < f.size
-      · exact hDgApart _ (pcOf_mem sf hlt1)
-      · exfalso
-        unfold Fn.edgeOk at hedge
-        split at hedge
-        · cases hedge
-        · rename_i hge; omega
+      exact hDgApart _ (pcOf_mem sf hlt1)
     · rw [hs1_sp]
       unfold aligned32
       have h8 : ((s.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int) % 8 = 0 := by rw [hcurSpEq]; exact hspDvdH
       omega
   have hθ_eval : ∀ (e : IExpr), (e.subst θ).eval ι = e.eval ιg := fun e => IExpr.eval_subst ι θ e
   have hθ_constr : ∀ (p : Constr), (p.subst θ).eval ι = p.eval ιg := fun p => Constr.eval_subst ι θ p
-  have hborrowCover : ∀ b ∈ σg.borrow,
-      ∃ bcg, b.cap.kind = .bytes bcg ∧ bcg.fields = [] ∧ bcg.heap = false ∧ b.cap.guard = .tt ∧
-      0 ≤ bcg.base.eval ιg ∧ 0 ≤ bcg.len.eval ιg ∧ bcg.base.eval ιg + bcg.len.eval ιg ≤ 2 ^ 32 ∧
+  have hcallerCover : ∀ b ∈ σg.borrow, ∀ bcg, b.cap.kind = .bytes bcg →
+      f.callerCovers (f.hypsOf S) bcg (bcg.base.subst θ) (bcg.len.subst θ) = true →
       ∃ bf ∈ f.sig.borrow, ∃ bcf, bf.cap.kind = .bytes bcf ∧ bcf.heap = false ∧ bf.cap.guard.holds E.ιp ∧
         (bcg.mode = .ro ∨ bcf.mode = .rw) ∧
         bcf.base.eval E.ιp ≤ bcg.base.eval ιg ∧
         bcg.base.eval ιg + bcg.len.eval ιg ≤ bcf.base.eval E.ιp + bcf.len.eval E.ιp := by
-    intro b hbm
-    obtain ⟨_, bcg, hkind, hflds, hhp, hgrd⟩ := hsigG.borrowOk b hbm
-    have hcb := hcapsOk b hbm
-    rw [hkind] at hcb
-    simp only [Bool.and_eq_true, List.any_eq_true] at hcb
-    obtain ⟨⟨⟨hb0, hl0⟩, hsum⟩, bf, hbfm, hbfOk⟩ := hcb
+    intro b _ bcg _ hcov
+    unfold NoCompiler.ISA.Armv7EM.Typed.Fn.callerCovers at hcov
+    simp only [List.any_eq_true] at hcov
+    obtain ⟨bf, hbfm, hbfOk⟩ := hcov
     obtain ⟨bcf, hbfKind, hbfHp⟩ := sf.sigF.borrowOk bf hbfm
     rw [hbfKind] at hbfOk
     simp only [Bool.and_eq_true] at hbfOk
@@ -1265,13 +1295,10 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     have hbfGrd := (guardOk_sound sf he hpre h hbfm hgok).1
     obtain ⟨⟨hmode, hloB⟩, hhiB⟩ := NoCompiler.Typed.byteAccessCheck_spec.mp hbfOk
     simp only [Bool.or_eq_true, beq_iff_eq] at hmode
-    have e1 := ent_sound hb0 ι hH
-    have e2 := ent_sound hl0 ι hH
-    have e3 := ent_sound hsum ι hH
     have e4 := ent_sound hloB ι hH
     have e5 := ent_sound hhiB ι hH
     simp only [Constr.holds, Constr.eval, IExpr.eval_lit, IExpr.eval_add,
-      decide_eq_true_eq, hθ_eval] at e1 e2 e3 e4 e5
+      decide_eq_true_eq, hθ_eval] at e4 e5
     have hιpBase : bcf.base.eval ι = bcf.base.eval E.ιp :=
       IExpr.eval_congr_vars bcf.base (fun v hv => by
         have hvm : v ∈ f.sig.params := sf.sigF.borrowVars bf hbfm v (by
@@ -1285,8 +1312,46 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         rw [h.prot v (List.mem_append_left _ hvm)]
         exact entryVal_param (fun u hu => (sf.regVarDisj u hu).1) E.ιp E.s0 hvm)
     rw [hιpBase] at e4 e5; rw [hιpLen] at e5
-    exact ⟨bcg, hkind, hflds, hhp, hgrd, e1, e2, e3, bf, hbfm, bcf, hbfKind, hbfHp, hbfGrd,
-      hmode, e4, e5⟩
+    exact ⟨bf, hbfm, bcf, hbfKind, hbfHp, hbfGrd, hmode, e4, e5⟩
+  -- Each callee borrow lies in a caller borrow, or in the caller's frame at or above the
+  -- current sp (`frameCovers`).
+  have hborrowCover : ∀ b ∈ σg.borrow,
+      ∃ bcg, b.cap.kind = .bytes bcg ∧ bcg.fields = [] ∧ bcg.heap = false ∧ b.cap.guard = .tt ∧
+      0 ≤ bcg.base.eval ιg ∧ 0 ≤ bcg.len.eval ιg ∧ bcg.base.eval ιg + bcg.len.eval ιg ≤ 2 ^ 32 ∧
+      (f.callerCovers (f.hypsOf S) bcg (bcg.base.subst θ) (bcg.len.subst θ) = true ∨
+        (((s.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int) ≤ bcg.base.eval ιg ∧
+          bcg.base.eval ιg + bcg.len.eval ιg ≤ ((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int))) := by
+    intro b hbm
+    obtain ⟨_, bcg, hkind, hflds, hhp, hgrd⟩ := hsigG.borrowOk b hbm
+    have hcb := hcapsOk b hbm
+    rw [hkind] at hcb
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at hcb
+    obtain ⟨⟨⟨hb0, hl0⟩, hsum⟩, hcov⟩ := hcb
+    have e1 := ent_sound hb0 ι hH
+    have e2 := ent_sound hl0 ι hH
+    have e3 := ent_sound hsum ι hH
+    simp only [Constr.holds, Constr.eval, IExpr.eval_lit, IExpr.eval_add,
+      decide_eq_true_eq, hθ_eval] at e1 e2 e3
+    refine ⟨bcg, hkind, hflds, hhp, hgrd, e1, e2, e3, ?_⟩
+    rcases hcov with hc | hfr
+    · exact .inl hc
+    · right
+      unfold NoCompiler.ISA.Armv7EM.Typed.Fn.frameCovers at hfr
+      simp only [Bool.and_eq_true] at hfr
+      obtain ⟨hlo, hhi⟩ := hfr
+      have e4 := ent_sound hlo ι hH
+      have e5 := ent_sound hhi ι hH
+      simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_var,
+        decide_eq_true_eq, hθ_eval, hvspVal, Int.ofNat_eq_natCast] at e4 e5
+      rw [hcurSpEq]
+      exact ⟨e4, e5⟩
+  -- The frame lent to the callee is inside the caller's stack region.
+  have hframeStack : ∀ x : Addr32,
+      ((s.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int) ≤ (x.toNat : Int) →
+      (x.toNat : Int) < ((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int) →
+      (Spec.stackRegion E.s0 f.sig.stack).mem x := by
+    intro x hlo hhi
+    exact (Machine.Region.below_mem_iff _ _ hsp0Bnd x).2 (by omega)
   have hPreG : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre σg E.T ιg E.F s1 := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro p hp
@@ -1356,26 +1421,39 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       unfold NoCompiler.Typed.Sig.entryCaps at hcap
       rw [hsigG.noTake, List.append_nil] at hcap
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hcap
-      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, hbfGrd, _, hle1, hle2⟩ :=
-        hborrowCover b hbm
-      have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-      unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
-      have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
-      have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x :=
-        stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
-      exact hpre.2.2.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩)) x hfpCaller hstCaller
+      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, hcov⟩ := hborrowCover b hbm
+      rcases hcov with hcov | ⟨hflo, _⟩
+      · obtain ⟨bf, hbfm, bcf, hbfKind, _, hbfGrd, _, hle1, hle2⟩ := hcallerCover b hbm bcg hkind hcov
+        have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+        unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+        obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
+        have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
+        have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x :=
+          stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
+        exact hpre.2.2.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩)) x hfpCaller hstCaller
+      · -- the frame lent is at or above the current sp; the callee's stack is below it
+        have hxb := bytesCap_fp_bounds hkind hgrd hb0 hsum hfp
+        have hσn : σg.stack ≤ (s1.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat := by rw [hs1_sp]; omega
+        have hst' := (Machine.Region.below_mem_iff _ _ hσn x).1 hst
+        rw [hs1_sp] at hst'
+        omega
     · rw [hs1_sp]; omega
   have hPermLe : ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec σg E.T).perm (ιg, E.F) s1).le
       ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) := by
     have hStackSub : ∀ x, (Spec.stackRegion s1 σg.stack).mem x → (Spec.stackRegion E.s0 f.sig.stack).mem x :=
       fun _ hst => stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
     have hCapInCaller : ∀ b ∈ σg.borrow, ∀ x, NoCompiler.Typed.CapW.fp ιg E.F b.cap x →
-        ∃ bf ∈ f.sig.borrow, NoCompiler.Typed.CapW.fp E.ιp E.F bf.cap x ∧
-          (NoCompiler.Typed.Cap.exclusive b.cap = true → NoCompiler.Typed.Cap.exclusive bf.cap = true) := by
+        (∃ bf ∈ f.sig.borrow, NoCompiler.Typed.CapW.fp E.ιp E.F bf.cap x ∧
+          (NoCompiler.Typed.Cap.exclusive b.cap = true → NoCompiler.Typed.Cap.exclusive bf.cap = true)) ∨
+        (Spec.stackRegion E.s0 f.sig.stack).mem x := by
       intro b hbm x hfp
-      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, hbfGrd, hmode, hle1, hle2⟩ :=
-        hborrowCover b hbm
+      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, hcov⟩ := hborrowCover b hbm
+      rcases hcov with hcov | ⟨hflo, hfhi⟩
+      rotate_left
+      · have hxb := bytesCap_fp_bounds hkind hgrd hb0 hsum hfp
+        exact .inr (hframeStack x (by omega) (by omega))
+      left
+      obtain ⟨bf, hbfm, bcf, hbfKind, _, hbfGrd, hmode, hle1, hle2⟩ := hcallerCover b hbm bcg hkind hcov
       have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
       unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
       obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
@@ -1398,7 +1476,9 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         obtain ⟨c, hc, hrc⟩ := List.mem_flatMap.1 hr
         simp only [List.mem_filter, List.mem_map] at hc
         obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hc
-        obtain ⟨bf, hbfm, hfpC, _⟩ := hCapInCaller b hbm x ⟨r, hrc, hxr⟩
+        rcases hCapInCaller b hbm x ⟨r, hrc, hxr⟩ with ⟨bf, hbfm, hfpC, _⟩ | hst
+        rotate_left
+        · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_append_right _ (List.mem_cons_self ..)), hst⟩
         obtain ⟨rf, hrf, hxrf⟩ := hfpC
         by_cases hex : NoCompiler.Typed.Cap.exclusive bf.cap
         · refine ⟨rf, List.mem_append_right _ (List.mem_append_left _ ?_), hxrf⟩
@@ -1412,7 +1492,9 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         obtain ⟨c, hc, hrc⟩ := List.mem_flatMap.1 hr
         simp only [List.mem_filter, List.mem_map] at hc
         obtain ⟨⟨b, hbm, rfl⟩, hex⟩ := hc
-        obtain ⟨bf, hbfm, hfpC, hexC⟩ := hCapInCaller b hbm x ⟨r, hrc, hxr⟩
+        rcases hCapInCaller b hbm x ⟨r, hrc, hxr⟩ with ⟨bf, hbfm, hfpC, hexC⟩ | hst
+        rotate_left
+        · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_append_right _ (List.mem_cons_self ..)), hst⟩
         obtain ⟨rf, hrf, hxrf⟩ := hfpC
         refine ⟨rf, List.mem_append_right _ (List.mem_append_left _ ?_), hxrf⟩
         unfold NoCompiler.Typed.SigW.writeRegions NoCompiler.Typed.Sig.entryCaps
@@ -1428,19 +1510,30 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         obtain ⟨c, hc, hrc⟩ := List.mem_flatMap.1 hr
         simp only [List.mem_filter, List.mem_map] at hc
         obtain ⟨⟨b, hbm, rfl⟩, hex⟩ := hc
-        obtain ⟨bf, hbfm, hfpC, hexC⟩ := hCapInCaller b hbm x ⟨r, hrc, hxr⟩
+        rcases hCapInCaller b hbm x ⟨r, hrc, hxr⟩ with ⟨bf, hbfm, hfpC, hexC⟩ | hst
+        rotate_left
+        · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_cons_self ..), hst⟩
         obtain ⟨rf, hrf, hxrf⟩ := hfpC
         refine ⟨rf, List.mem_append_left _ ?_, hxrf⟩
         unfold NoCompiler.Typed.SigW.writeRegions NoCompiler.Typed.Sig.entryCaps
         exact List.mem_flatMap.2 ⟨bf.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩), hexC hex⟩, hrf⟩
       · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_cons_self ..), hStackSub x hxr⟩
   refine ⟨s1, tgt, σg, Dg, ιg, (fun hn => by simp [hn] at hmemCallee), hd, hstep,
-    hDgSub, hDgApart, hMeetsG, hResG, hEntryG, hPreG, hPermLe,
+    hDgSub, hDgApart, hMeetsG, hcalleeOk, hResG, hEntryG, hPreG, hPermLe,
     (fun x hx => hprot x (hPermLe.2 x hx)), hretPc, ?_⟩
   intro s2 hDoneG hFrameG
   have hpc2 : s2.pc = f.pcOf (k + 1) := hDoneG.2.1.trans hretPc
   obtain ⟨hhalt2, _, hit2, hpres2, hpostG⟩ := hDoneG
   obtain ⟨ιg', _, hιg'Eq, houtRegsG, hpostHoldG, _, _, _, _⟩ := hpostG
+  -- A callee that never returns (`post false`) has no exit state to resume from.
+  have hnr : σg.noReturn = false := by
+    cases hnr : σg.noReturn
+    · rfl
+    · unfold NoCompiler.Typed.Sig.noReturn at hnr
+      rw [eq_of_beq hnr] at hpostHoldG
+      exact absurd hpostHoldG (by simp [Constr.holds, Constr.eval])
+  have hedge := hnext
+  simp only [Fn.callNext, hnr, Bool.false_eq_true, ↓reduceIte] at hedge
   let x0 := max f.fresh (S.maxVar + 1)
   have hx0F : f.fresh ≤ x0 := Nat.le_max_left ..
   have hx0S : S.maxVar + 1 ≤ x0 := Nat.le_max_right ..
@@ -1590,7 +1683,10 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         unfold Constr.holds at hf ⊢; rwa [heq]
     · intro p hp
       simp only [resTy, List.mem_filter] at hp
-      obtain ⟨hpm, hgeCur⟩ := hp
+      obtain ⟨hpm, hkept⟩ := hp
+      unfold NoCompiler.ISA.Armv7EM.Typed.Fn.slotKept at hkept
+      simp only [Bool.and_eq_true, List.all_eq_true] at hkept
+      obtain ⟨hgeCur, hlent⟩ := hkept
       obtain ⟨hc1, hc2, hc4, hval⟩ := h.slots4 p hpm
       refine ⟨hc1, hc2, hc4, ?_⟩
       have hgeH := ent_sound hgeCur ι hH
@@ -1599,6 +1695,13 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       have hnotW : ∀ j < 4, ¬ ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec σg E.T).perm (ιg, E.F) s1).writable
           ((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := by
         intro j hj hw
+        have hltAddr : ((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j).toNat =
+            (((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int) + p.1 + (j : Int)).toNat := by
+          rw [bv_add_ofInt_ofNat]
+          simp only [BitVec.toNat_add, BitVec.toNat_ofInt, Int.ofNat_eq_natCast]
+          have h1 : (((p.1 + (j : Int)) % (2 ^ 32 : Int)).toNat : Int) = (p.1 + (j : Int)) % (2 ^ 32 : Int) :=
+            Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
+          omega
         unfold Spec.perm Machine.Perm.writable NoCompiler.ISA.Armv7EM.Typed.Sig32.spec at hw
         obtain ⟨r, hr, hxr⟩ := hw
         simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr
@@ -1607,9 +1710,26 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
           rw [hsigG.noTake, List.append_nil] at hr
           obtain ⟨cap, hcap, hrc⟩ := List.mem_flatMap.1 hr
           simp only [List.mem_filter, List.mem_map] at hcap
-          obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hcap
-          obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, hbfGrd, _, hle1, hle2⟩ :=
-            hborrowCover b hbm
+          obtain ⟨⟨b, hbm, rfl⟩, hexB⟩ := hcap
+          obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, _⟩ := hborrowCover b hbm
+          have hl := hlent b hbm
+          rw [hkind] at hl
+          simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at hl
+          have hrwB : bcg.mode = .rw := by
+            unfold NoCompiler.Typed.Cap.exclusive at hexB; rw [hkind] at hexB; simpa using hexB
+          have hxb := bytesCap_fp_bounds hkind hgrd hb0 hsum ⟨r, hrc, hxr⟩
+          rcases hl with ((hro | hcov) | hbelow) | habove
+          · exact hro hrwB
+          rotate_left
+          · have e := ent_sound hbelow ι hH
+            simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_var, IExpr.eval_lit,
+              hvspVal, decide_eq_true_eq, Int.ofNat_eq_natCast, hθ_eval] at e
+            omega
+          · have e := ent_sound habove ι hH
+            simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_var, IExpr.eval_lit,
+              hvspVal, decide_eq_true_eq, Int.ofNat_eq_natCast, hθ_eval] at e
+            omega
+          obtain ⟨bf, hbfm, bcf, hbfKind, _, hbfGrd, _, hle1, hle2⟩ := hcallerCover b hbm bcg hkind hcov
           have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
           unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
           obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
@@ -1622,13 +1742,6 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         · unfold Spec.stackRegion Machine.Region.mem at hxr
           dsimp only at hxr
           rw [hs1_sp] at hxr
-          have hltAddr : ((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j).toNat =
-              (((E.s0.reg NoCompiler.ISA.Armv7EM.Reg4.sp).toNat : Int) + p.1 + (j : Int)).toNat := by
-            rw [bv_add_ofInt_ofNat]
-            simp only [BitVec.toNat_add, BitVec.toNat_ofInt, Int.ofNat_eq_natCast]
-            have h1 : (((p.1 + (j : Int)) % (2 ^ 32 : Int)).toNat : Int) = (p.1 + (j : Int)) % (2 ^ 32 : Int) :=
-              Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-            omega
           have hσgLt : σg.stack < 2 ^ 32 := by omega
           have hcsLt := (s.reg NoCompiler.ISA.Armv7EM.Reg4.sp).isLt
           rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat,
@@ -1649,28 +1762,5 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
   obtain ⟨hk1, S'', ι'', hS'', hholds'', hrk⟩ := edgeOk_sound sf he hpre hk hHolds2 hedge
   rw [rank_congr sf hlowFresh] at hrk
   exact ⟨(k + 1, ι''), ⟨hk1, hpc2, S'', hS'', hholds''⟩, hrk⟩
-
-/-- Soundness of calling a verified callee `σg` at `tgt` via `bl` or `blx`. -/
-theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
-    {S S' : Ty} {s s1 : State} {ι : Val} {k : Nat} {tgt : Addr32} {σg : NoCompiler.Typed.Sig}
-    {nextIt : BitVec 8}
-    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig E.T E.ιp E.F E.s0)
-    (hprot : Protected c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0))
-    (hcall : f.CalleesOk prof c D E.T) (hk : k < f.size)
-    (hmemCallee : (tgt, σg) ∈ f.callees)
-    (hd : InD D s)
-    (hstep : Step prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s s1)
-    (h : Holds f E S s ι)
-    (hs1_pc : s1.pc = tgt)
-    (hs1_lr : s1.reg NoCompiler.ISA.Armv7EM.Reg4.lr = (f.pcOf (k + 1)) ||| 1#32)
-    (hs1_it : s1.itState = nextIt)
-    (hs1_halted : s1.halted = false)
-    (hs1_mem : s1.mem = s.mem)
-    (hs1_regs : ∀ r : Reg4, r ≠ NoCompiler.ISA.Armv7EM.Reg4.lr → r ≠ NoCompiler.ISA.Armv7EM.Reg4.pc → s1.reg r = s.reg r)
-    (happ : f.applyCall S σg nextIt = some S')
-    (hedge : f.edgeOk k (k + 1) S' = true) :
-    Reach prof c ((NoCompiler.ISA.Armv7EM.Typed.Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s :=
-  (applyCall_parts sf he hpre hprot hcall.withTrivial hk hmemCallee hd hstep h
-    hs1_pc hs1_lr hs1_it hs1_halted hs1_mem hs1_regs happ hedge).toReach
 
 end NoCompiler.ISA.Armv7EM.Typed

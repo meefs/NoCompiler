@@ -359,7 +359,15 @@ impl Program {
         slices: &[loops::Slice],
         ensures: Option<&str>,
     ) -> Option<BTreeMap<usize, String>> {
-        self.machine_func(name)
-            .map(|func| loops::annotate_with(&func, state, names, slices, ensures))
+        let annotations = self
+            .machine_func(name)
+            .map(|func| loops::annotate_with(&func, state, names, slices, ensures))?;
+        Some(match self {
+            Self::Thumb(funcs) => match funcs.iter().find(|f| f.name == name) {
+                Some(func) => thumb_arch::bind_saved_frame(func, annotations),
+                None => annotations,
+            },
+            _ => annotations,
+        })
     }
 }

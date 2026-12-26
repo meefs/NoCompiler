@@ -93,7 +93,16 @@ const RUST_ONLY: &[&str] = &[
     "no_mir_hints",
     "llvm_hints",
 ];
-const CLANG_ONLY: &[&str] = &["link", "compiler", "include", "define"];
+const CLANG_ONLY: &[&str] = &[
+    "link",
+    "compiler",
+    "include",
+    "define",
+    "cpu",
+    "cmse",
+    "device_regions",
+    "opt_level",
+];
 
 fn command() -> clap::Command {
     // `Args` makes `--bin` and `--source` required; here the input decides.
@@ -276,6 +285,22 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
             .unwrap_or_default();
         return Err(usage(format!("{flag} applies to {label} input only")));
     }
+    let target = Target::parse(&cli.target)
+        .ok_or_else(|| usage(format!("unsupported target {}", cli.target)))?;
+    if target != Target::Thumb {
+        for (id, flag) in [
+            ("cpu", "--cpu"),
+            ("cmse", "--cmse"),
+            ("device_regions", "--device-regions"),
+        ] {
+            if given(id) {
+                return Err(usage(format!("{flag} applies to --target thumb only")));
+            }
+        }
+    }
+    if cli.clang.cmse && cli.clang.cpu != "cortex-m33" {
+        return Err(usage("--cmse needs --cpu cortex-m33 (ARMv8-M)".into()));
+    }
     crate::check_function_names(&cli.common).map_err(|e| usage(e.to_string()))?;
     let input = if kind == Kind::Rust {
         cli.rust.manifest_path.clone()
@@ -310,8 +335,6 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
         cli.clang.source = sources;
         Frontend::Clang(cli.clang)
     };
-    let target = Target::parse(&cli.target)
-        .ok_or_else(|| usage(format!("unsupported target {}", cli.target)))?;
     let mode = Mode { prove: cli.prove };
     match crate::run(&frontend, &cli.common, stage.path(), mode, target) {
         Ok(code @ (exit::OK | exit::FAILED)) => {

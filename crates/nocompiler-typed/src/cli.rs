@@ -311,7 +311,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
     }
     if target == crate::target::Target::Thumb {
         return if file.ends_with(".lean") {
-            check_thumb_lean(file, &src, &args, false)
+            check_thumb_lean(file, &src, &args, false, &Default::default())
         } else {
             crate::thumb::cli::check_file(file, &src, &args)
         };
@@ -685,6 +685,8 @@ pub(crate) fn check_thumb_lean(
     src: &str,
     args: &CheckArgs,
     linked_program: bool,
+    // Functions checked under their callees' contracts (an assumed callee): name -> callees.
+    assuming: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> ExitCode {
     use nocompiler_proof::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
@@ -814,7 +816,7 @@ pub(crate) fn check_thumb_lean(
     for (name, id) in &fn_defs {
         let _ = writeln!(
             eval_module,
-            "  IO.println s!\"THUMB_CHK {name} {{{id}.check {prof} code}}\""
+            "  IO.println s!\"THUMB_CHK {name} {{{id}.check {prof} code}} {{{id}.sig.isPartial}}\""
         );
     }
     if linked_program {
@@ -842,16 +844,34 @@ pub(crate) fn check_thumb_lean(
             ..Limits::default()
         },
     );
+    struct Verdict {
+        accepted: bool,
+        kind: crate::ledger::ProofKind,
+    }
     let mut verdicts = std::collections::BTreeMap::new();
     for line in run.out.lines() {
         if let Some(rest) = line.strip_prefix("THUMB_CHK ")
-            && let Some((name, val)) = rest.split_once(' ')
+            && let Some((name, result)) = rest.split_once(' ')
+            && let Some((val, partial)) = result.trim().split_once(' ')
         {
-            verdicts.insert(name.to_string(), val.trim() == "true");
+            let kind = match partial {
+                "true" => crate::ledger::ProofKind::Partial,
+                "false" => crate::ledger::ProofKind::Total,
+                _ => continue,
+            };
+            verdicts.insert(
+                name.to_string(),
+                Verdict {
+                    accepted: val == "true",
+                    kind,
+                },
+            );
         }
     }
     let program_ok = !linked_program || run.out.lines().any(|line| line == "THUMB_PROGRAM true");
-    if verdicts.len() != fn_defs.len() {
+    if verdicts.len() != fn_defs.len()
+        || fn_defs.iter().any(|(name, _)| !verdicts.contains_key(name))
+    {
         let msg = run
             .out
             .lines()
@@ -865,9 +885,15 @@ pub(crate) fn check_thumb_lean(
         println!("{file}: REJECTED [lean] ISA.Armv7EM.Typed.Prog.check returned false");
     }
     for (name, _) in &fn_defs {
-        let ok = verdicts.get(name).copied().unwrap_or(false);
+        let ok = verdicts[name].accepted;
         if ok {
-            println!("{name}: checked (lean)");
+            match assuming.get(name) {
+                Some(callees) => println!(
+                    "{name}: checked (lean, assuming the contracts of {})",
+                    callees.join(", ")
+                ),
+                None => println!("{name}: checked (lean)"),
+            }
         } else {
             all_accepted = false;
             println!("{name}: REJECTED {file}: [lean] ISA.Armv7EM.Typed.Fn.check returned false");
@@ -884,16 +910,52 @@ pub(crate) fn check_thumb_lean(
         None
     };
     if let Some(out) = &args.export_lean {
-        let cert_module = (args.certs && blocked.is_none()).then(|| base_module.clone());
+        let definitions_only =
+            (args.certs && blocked.is_none()).then(|| format!("{base_module}end {module}\n"));
         let mut proof_module = base_module;
-        if args.prove && !args.certs && blocked.is_none() && linked_program {
+        if args.prove && blocked.is_none() && linked_program {
             crate::thumb::cli::write_link_certificates(&mut proof_module, &fn_defs, prof);
-        } else if args.prove && !args.certs && blocked.is_none() {
+        } else if args.prove && blocked.is_none() {
             for (name, id) in &fn_defs {
                 let tid = crate::rv64::export::lean_ident(name)
                     .trim_matches(['«', '»'])
                     .to_string();
                 let native = nocompiler_proof::axioms::native_option_in();
+                if matches!(verdicts[name].kind, crate::ledger::ProofKind::Partial) {
+                    let theorem = if assuming.contains_key(name) {
+                        format!(
+                            "theorem meets_{tid} (T : TokEnv32) {{D : Dom32}}\n    \
+                               (hD : Machine.Dom.sub [({id}.entry, {id}.byteSize)] D)\n    \
+                               (hcall : {id}.CalleesOkA {prof} code D T) :\n    \
+                               MeetsFP {prof} code D {id}.entry T {id}.sig :=\n  \
+                               Fn.check_soundP {id} code T hD hcall chk_{tid}\n"
+                        )
+                    } else {
+                        format!(
+                            "theorem meets_{tid} (T : TokEnv32) :\n    \
+                               MeetsFP {prof} code [({id}.entry, {id}.byteSize)] {id}.entry T {id}.sig :=\n  \
+                               Fn.check_soundFP {id} code T chk_{tid}\n"
+                        )
+                    };
+                    let _ = writeln!(
+                        proof_module,
+                        "{native}theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n{theorem}"
+                    );
+                    continue;
+                }
+                if assuming.contains_key(name) {
+                    // Under the callees' contracts: `hcall` is the assumption.
+                    let _ = writeln!(
+                        proof_module,
+                        "{native}theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n\
+                         theorem meets_{tid} (T : TokEnv32) {{D : Dom32}}\n    \
+                           (hD : Machine.Dom.sub [({id}.entry, {id}.byteSize)] D)\n    \
+                           (hcall : {id}.CalleesOk {prof} code D T) :\n    \
+                           MeetsF {prof} code D {id}.entry T {id}.sig :=\n  \
+                           Fn.check_soundIn {id} code T hD hcall chk_{tid}\n"
+                    );
+                    continue;
+                }
                 let _ = writeln!(
                     proof_module,
                     "{native}theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n\
@@ -904,17 +966,15 @@ pub(crate) fn check_thumb_lean(
             }
         }
         let _ = writeln!(proof_module, "end {module}");
-        if let Err(e) = std::fs::write(out, &proof_module) {
+        if let Err(e) = std::fs::write(out, definitions_only.as_ref().unwrap_or(&proof_module)) {
             return input_error(format!("{out}: {e}"));
         }
-        let artifact = if let Some(mut cert_module) = cert_module {
-            crate::thumb::cli::write_link_certificates(&mut cert_module, &fn_defs, prof);
-            let _ = writeln!(cert_module, "end {module}");
+        let artifact = if definitions_only.is_some() {
             let path = crate::checker::certificate::artifact_path(out);
-            if let Err(e) = std::fs::write(&path, &cert_module) {
+            if let Err(e) = std::fs::write(&path, &proof_module) {
                 return input_error(format!("{path}: {e}"));
             }
-            proof_module = cert_module;
+
             path
         } else {
             out.clone()
@@ -948,7 +1008,7 @@ pub(crate) fn check_thumb_lean(
                                 "lean_module": artifact,
                                 "theorem": thm,
                                 "axioms": ax,
-                                "kind": crate::ledger::ProofKind::Total.as_str(),
+                                "kind": verdicts[name].kind.as_str(),
                             }),
                         );
                     }
@@ -980,9 +1040,11 @@ pub(crate) fn check_thumb_lean(
         let funcs: Vec<serde_json::Value> = fn_defs
             .iter()
             .map(|(name, _)| {
-                let ok = program_ok && verdicts.get(name).copied().unwrap_or(false);
+                let ok = program_ok && verdicts[name].accepted;
                 let status = if !ok {
                     "rejected"
+                } else if proved.contains_key(name) && assuming.contains_key(name) {
+                    "proved_assuming"
                 } else if proved.contains_key(name) {
                     "proved"
                 } else {
@@ -991,6 +1053,7 @@ pub(crate) fn check_thumb_lean(
                 serde_json::json!({
                     "name": name,
                     "status": status,
+                    "assumed_callee_contracts": assuming.get(name),
                     "evidence": proved.get(name),
                     "error": if ok { serde_json::Value::Null } else {
                         serde_json::json!({"rule": "lean", "line": 0, "msg": "ISA.Armv7EM.Typed.Fn.check returned false"})

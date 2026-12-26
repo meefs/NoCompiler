@@ -503,7 +503,6 @@ theorem FieldOk.transfer {σ : NoCompiler.Typed.Sig} {ι ι' : Val} {m : Addr32 
     exact ⟨by rw [hL]; exact h1, by rw [hB, hval]; exact h2⟩
 
 structure SigFacts (σ : NoCompiler.Typed.Sig) : Prop where
-  notPartial : σ.isPartial = false
   noTake : σ.take = []
   noGive : σ.give = []
   borrowOk : ∀ b ∈ σ.borrow, b.outFields = [] ∧
@@ -519,7 +518,6 @@ structure SigFacts (σ : NoCompiler.Typed.Sig) : Prop where
 /-- The checked function's own signature (`sigOkWith true`): borrows may carry fields and
     `outFields`. -/
 structure SigFactsF (σ : NoCompiler.Typed.Sig) : Prop where
-  notPartial : σ.isPartial = false
   noTake : σ.take = []
   noGive : σ.give = []
   borrowOk : ∀ b ∈ σ.borrow, ∃ bc, b.cap.kind = .bytes bc ∧ bc.heap = false
@@ -536,8 +534,8 @@ theorem sigOkF_spec {σ : NoCompiler.Typed.Sig} (h : NoCompiler.ISA.Armv7EM.Type
   unfold NoCompiler.ISA.Armv7EM.Typed.Fn.sigOkWith at h
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, List.all_eq_true,
     Bool.or_eq_true, decide_eq_true_eq, Bool.true_or, true_and] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnp, ht⟩, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩, hofv⟩ := h
-  refine ⟨hnp, ht, hg, ?_, hir, hor, horv, hpv, hirv, hprv, hbv, hofv⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨ht, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩, hofv⟩ := h
+  refine ⟨ht, hg, ?_, hir, hor, horv, hpv, hirv, hprv, hbv, hofv⟩
   intro b hbm
   have hkind := hb b hbm
   cases hk : b.cap.kind with
@@ -551,8 +549,8 @@ theorem sigOk_spec {σ : NoCompiler.Typed.Sig} (h : Fn.sigOk σ = true) : SigFac
   unfold Fn.sigOk NoCompiler.ISA.Armv7EM.Typed.Fn.sigOkWith at h
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, List.all_eq_true,
     Bool.or_eq_true, decide_eq_true_eq, Bool.false_or, Bool.false_eq_true, false_or] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnp, ht⟩, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩, -⟩ := h
-  refine ⟨hnp, ht, hg, ?_, hir, hor, horv, hpv, hirv, hprv, hbv⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨ht, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩, -⟩ := h
+  refine ⟨ht, hg, ?_, hir, hor, horv, hpv, hirv, hprv, hbv⟩
   intro b hbm
   obtain ⟨hof, hkind⟩ := hb b hbm
   cases hk : b.cap.kind with
@@ -582,7 +580,7 @@ structure StructFacts (f : Fn) : Prop where
     (∀ v ∈ L.vars, v < f.fresh) ∧ (∀ v ∈ L.meas.vars, v < f.fresh)
   loopsOrd : NoCompiler.ISA.Armv7EM.Typed.Fn.loopsOrdered f.loops = true
   calleesOk : ∀ p ∈ f.callees, p.1.getLsbD 0 = false ∧ p.1.toNat < 0xF0000000 ∧
-    SigFacts p.2 ∧ p.2.params.Nodup ∧ p.2.outVars.Nodup ∧
+    SigFacts p.2 ∧ (!p.2.isPartial || f.sig.isPartial) = true ∧ p.2.params.Nodup ∧ p.2.outVars.Nodup ∧
     ∀ v ∈ p.2.outVars, v ∉ p.2.params
   itWf : f.itTypesWf = true
 
@@ -597,8 +595,8 @@ theorem structOk_spec {f : Fn} (h : f.structOk = true) : StructFacts f := by
     fun v hv => ⟨(hov v hv).1, (hov v hv).2⟩,
     fun L hL => ⟨(hlok L hL).1.1.1, (hlok L hL).1.1.2, (hlok L hL).1.2, (hlok L hL).2⟩,
     hlo, fun p hp =>
-      ⟨(hcok p hp).1.1.1.1.1, (hcok p hp).1.1.1.1.2, sigOk_spec (hcok p hp).1.1.1.2,
-       (hcok p hp).1.1.2, (hcok p hp).1.2, (hcok p hp).2⟩, hitwf⟩
+      ⟨(hcok p hp).1.1.1.1.1.1, (hcok p hp).1.1.1.1.1.2, sigOk_spec (hcok p hp).1.1.1.1.2,
+       (hcok p hp).1.1.1.2, (hcok p hp).1.1.2, (hcok p hp).1.2, (hcok p hp).2⟩, hitwf⟩
 
 theorem offsetsOk_mono : ∀ (l : List Nat) (k : Nat),
     NoCompiler.ISA.Armv7EM.Typed.Fn.offsetsOk l = true → k < l.length - 1 → l.getD k 0 < l.getD (l.length - 1) 0
@@ -654,6 +652,31 @@ theorem baseFacts_hold {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D :
   rcases List.mem_append.1 hp with hf | hb
   · exact h.facts p hf
   · unfold NoCompiler.ISA.Armv7EM.Typed.Fn.baseFacts at hb
+    rcases List.mem_append.1 hb with hb | hkept
+    case inr =>
+      -- `in` bindings of kept registers (`in sp: int(e)`): congruent to the entry variable
+      unfold NoCompiler.ISA.Armv7EM.Typed.Fn.inKept at hkept
+      obtain ⟨⟨r', e'⟩, hmi, hfilt⟩ := List.mem_filterMap.1 hkept
+      cases hlook : f.regVar.lookup (regOfTyped r') with
+      | none => rw [hlook] at hfilt; cases hfilt
+      | some v =>
+        rw [hlook] at hfilt; cases hfilt
+        have hreg := hpre.1 (r', e') hmi
+        have hm : (regOfTyped r', v) ∈ f.regVar := lookup_mem hlook
+        have hv : ι v = Int.ofNat (E.s0.reg (regOfTyped r')).toNat := by
+          rw [h.prot v (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩))]
+          exact entryVal_reg sf.regVarNodup E.ιp E.s0 hm
+        have hιp : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
+          rw [h.prot x (List.mem_append_left _ hx)]
+          exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
+        have hvars := sf.sigF.inRegsVars (r', e') hmi
+        have heq : e'.eval ι = e'.eval E.ιp :=
+          IExpr.eval_congr_vars e' (fun x hx => hιp x (hvars x hx))
+        simp only [eqMod32, Constr.holds, Constr.eval, IExpr.eval_sub, IExpr.eval_var,
+          decide_eq_true_eq, hv, heq, Int.ofNat_eq_natCast]
+        unfold HasInt32 at hreg
+        dsimp only at hreg
+        omega
     rcases List.mem_append.1 hb with hb | hlem
     case inr =>
       obtain ⟨l, -, rfl⟩ := List.mem_map.1 hlem
@@ -847,9 +870,7 @@ theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : St
     by_cases hguard : b.cap.guard = .tt
     case neg => simp [hk, hguard] at hg
     simp only [hk, hguard, beq_self_eq_true, ↓reduceIte, List.mem_map] at hg
-    obtain ⟨gf, hgf', rfl⟩ := hg
-    obtain ⟨hgf, hgw⟩ := List.mem_filter.1 hgf'
-    simp only [Bool.not_eq_true'] at hgw
+    obtain ⟨gf, hgf, rfl⟩ := hg
     have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
     unfold capValid32 at hvalid
     rw [hk, hguard] at hvalid
@@ -858,7 +879,21 @@ theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : St
       ⟨b, bc, hbget, hk, hguard, Int.natCast_nonneg _, by
         have := hfs gf hgf
         obtain ⟨o, t, by', w⟩ := gf
-        simp only at hgw; subst hgw; simpa using this⟩
+        cases by'
+        · cases w
+          · simpa using this
+          · -- an `i32` field: the aligned word there is its value modulo 2^32
+            unfold NoCompiler.Typed.CapW.fieldHolds at this ⊢
+            simp only [Bool.false_eq_true, ↓reduceIte] at this ⊢
+            obtain ⟨hlen, hal, _, _, hval⟩ := this
+            refine ⟨by simpa using hlen, by simpa using hal, ?_⟩
+            unfold HasIntW NoCompiler.Typed.readW
+            rw [BitVec.toNat_ofNat]
+            simp only [Int.ofNat_eq_natCast, Int.toNat_natCast] at hval ⊢
+            generalize readLE _ _ 4 = n at hval ⊢
+            omega
+        · unfold NoCompiler.Typed.CapW.fieldHolds at this ⊢
+          simpa using this⟩
     refine FieldOk.transfer (fun b' hb' x hx => hιp x (sf.sigF.borrowVars b' hb' x hx)) rfl rfl rfl
       ?_ h0
     have hty : gf.ty.eval (entryVal f ιp s0) = gf.ty.eval ιp :=
@@ -1278,7 +1313,7 @@ theorem edgeOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : D
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : NoCompiler.ISA.Armv7EM.Typed.Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hk : k < f.size) (h : Holds f E S s ι) (hedge : f.edgeOk k k' S = true) :
     k' < f.size ∧ ∃ S' ι', f.tyAt k' = some S' ∧ Holds f E S' s ι' ∧
-      Core.RankLt (f.rk (k', ι')) (f.rk (k, ι)) := by
+      (f.sig.isPartial = true ∨ Core.RankLt (f.rk (k', ι')) (f.rk (k, ι))) := by
   have hH := baseFacts_hold sf he rfl hpre h
   unfold Fn.edgeOk at hedge
   split at hedge
@@ -1299,6 +1334,11 @@ theorem edgeOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : D
         let ι' := IExpr.upd ι θ
         have hholds' : Holds f E S' s ι' := sub_sound sf he hpre h hsub
         refine ⟨hk', S', ι', rfl, hholds', ?_⟩
+        cases hpart : f.sig.isPartial
+        case true => exact .inl rfl
+        rw [hpart] at hedge
+        simp only [Bool.false_eq_true, ↓reduceIte] at hedge
+        refine .inr ?_
         unfold Fn.rk
         apply Core.rank_lt (loopsOrdered_pairwise f.loops sf.loopsOrd) hk hk'
         · intro K hK hin hin' hor

@@ -32,9 +32,18 @@ pub fn contracts(
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
         .map(|callee| {
+            // On Thumb a run cannot end the process: a callee that never returns runs forever,
+            // which only a `partial` contract (Lean `MeetsFP`) can state.
+            let partial = if target == Target::Thumb {
+                "partial "
+            } else {
+                ""
+            };
             (
                 callee.to_owned(),
-                format!("#: extern fn {callee} [] out {ret0}: int where false stack {stack}\n"),
+                format!(
+                    "#: {partial}extern fn {callee} [] out {ret0}: int where false stack {stack}\n"
+                ),
             )
         })
         .collect()

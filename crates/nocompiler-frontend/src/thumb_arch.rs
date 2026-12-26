@@ -93,6 +93,113 @@ fn addr_sp_delta(mode: &AddrMode) -> i128 {
     }
 }
 
+/// The stack frame on entry to instruction `head`, from the straight-line code laid out before it:
+/// the depth below the entry `sp` and the 4-byte slots (offset from the entry `sp`, register)
+/// written by `push` of a register that still held its entry value. `None` when the code before
+/// `head` pops, or moves `sp` by an amount the walk does not know.
+fn saved_frame(func: &Func, head: usize) -> Option<(i128, Vec<(i128, u8)>)> {
+    let mut depth = 0i128;
+    let mut slots = Vec::new();
+    let mut written = BTreeSet::new();
+    for point in &func.instrs[..head] {
+        match &point.instr {
+            Instr::Pop { .. } => return None,
+            Instr::Push { regs } => {
+                let mut sorted = regs.clone();
+                sorted.sort_unstable();
+                let base = depth - 4 * i128::try_from(sorted.len()).ok()?;
+                for (k, &reg) in sorted.iter().enumerate() {
+                    if (is_preserved(reg) || reg == LR_NUM) && !written.contains(&reg) {
+                        slots.push((base + 4 * i128::try_from(k).ok()?, reg));
+                    }
+                }
+                depth = base;
+            }
+            instr => {
+                depth += instr_sp_delta(instr)?;
+                written.extend(written_regs(instr));
+            }
+        }
+    }
+    Some((depth, slots))
+}
+
+/// Registers an instruction may write: destinations, base-register writeback, and the
+/// registers a call clobbers.
+fn written_regs(instr: &Instr) -> Vec<u8> {
+    let writeback = |mode: &AddrMode| match *mode {
+        AddrMode::PreIndex { rn, .. } | AddrMode::PostIndex { rn, .. } => Some(rn),
+        AddrMode::Offset { .. } | AddrMode::RegOffset { .. } => None,
+    };
+    match instr {
+        Instr::MovImm { rd, .. }
+        | Instr::MovReg { rd, .. }
+        | Instr::Movw { rd, .. }
+        | Instr::Movt { rd, .. }
+        | Instr::AddImm { rd, .. }
+        | Instr::SubImm { rd, .. }
+        | Instr::AddReg { rd, .. }
+        | Instr::SubReg { rd, .. }
+        | Instr::RsbImm { rd, .. }
+        | Instr::Saturate { rd }
+        | Instr::PureOp { rd, .. } => vec![*rd],
+        Instr::Load { rt, mode, .. } => std::iter::once(*rt).chain(writeback(mode)).collect(),
+        Instr::Ldrd { rt, rt2, mode } => [*rt, *rt2].into_iter().chain(writeback(mode)).collect(),
+        Instr::Store { mode, .. } | Instr::Strd { mode, .. } => {
+            writeback(mode).into_iter().collect()
+        }
+        Instr::MulLong { lo, hi, .. } => vec![*lo, *hi],
+        Instr::Pop { regs, .. } => regs.clone(),
+        Instr::Predicated { instr, .. } => written_regs(instr),
+        Instr::Bl { .. } => vec![0, 1, 2, 3, 12, LR_NUM],
+        _ => vec![],
+    }
+}
+
+/// Loop invariants generated for a head reached below the entry `sp` (after a `push` or a frame
+/// allocation) must say so: the Thumb checker otherwise expects `sp` and the callee-saved
+/// registers at their entry values there, and no edge establishes it. Add `sp` and the `push`
+/// slots that keep the entry values of saved registers (and `lr`) to each such invariant. These
+/// are candidates like the rest of the invariant; the checker validates them.
+pub fn bind_saved_frame(
+    func: &Func,
+    annotations: BTreeMap<usize, String>,
+) -> BTreeMap<usize, String> {
+    annotations
+        .into_iter()
+        .map(|(line, text)| {
+            let patched = (|| {
+                let rest = text.strip_prefix("\t#: inv ")?;
+                let head = func.instrs.iter().position(|p| p.line == line)?;
+                let (depth, slots) = saved_frame(func, head)?;
+                if depth == 0 || rest.contains("sp: ") || rest.contains("[sp") {
+                    return None;
+                }
+                let mut extra = vec![format!("sp: int(entry_sp - {})", -depth)];
+                for (offset, reg) in slots {
+                    extra.push(format!(
+                        "[sp + {}, 4]: int(entry_{})",
+                        offset - depth,
+                        reg_name(reg)
+                    ));
+                }
+                let at = rest.find(" where ")?;
+                let (before, after) = rest.split_at(at);
+                let separator = if before.ends_with(']') || before.is_empty() {
+                    " "
+                } else {
+                    ", "
+                };
+                Some(format!(
+                    "\t#: inv {before}{separator}{}{after}",
+                    extra.join(", ")
+                ))
+            })();
+            (line, patched.unwrap_or(text))
+        })
+        .collect()
+}
+
 fn instr_sp_delta(instr: &Instr) -> Option<i128> {
     match instr {
         Instr::SubImm {
@@ -341,8 +448,10 @@ impl ThumbState {
             | Instr::CmpReg { .. }
             | Instr::CmnImm { .. }
             | Instr::CmnReg { .. }
+            | Instr::CmpShifted
             | Instr::TestFlags
             | Instr::Nop
+            | Instr::Barrier
             | Instr::B { .. }
             | Instr::BCond { .. }
             | Instr::Cbz { .. }
@@ -353,7 +462,9 @@ impl ThumbState {
                 self.set(*hi, None);
             }
             Instr::Predicated { instr, .. } => match **instr {
-                Instr::MovImm { rd, .. } | Instr::MovReg { rd, .. } => self.set(rd, None),
+                Instr::MovImm { rd, .. } | Instr::MovReg { rd, .. } | Instr::Movw { rd, .. } => {
+                    self.set(rd, None)
+                }
                 _ => {}
             },
         }
@@ -814,6 +925,94 @@ call_get2:
         assert_eq!(reqs["get2"][&Reg(0)].alignment, 4);
         assert!(!reqs["get2"][&Reg(0)].writable);
         assert_eq!(reqs["call_get2"][&Reg(0)].bytes, 8);
+    }
+
+    #[test]
+    fn loop_head_after_push_binds_sp_and_saved_slots() {
+        // An accumulating byte loop after `push {r4, lr}` (clang -O2 for Cortex-M4): `lr` is
+        // reused as a scratch register, so the invariant must say where the entry `lr` is.
+        let asm = "\
+.syntax unified
+.thumb
+.text
+.globl diff8
+.thumb_func
+.type diff8,%function
+diff8:
+    cbz r2, .LBB1_4
+    push {r4, lr}
+    subs r1, #1
+    subs r3, r0, #1
+    movs r4, #0
+.LBB1_2:
+    #: inv [m, a, b] r0: int(a), r1: int(p1 + x2 - m - 1), r2: int(m), r3: int(p0 + x2 - m - 1), r4: int(b) where 1 <= m <= x2 decreases m
+    ldrb.w r12, [r3, #1]
+    ldrb.w lr, [r1, #1]
+    subs r2, #1
+    eor.w r0, lr, r12
+    adds r3, #1
+    adds r1, #1
+    orrs r4, r0
+    cmp r2, #0
+    bne .LBB1_2
+    uxtb r0, r4
+    pop {r4, pc}
+.LBB1_4:
+    movs r0, #0
+    bx lr
+.size diff8, .-diff8
+";
+        let parsed = nocompiler_typed::thumb::parse::parse(asm).unwrap();
+        let func = &parsed.funcs[0];
+        let head = func
+            .instrs
+            .iter()
+            .find(|p| !p.annots.is_empty())
+            .unwrap()
+            .line;
+        let generated = "\t#: inv [m, a, b] r0: int(a), r1: int(p1 + x2 - m - 1), r2: int(m), \
+                         r3: int(p0 + x2 - m - 1), r4: int(b) where 1 <= m <= x2 decreases m\n";
+        let patched = bind_saved_frame(func, BTreeMap::from([(head, generated.to_owned())]));
+        assert_eq!(
+            patched[&head],
+            "\t#: inv [m, a, b] r0: int(a), r1: int(p1 + x2 - m - 1), r2: int(m), \
+             r3: int(p0 + x2 - m - 1), r4: int(b), sp: int(entry_sp - 8), \
+             [sp + 0, 4]: int(entry_r4), [sp + 4, 4]: int(entry_lr) \
+             where 1 <= m <= x2 decreases m\n"
+        );
+
+        // The checker accepts the patched invariant and rejects the generated one.
+        let sig = "#: fn diff8 [p0, p1, x2] in r0: int(p0), r1: int(p1), r2: int(x2) \
+                   borrow p0 |-> bytes[x2] ro, p1 |-> bytes[x2] ro \
+                   where p0 + (x2) < 4294967296, p1 + (x2) < 4294967296, 0 <= x2 < 4294967296 \
+                   out r0: int stack 8\n";
+        let with = |inv: &str| {
+            let body: String = asm
+                .lines()
+                .map(|line| {
+                    if line.trim_start().starts_with("#: inv") {
+                        inv.trim_end().to_owned() + "\n"
+                    } else {
+                        line.to_owned() + "\n"
+                    }
+                })
+                .collect();
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("diff8.s");
+            std::fs::write(
+                &file,
+                format!("{}{sig}{body}", Target::Thumb.header_directive()),
+            )
+            .unwrap();
+            nocompiler_typed::cli::run(vec![
+                "check".into(),
+                "--target".into(),
+                "thumb".into(),
+                file.to_string_lossy().into_owned(),
+            ]) == std::process::ExitCode::SUCCESS
+        };
+        assert!(with(&patched[&head]));
+        assert!(!with(generated));
     }
 
     #[test]

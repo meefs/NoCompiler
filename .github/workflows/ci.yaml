@@ -294,6 +294,9 @@ jobs:
           echo "c84d705711319112888f91315f3e4d93843b5b9c0de7f0dceac5f438d013c1dc  $RUNNER_TEMP/sail.tar.gz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/sail.tar.gz" -C "$RUNNER_TEMP"
           echo "SAIL_RISCV_SIM=$RUNNER_TEMP/sail-riscv-Linux-x86_64/bin/sail_riscv_sim" >> "$GITHUB_ENV"
+      # The Thumb C integration tests run llc and llvm-nm from the frontend's pinned sysroot.
+      - name: LLVM tools for nocompiler compile
+        run: rustup toolchain install nightly-2026-09-17 --profile minimal --component llvm-tools
       # The whole CLI verification suite, here where Lean is built: its tests that ask Lean
       # (safety_oracles_*, proof_check_audits_axioms, thumb_*) skip without it in the
       # Rust-only `test` job, and the two variables below make them fail here instead.

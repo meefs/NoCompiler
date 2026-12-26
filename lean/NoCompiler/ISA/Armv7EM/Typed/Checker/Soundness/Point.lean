@@ -71,11 +71,11 @@ theorem Prog.frameTable_sound (prof : Profile) (c : Code) (T : TokEnv32) :
         obtain ⟨⟨g, d⟩, hgd, heq⟩ := List.mem_map.1 hm
         cases heq
         exact ⟨g, hgd, rfl, rfl⟩
-    have hCallsOk : f.CalleesOk prof c D T := fun p hp => by
+    have hCallsOk : f.CalleesOkA prof c D T := fun p hp => by
       obtain ⟨Dg, h1, h2, h3, _⟩ := hRes p hp
       exact ⟨Dg, h1, h2, h3⟩
-    have hMeets : MeetsF prof c D f.entry T f.sig :=
-      f.check_soundIn c T hSelf hCallsOk body
+    have hMeets : MeetsFA prof c D f.entry T f.sig :=
+      f.check_soundA c T hSelf hCallsOk body
     let next := (f, D) :: table
     have hLibNext : Lib.Ok prof c T (frameLib next) := by
       intro e σ Dg hlu

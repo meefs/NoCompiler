@@ -4,12 +4,13 @@
 //! Random straight-line Thumb-2 programs over the integer and DSP instructions the model
 //! executes (`NoCompiler.ISA.Armv7EM.exec` under `Profile.withDsp`, the step every Cortex-M theorem
 //! is about) are assembled with clang for `thumbv7em`, linked with ld.lld and run under
-//! `qemu-arm -cpu cortex-m4` and `-cpu cortex-m7`. Operands lean on the boundaries (0, ±1, the
+//! `qemu-arm -cpu cortex-m4`, `-cpu cortex-m7` and `-cpu cortex-m33`. Operands lean on the boundaries (0, ±1, the
 //! 32-bit extremes, `0x8000`, halfword pairs) where saturation, the Q flag, carries and
 //! overflows differ. The programs mix 16- and 32-bit encodings, flag-setting forms, every
 //! shift, IT blocks (including flag-setting 16-bit forms inside them, which do not set flags),
 //! conditional branches, `cbz`/`cbnz`, loads and stores in every addressing mode with
-//! writeback, `ldrd`/`strd`, `ldm`/`stm`, `push`/`pop` and literal-pool loads.
+//! writeback, `ldrd`/`strd`, `ldm`/`stm`, `push`/`pop`, literal-pool loads and the SY
+//! barriers `dmb`/`dsb`/`isb`.
 //!
 //! Both runs stop at the program's `dump` label: qemu runs the dump code (stores of r0..r12,
 //! sp, lr and `mrs apsr`, then a `write` system call); Lean prints the same bytes from its final
@@ -70,6 +71,9 @@ const DST: [&str; 11] = [
 const SRC: [&str; 14] = [
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "lr",
 ];
+/// The CPUs every program runs on: ARMv7E-M (cortex-m4, cortex-m7) and ARMv8-M Mainline with
+/// the DSP extension (cortex-m33), whose integer and DSP instructions are the ARMv7E-M ones.
+const CPUS: [&str; 3] = ["cortex-m4", "cortex-m7", "cortex-m33"];
 const LOW: [&str; 8] = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
 const CONDS: [&str; 14] = [
     "eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le",
@@ -609,6 +613,17 @@ fn step(r: &mut Rng, label: &mut usize, depth: &mut u64) -> String {
             *label += 1;
             format!("adr.w {}, .L{label}\n  {}\n.L{label}:", dst(r), body(r, ""))
         }
+        17 => {
+            // a barrier between two stores and loads (no architectural effect: `Instr.barrier`)
+            format!(
+                "str {}, [r11, #{}]\n  {} sy\n  ldr {}, [r11, #{}]",
+                src(r),
+                4 * r.below(32),
+                r.pick(&["dmb", "dsb", "isb"]),
+                dst(r),
+                4 * r.below(32)
+            )
+        }
         _ => body(r, ""),
     }
 }
@@ -829,7 +844,7 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             .status()
             .is_ok_and(|s| s.success());
     assert!(probed, "clang or ld.lld failed on the probe program");
-    for cpu in ["cortex-m4", "cortex-m7"] {
+    for cpu in CPUS {
         let out = Command::new(&qemu)
             .args(["-cpu", cpu])
             .arg(dir.join("probe.elf"))
@@ -876,7 +891,7 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             .success();
         assert!(ok, "ld.lld failed on {}", obj.display());
         let mut dumps = Vec::new();
-        for cpu in ["cortex-m4", "cortex-m7"] {
+        for cpu in CPUS {
             let out = Command::new(&qemu)
                 .args(["-cpu", cpu])
                 .arg(&elf)
@@ -894,12 +909,14 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             mask_apsr(&mut d);
             dumps.push(d);
         }
-        assert_eq!(
-            dumps[0],
-            dumps[1],
-            "cortex-m4 and cortex-m7 differ on {}",
-            elf.display()
-        );
+        for (cpu, d) in CPUS.iter().zip(&dumps).skip(1) {
+            assert_eq!(
+                &dumps[0],
+                d,
+                "cortex-m4 and {cpu} differ on {}",
+                elf.display()
+            );
+        }
         want.push(hex(&dumps[0]));
 
         let e = parse(&std::fs::read(&elf).unwrap());
@@ -968,7 +985,10 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             ));
         }
     }
-    eprintln!("{n} programs compared against qemu-arm -cpu cortex-m4 and cortex-m7");
+    eprintln!(
+        "{n} programs compared against qemu-arm -cpu {}",
+        CPUS.join(", ")
+    );
     assert!(
         bad.is_empty(),
         "{} programs differ:\n{}",

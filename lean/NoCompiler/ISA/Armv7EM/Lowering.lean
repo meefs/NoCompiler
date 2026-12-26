@@ -13,6 +13,7 @@ namespace Lowering
 
 def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
+  | .barrier _ => some (fallthrough 4)
   | .it firstCond mask => some (enterIT firstCond mask)
   | .b imm width => some (branch imm width)
   | .bCond cond imm width => some (conditionalBranch cond imm width)
@@ -106,6 +107,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     (MOp.run sem ops (view s)).1 = (exec prof i s).elim .fault (fun s' => .ok (view s')) := by
   cases i <;> simp [lower] at hl
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
+  case barrier kind => subst ops; rw [nop_run, barrier_exec]; rfl
   case it firstCond mask => subst ops; rw [enterIT_run prof]
   case b imm width => subst ops; rw [branch_run prof]
   case bCond cond imm width => subst ops; rw [conditionalBranch_run prof]
@@ -221,6 +223,10 @@ def isa (prof : Profile) : IsaLowering 32 where
       subst ops
       rw [nop_run]
       simp [nop_ok]
+    case barrier kind =>
+      subst ops
+      rw [nop_run]
+      simp [barrier_ok]
     case b imm width =>
       subst ops
       rw [branch_run prof] at hnf ⊢

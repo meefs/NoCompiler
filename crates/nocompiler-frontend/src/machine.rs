@@ -475,6 +475,10 @@ impl MachineFunc {
     }
 
     pub fn from_thumb(func: &thumb::Func) -> Self {
+        // `b f` inside `f` (an assembly `while (1)`) branches to the entry, as in the checker.
+        let mut owned = func.clone();
+        owned.labels.entry(owned.name.clone()).or_insert(0);
+        let func = &owned;
         let n = func.instrs.len();
         let succ: Vec<Vec<usize>> = (0..n).map(|i| thumb_successors(func, i)).collect();
         let cfg = Cfg::new(n, succ);
@@ -482,8 +486,24 @@ impl MachineFunc {
         let points = func
             .instrs
             .iter()
-            .map(|p| {
-                let (op, cmp) = lower_thumb(&p.instr, &func.labels, n);
+            .enumerate()
+            .map(|(i, p)| {
+                let (op, cmp) = match (&p.instr, i.checked_sub(1).map(|j| &func.instrs[j].instr)) {
+                    // `movw rd, #lo; movt rd, #hi`: the constant `hi * 65536 + lo`.
+                    (thumb::Instr::Movt { rd, imm }, Some(thumb::Instr::Movw { rd: prev, .. }))
+                        if prev == rd =>
+                    {
+                        (
+                            MachineOp::AddImm {
+                                rd: Reg(*rd),
+                                rs1: Reg(*rd),
+                                imm: i64::from(*imm) << 16,
+                            },
+                            None,
+                        )
+                    }
+                    _ => lower_thumb(&p.instr, &func.labels, n),
+                };
                 MachinePoint {
                     line: p.line,
                     op,
@@ -529,6 +549,8 @@ impl MachineFunc {
         let reachable: BTreeSet<usize> = self.reverse_postorder.iter().copied().collect();
         let mut successors = vec![vec![]; preds.len()];
         for &node in &reachable {
+            // Unreachable code (e.g. repeated inline-asm `b .` after the first) is no input.
+            preds[node].retain(|p| reachable.contains(p));
             if let Some((latches, _)) = loops.get(&node) {
                 preds[node].retain(|p| !latches.contains(p));
             }
@@ -1258,7 +1280,9 @@ fn thumb_successors(func: &thumb::Func, index: usize) -> Vec<usize> {
     let next = (index + 1 < n).then_some(index + 1);
     let label = |name: &str| func.labels.get(name).copied().filter(|&t| t < n);
     match &func.instrs[index].instr {
-        thumb::Instr::Bx { cond: None, .. } | thumb::Instr::Pop { pop_pc: true, .. } => vec![],
+        thumb::Instr::Bx { cond: None, .. }
+        | thumb::Instr::Pop { pop_pc: true, .. }
+        | thumb::Instr::Udf => vec![],
         thumb::Instr::B { target } => label(target).into_iter().collect(),
         thumb::Instr::BCond { target, .. } | thumb::Instr::Cbz { target, .. } => {
             let mut out = Vec::new();
@@ -1306,7 +1330,7 @@ fn lower_thumb(
             },
             Some(CmpUpdate::Clear),
         ),
-        T::Nop | T::It { .. } => (MachineOp::Nop, None),
+        T::Nop | T::Barrier | T::It { .. } => (MachineOp::Nop, None),
         T::MulLong { lo, hi, .. } => (
             MachineOp::Clobber {
                 clobbers: vec![Reg(*lo), Reg(*hi)],
@@ -1315,10 +1339,12 @@ fn lower_thumb(
             None,
         ),
         // A conditional move may or may not write its register; the flags are unchanged.
-        // The parser predicates only `mov` (register or immediate).
+        // The parser predicates only `mov` (register or immediate) and `movw`.
         T::Predicated { instr, .. } => {
             let clobbers = match **instr {
-                T::MovImm { rd, .. } | T::MovReg { rd, .. } => vec![Reg(rd)],
+                T::MovImm { rd, .. } | T::MovReg { rd, .. } | T::Movw { rd, .. } => {
+                    vec![Reg(rd)]
+                }
                 _ => vec![],
             };
             (
@@ -1476,7 +1502,7 @@ fn lower_thumb(
                 rhs: CmpRhs::Reg(Reg(*rm)),
             }),
         ),
-        T::CmnImm { .. } | T::CmnReg { .. } | T::TestFlags => {
+        T::CmnImm { .. } | T::CmnReg { .. } | T::CmpShifted | T::TestFlags => {
             (MachineOp::Nop, Some(CmpUpdate::Clear))
         }
         T::Saturate { rd } => (

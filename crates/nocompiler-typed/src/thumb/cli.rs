@@ -140,20 +140,83 @@ pub(crate) fn check_sources<'a>(
             })
             .collect()
     };
+    // Assumed contracts (`extern fn`, `unsafe fn`): callable, never checked here.
+    let assumed: std::collections::BTreeSet<&str> = signatures
+        .values()
+        .filter(|s| s.kind != FnKind::Safe && check::callable(s))
+        .map(|s| s.name.as_str())
+        .collect();
     let (order, blocked) = crate::checker::cfg::callee_order(
         &safe,
         dependencies,
-        |_| false,
+        |callee| assumed.contains(callee),
         crate::checker::cfg::CalleeOrder::FirstReady,
     );
     if !blocked.is_empty() {
+        // Report each blocked function as a rejection at its first call that has no contract
+        // (or that closes a cycle), like any other rejected function, so a caller can still
+        // check the remaining functions on their own.
+        let mut reported = false;
+        for name in &blocked {
+            let Some(func) = functions.iter().find(|f| f.name == *name) else {
+                continue;
+            };
+            let call = func.instrs.iter().find_map(|p| match &p.instr {
+                parse::Instr::Bl { target } if !assumed.contains(target.as_str()) => {
+                    let missing = signatures.get(target).is_none_or(|s| !check::callable(s));
+                    let blocked_callee = blocked.contains(&target.as_str());
+                    (missing || blocked_callee).then_some((p.line, target, missing))
+                }
+                _ => None,
+            });
+            if let Some((line, target, missing)) = call {
+                let why = if missing {
+                    format!("callee {target} has no Thumb contract")
+                } else {
+                    format!(
+                        "callee {target} is in a call cycle or calls a function without a contract"
+                    )
+                };
+                eprintln!("{name}: rejected [call-sig] at line {line}: {why}");
+                reported = true;
+            }
+        }
+        if reported {
+            return ExitCode::FAILURE;
+        }
         return fail(format!(
             "missing safe callee or recursive call among {}",
             blocked.join(", ")
         ));
     }
-    let has_calls = safe.iter().any(|name| !dependencies(name).is_empty());
+    // An external contract switches the entire module to per-function proofs.
+    // Every caller then needs a hypothesis for each direct callee, even a checked one.
+    let mut assuming: BTreeMap<String, Vec<String>> = safe
+        .iter()
+        .filter_map(|name| {
+            let callees: std::collections::BTreeSet<String> =
+                dependencies(name).into_iter().collect();
+            (!callees.is_empty()).then(|| (name.to_string(), callees.into_iter().collect()))
+        })
+        .collect();
+    let has_calls = !assuming.is_empty();
+    let called_assumed: std::collections::BTreeSet<&str> = assuming
+        .values()
+        .flatten()
+        .filter_map(|c| assumed.get(c.as_str()).copied())
+        .collect();
+    if called_assumed.is_empty() {
+        assuming.clear();
+    }
     if image.is_some() {
+        for sig in called_assumed.iter().map(|name| &signatures[*name]) {
+            let _ = writeln!(
+                out,
+                "def sig_{} : NoCompiler.Typed.Sig := {}",
+                sig.name,
+                lean_sig(sig)
+            );
+        }
         for sig in safe.iter().map(|name| &signatures[*name]) {
             let _ = writeln!(
                 out,
@@ -255,6 +318,26 @@ pub(crate) fn check_sources<'a>(
                         .collect::<Vec<_>>()
                         .join(", ");
                     let slots = lean_bindings(&point.slots.wide);
+                    // Known `i32` fields of the signature's unguarded borrows, as word field
+                    // facts (the Lean `FieldFact`, numbered by the borrow).
+                    let fields = point
+                        .caps
+                        .iter()
+                        .filter(|cap| cap.guard == nocompiler_logic::integer::checked::formula::Formula::True)
+                        .filter_map(|cap| match (&cap.origin, &cap.kind) {
+                            (Some(index), crate::language::sig::CapKind::Bytes { i32s, .. }) => {
+                                Some(i32s.iter().map(move |(offset, value)| {
+                                    format!(
+                                        "{{ cap := {index}, off := ({offset} : Int), val := {}, byte := false }}",
+                                        lean_lin(value)
+                                    )
+                                }))
+                            }
+                            _ => None,
+                        })
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     let flags = point.extra.as_ref().map_or_else(
                         || "none".into(),
                         |cmp| {
@@ -267,7 +350,7 @@ pub(crate) fn check_sources<'a>(
                         },
                     );
                     format!(
-                        "{{ regs := {registers}, facts := [{facts}], slots4 := {slots}, flags := {flags}{it} }}"
+                        "{{ regs := {registers}, facts := [{facts}], slots4 := {slots}, fld := [{fields}], flags := {flags}{it} }}"
                     )
                 },
             );
@@ -305,7 +388,9 @@ pub(crate) fn check_sources<'a>(
         return fail("no safe Thumb functions have a signature".into());
     }
     if image.is_some() {
-        let linked_program = has_calls || args.certs;
+        // A closed program needs every callee checked in it: with an assumed callee each
+        // function is checked on its own, under its callees' contracts.
+        let linked_program = (has_calls || args.certs) && assuming.is_empty();
         if linked_program {
             let functions = order
                 .iter()
@@ -313,10 +398,16 @@ pub(crate) fn check_sources<'a>(
                 .collect::<Vec<_>>();
             let _ = writeln!(out, "def program : List Fn := [{}]", functions.join(", "));
         }
-        return crate::cli::check_thumb_lean(file, &out, args, linked_program);
+        return crate::cli::check_thumb_lean(file, &out, args, linked_program, &assuming);
     }
     for name in checked {
-        println!("{name}: checked (Thumb assembly)");
+        match assuming.get(name.as_str()) {
+            Some(callees) => println!(
+                "{name}: checked (Thumb assembly, assuming the contracts of {})",
+                callees.join(", ")
+            ),
+            None => println!("{name}: checked (Thumb assembly)"),
+        }
     }
     ExitCode::SUCCESS
 }

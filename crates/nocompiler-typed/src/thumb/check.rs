@@ -153,7 +153,7 @@ fn check_it_blocks(func: &Func, successors: &[Vec<usize>]) -> Result<(), CheckEr
                     } | Instr::RsbImm {
                         set_flags: false,
                         ..
-                    }
+                    } | Instr::Movw { .. }
                 ) {
                     return bad("unsupported instruction in an IT block");
                 }
@@ -275,26 +275,50 @@ fn preserves_readonly_fields(
     })
 }
 
+/// The offset of `address` from `base`: a constant difference, or (as the Lean `fieldAddr?`)
+/// one that follows after replacing the entry `sp` variable by its `in sp` value (`alias`).
+fn field_offset(
+    state: &Ty,
+    facts: &[Formula],
+    address: &Lin,
+    base: &Lin,
+    alias: Option<&(Lin, Lin)>,
+) -> Option<i128> {
+    let diff = address.sub(base)?;
+    diff.as_const().or_else(|| {
+        let (entry, value) = alias?;
+        let offset = diff.sub(&entry.sub(value)?)?.as_const()?;
+        entails(state, facts, &Formula::eq(&diff, &Lin::konst(offset))?).then_some(offset)
+    })
+}
+
 fn read_field(
     state: &Ty,
     facts: &[Formula],
     address: &Lin,
     width: u8,
     signed: bool,
+    alias: Option<&(Lin, Lin)>,
 ) -> Option<Lin> {
     state.caps.iter().find_map(|clause| {
         if !entails(state, facts, &clause.guard) {
             return None;
         }
         let CapKind::Bytes {
-            base, fields, u8s, ..
+            base,
+            fields,
+            u8s,
+            i32s,
+            ..
         } = &clause.kind
         else {
             return None;
         };
-        let offset = address.sub(base)?.as_const()?;
+        let offset = field_offset(state, facts, address, base, alias)?;
         match (width, signed) {
             (1, false) => u8s.get(&offset).cloned(),
+            // As the Lean entry field facts: an `i32` field is the word there modulo 2^32.
+            (4, _) if i32s.contains_key(&offset) => i32s.get(&offset).cloned(),
             (4, _) => fields.get(&offset).cloned().or_else(|| {
                 let whole = fields.get(&offset.checked_sub(4)?)?;
                 whole
@@ -559,6 +583,18 @@ fn effect(instr: &Instr, state: &Ty, base: &[Formula]) -> Option<(u8, AddSub<u8>
         .then_some((rd, AddSub { lhs, rhs, subtract }))
 }
 
+/// A `bl` target: a checked (`fn`) function, or an assumed contract (`extern fn`, `unsafe fn`)
+/// whose body is not checked. A call of an assumed contract is sound only under that contract;
+/// the CLI reports it as an assumption.
+pub(crate) fn callable(sig: &Sig) -> bool {
+    matches!(
+        sig.kind,
+        crate::language::syntax::FnKind::Safe
+            | crate::language::syntax::FnKind::Extern
+            | crate::language::syntax::FnKind::Unsafe
+    ) && supported_signature(sig)
+}
+
 fn supported_signature(sig: &Sig) -> bool {
     !(sig.syscall
         || sig.frame.is_some()
@@ -580,7 +616,6 @@ fn supported_signature(sig: &Sig) -> bool {
 
 pub(super) fn supports_lean(sig: &Sig) -> bool {
     supported_signature(sig)
-        && !sig.partial
         && sig.take.is_empty()
         && sig.give.is_empty()
         && sig.borrow.iter().all(|clause| {
@@ -772,6 +807,7 @@ fn call(
         }
     }
     let mut loans = Vec::new();
+    let mut frame_writes = Vec::new();
     for clause in &callee.borrow {
         let CapKind::Bytes {
             base: address,
@@ -779,11 +815,17 @@ fn call(
             mode,
             fields,
             u8s,
+            i32s,
             ..
         } = &clause.kind
         else {
             return Err(error(Rule::CallCap, "expected a byte borrow"));
         };
+        if !i32s.is_empty() {
+            // As the Lean `sigOk`: a callee's borrow states no `i32` fields its caller
+            // would have to establish.
+            return Err(error(Rule::CallCap, "callee borrow has i32 fields"));
+        }
         let invalid = || error(Rule::CallCap, "overflow in callee borrow");
         let guard = clause
             .guard
@@ -849,7 +891,18 @@ fn call(
                 sources.push(Formula::and(requirements));
             }
         }
-        if !under_guard(valid) || !under_guard(Formula::or(sources)) {
+        // As the Lean `callerCovers`: some held borrow covers the loan; otherwise the loan
+        // must lie in the caller's own frame at or above the current sp (`frameCovers`: an
+        // sret result slot or outgoing stack arguments), unguarded and without fields.
+        let held_cover = under_guard(Formula::or(sources.clone()));
+        let in_frame = fields.is_empty()
+            && u8s.is_empty()
+            && clause.guard == Formula::True
+            && under_guard(Formula::and(vec![
+                Formula::le(sp, &address).ok_or_else(invalid)?,
+                Formula::le(&end, entry_sp).ok_or_else(invalid)?,
+            ]));
+        if !under_guard(valid) || !(held_cover || in_frame) {
             return Err(error(
                 Rule::CallCap,
                 "callee borrow is outside caller permissions",
@@ -872,14 +925,25 @@ fn call(
                 "callee may overwrite a read-only field",
             ));
         }
+        if *mode == Mode::Rw && !held_cover {
+            frame_writes.push((address.clone(), end.clone()));
+        }
         loans.push((address, end, *mode, guard));
     }
 
+    // As the Lean `slotKept`: a slot survives when it is at or above sp and apart from each
+    // writable loan of the caller's frame.
     let slots =
         crate::checker::point::stable_slots(&state.slots.wide, std::iter::empty(), |offset| {
-            entry_sp
-                .add_const(offset)
-                .is_some_and(|address| le(sp, &address))
+            entry_sp.add_const(offset).is_some_and(|address| {
+                le(sp, &address)
+                    && frame_writes.iter().all(|(start, end)| {
+                        le(end, &address)
+                            || address
+                                .add_const(4)
+                                .is_some_and(|slot_end| le(&slot_end, start))
+                    })
+            })
         });
     let overflow = || error(Rule::Syntax, "overflow in call result");
     let (regs, output) = crate::checker::program::call_registers(
@@ -927,6 +991,13 @@ fn call(
     crate::checker::program::restore_borrowed_fields(&mut state.caps, callee, &output, retained)
         .ok_or_else(overflow)?;
     crate::checker::program::remove_taken(&mut state.caps, taken);
+    // As the Lean `applyCall`, whose result tracks no field facts: the `i32` fields (the
+    // stacked arguments) are not known after a call.
+    for cap in &mut state.caps {
+        if let CapKind::Bytes { i32s, .. } = &mut cap.kind {
+            i32s.clear();
+        }
+    }
     for clause in crate::checker::program::given_capabilities(callee, &output) {
         let clause = clause.ok_or_else(overflow)?;
         if let Some(fact) = capability_facts(
@@ -1023,6 +1094,20 @@ pub(super) fn function(
             }
         }
     }
+    // As the Lean `baseFacts`: an `in` binding of a kept register (`in sp: int(e)`, the
+    // caller's stacked arguments) is congruent to its entry variable at every point.
+    let mut sp_alias = None;
+    for (r, value) in &sig.ins {
+        if let Some(&(_, var)) = kept.iter().find(|(k, _)| *k == r.0) {
+            base.push(
+                congruence(&Lin::var(var), value)
+                    .ok_or_else(|| error(Rule::Syntax, sig.line, "overflow in an entry binding"))?,
+            );
+            if r.0 == SP {
+                sp_alias = Some((Lin::var(var), value.clone()));
+            }
+        }
+    }
     let entry_sp = &entry.regs[&SP];
     let stack_start = entry_sp
         .add_const(-sig.stack)
@@ -1040,6 +1125,8 @@ pub(super) fn function(
         func.labels
             .get(label)
             .copied()
+            // `b f` inside `f` (as `while (1)` written in assembly): back to the entry point.
+            .or_else(|| (label == func.name).then_some(0))
             .filter(|&target| target < count)
             .ok_or_else(|| {
                 error(
@@ -1128,6 +1215,14 @@ pub(super) fn function(
                 p.line,
                 "missing decreases measure",
             ));
+        }
+        // The signature's entry facts are over its parameters, which no instruction changes:
+        // every annotated point keeps them (each incoming edge still has to establish them,
+        // in Lean by `Fn.sub`).
+        for fact in &sig.pre {
+            if !facts.contains(fact) {
+                facts.push(fact.clone());
+            }
         }
         let binding = |binding: &crate::language::syntax::SRegTy, facts: &mut Vec<Formula>| {
             let expr = binding.expr.as_ref().ok_or_else(|| {
@@ -1609,7 +1704,7 @@ pub(super) fn function(
                         });
                         return Ok(conditional_edges(&state, target, index + 1, guards));
                     }
-                    Instr::It { .. } | Instr::Nop => {}
+                    Instr::It { .. } | Instr::Nop | Instr::Barrier => {}
                     Instr::Predicated { cond, instr } => {
                         // Taken: the update with the condition's fact; skipped: the state with the
                         // negated fact. Both continue at the next instruction (flags unchanged).
@@ -1617,6 +1712,7 @@ pub(super) fn function(
                             Instr::MovImm { rd, imm, .. } => {
                                 (rd, Some(Lin::konst((imm as i128).rem_euclid(WORD))))
                             }
+                            Instr::Movw { rd, imm } => (rd, Some(Lin::konst(i128::from(imm)))),
                             Instr::MovReg { rd, rm, .. } if rm < SP => {
                                 (rd, state.regs.get(&rm).cloned())
                             }
@@ -1658,18 +1754,29 @@ pub(super) fn function(
                     Instr::Bl { target } => {
                         let callee = signatures
                             .get(target)
-                            .filter(|sig| {
-                                sig.kind == crate::language::syntax::FnKind::Safe
-                                    && supported_signature(sig)
-                            })
+                            .filter(|sig| callable(sig))
                             .ok_or_else(|| {
                                 error(
                                     Rule::CallSig,
                                     p.line,
-                                    "expected a safe Thumb callee signature",
+                                    "expected a safe, extern or unsafe Thumb callee signature",
                                 )
                             })?;
                         call(&mut state, names, callee, sig, &base, &entry_sp, p.line)?;
+                        // A callee that never returns (`post false`): the code after the call
+                        // is unreachable. Its return address must still lie in this function
+                        // (the Lean `Fn.callNext`), so a trailing call needs an instruction after
+                        // it (a trap).
+                        if callee.no_return() {
+                            if index + 1 >= func.instrs.len() {
+                                return Err(error(
+                                    Rule::Cfg,
+                                    p.line,
+                                    "a call that never returns must not be the last instruction",
+                                ));
+                            }
+                            return Ok(Step::Edges(Vec::new()));
+                        }
                     }
                     Instr::Movt { rd, imm } if *rd < SP || *rd == LR => {
                         let old = state.regs.get(rd).and_then(Lin::as_const).ok_or_else(|| {
@@ -1703,8 +1810,12 @@ pub(super) fn function(
                                     right: right.clone(),
                                 });
                     }
-                    Instr::CmnImm { .. } | Instr::CmnReg { .. } => {
-                        // CMN sets flags from addition, not subtraction.
+                    Instr::CmnImm { .. }
+                    | Instr::CmnReg { .. }
+                    | Instr::CmpShifted
+                    | Instr::TestFlags => {
+                        // CMN sets flags from addition, not subtraction; a shifted operand
+                        // and TST (flags of an AND) are not tracked.
                         state.extra = None;
                     }
                     Instr::Load {
@@ -1745,7 +1856,8 @@ pub(super) fn function(
                                 "load is not covered by an aligned byte range",
                             ));
                         }
-                        let field = read_field(&state, &base, &address, *width, *signed);
+                        let field =
+                            read_field(&state, &base, &address, *width, *signed, sp_alias.as_ref());
                         if let Some((reg, value)) = writeback {
                             state.regs.insert(reg, value);
                         }
@@ -1803,6 +1915,68 @@ pub(super) fn function(
                             state
                                 .facts
                                 .splice(0..0, Formula::unsigned_bounds(&value, WORD).unwrap());
+                            state.regs.insert(reg, value);
+                        }
+                    }
+                    Instr::Ldrd {
+                        rt,
+                        rt2,
+                        mode:
+                            mode @ (AddrMode::Offset { .. }
+                            | AddrMode::PreIndex { .. }
+                            | AddrMode::PostIndex { .. }),
+                    } if (*rt < SP || *rt == LR) && (*rt2 < SP || *rt2 == LR) && rt != rt2 => {
+                        // As the Lean `loadDual`: the address once, a 4-aligned word load into
+                        // `rt`, a word load at address + 4 into `rt2`, then the writeback (the
+                        // decoder refuses a base that is either target, or sp with writeback).
+                        let (address, writeback) = memory_address(&state, &base, mode, *rt)
+                            .filter(|(_, wb)| {
+                                wb.as_ref().is_none_or(|(reg, _)| reg != rt2 && *reg != SP)
+                            })
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::Profile,
+                                    p.line,
+                                    "unsupported or unknown Thumb load address",
+                                )
+                            })?;
+                        let second = address.add_const(4).ok_or_else(|| {
+                            error(Rule::Syntax, p.line, "overflow in an index expression")
+                        })?;
+                        let mut values = Vec::new();
+                        for (address, align) in [(&address, 4), (&second, 1)] {
+                            let access = Access { address, width: 4 };
+                            if memory_region(&state, &base, sig, &stack_start, access, align, false)
+                                .is_none()
+                            {
+                                return Err(error(
+                                    Rule::MemBounds,
+                                    p.line,
+                                    "load is not covered by an aligned byte range",
+                                ));
+                            }
+                            let known =
+                                read_field(&state, &base, address, 4, false, sp_alias.as_ref())
+                                    .or_else(|| {
+                                        slot(address)
+                                            .and_then(|offset| state.slots.wide.get(&offset))
+                                            .cloned()
+                                    });
+                            values.push(match known {
+                                Some(value) => value,
+                                None => {
+                                    let value = Lin::var(names.fresh("x"));
+                                    state.facts.splice(
+                                        0..0,
+                                        Formula::unsigned_bounds(&value, WORD).unwrap(),
+                                    );
+                                    value
+                                }
+                            });
+                        }
+                        state.regs.insert(*rt, values[0].clone());
+                        state.regs.insert(*rt2, values[1].clone());
+                        if let Some((reg, value)) = writeback {
                             state.regs.insert(reg, value);
                         }
                     }

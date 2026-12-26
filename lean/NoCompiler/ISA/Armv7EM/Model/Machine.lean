@@ -884,6 +884,7 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
             let newIt : BitVec 8 := firstCond ++ mask
             some { s with pc := nextPc, itState := newIt }
         | .nop _ => some (finish s)
+        | .barrier _ => some (finish s)
         -- Explicit ARMv7E-M DSP extension semantics (only reachable when prof.dsp = true)
         | .smlaxy rd rn rm ra nTop mTop =>
           if rd == NoCompiler.ISA.Armv7EM.Reg4.pc then none

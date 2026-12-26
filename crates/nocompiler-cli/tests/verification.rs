@@ -1322,3 +1322,484 @@ fn export_writes_definitions_and_the_binding() {
     let text = std::fs::read_to_string(&all).unwrap();
     assert!(text.contains("namespace add3"), "{text}");
 }
+
+#[test]
+fn thumb_compile_rejects_incompatible_options() {
+    for (target, flag, value, expected) in [
+        (
+            "aarch64",
+            "--device-regions",
+            Some("regions"),
+            "--target thumb only",
+        ),
+        ("thumb", "--cmse", None, "--cpu cortex-m33"),
+    ] {
+        let mut args = vec![
+            "compile",
+            "input.c",
+            "--function",
+            "f",
+            "--target",
+            target,
+            flag,
+        ];
+        args.extend(value);
+        let output = nc(&args, 2);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            message.contains(flag) && message.contains(expected),
+            "{message}"
+        );
+    }
+}
+
+/// `compile --cpu cortex-m33`: an ARMv8-M Mainline build with the SY barriers is checked and
+/// proved (barriers step like `nop`); the same code with a store past its borrow is rejected,
+/// barriers or not.
+#[test]
+fn thumb_compile_cortex_m33_barriers() {
+    if !lean_ready("thumb_compile_cortex_m33_barriers") {
+        return;
+    }
+    let dir = Temp::new("thumb-m33");
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let source = dir.path("publish.c");
+    std::fs::write(
+        &source,
+        "#if !defined(__ARM_FEATURE_CMSE) || !(__ARM_FEATURE_CMSE & 2)\n\
+         #error expected a secure build with -mcmse\n\
+         #endif\n\
+         void publish(volatile int *flag, int *data, int v) {\n\
+           data[0] = v;\n\
+           __builtin_arm_dmb(15);\n\
+           *flag = 1;\n\
+           __builtin_arm_dsb(15);\n\
+           __builtin_arm_isb(15);\n\
+         }\n\
+         struct word { int w; };\n\
+         void overrun(struct word *data, int v) {\n\
+           __builtin_arm_dsb(15);\n\
+           ((int *)data)[1] = v;\n\
+           __builtin_arm_dmb(15);\n\
+         }\n\
+         unsigned clamp_tick(unsigned a, unsigned b) { return a > (b >> 6) ? 0u : a; }\n\
+         int get_attr(unsigned item, unsigned *attr, volatile unsigned *reg) {\n\
+           if (attr == 0) return 1;\n\
+           *attr = ((~reg[0] & item) != 0u) ? 17u : 16u;\n\
+           return 0;\n\
+         }\n\
+         unsigned pick(int sector, unsigned *out) {\n\
+           unsigned v = (sector > 7) ? 8236u : 8200u;\n\
+           *out = v;\n\
+           return v;\n\
+         }\n\
+         ",
+    )
+    .unwrap();
+    let out = dir.path("out");
+    let run = |function: &str, code: i32| {
+        nc(
+            &[
+                "compile",
+                &source,
+                "--target",
+                "thumb",
+                "--cpu",
+                "cortex-m33",
+                "--cmse",
+                "--function",
+                function,
+                "-o",
+                &out,
+                "--lean-dir",
+                lean.to_str().unwrap(),
+                "--prove",
+            ],
+            code,
+        )
+    };
+    let accepted = run("publish", 0);
+    let stdout = String::from_utf8_lossy(&accepted.stdout);
+    assert!(stdout.contains("publish: checked (lean)"), "{stdout}");
+    let report: Value =
+        serde_json::from_slice(&std::fs::read(dir.path("out/current/report.json")).unwrap())
+            .unwrap();
+    assert_eq!(report["target"], "thumbv8m.main-none-eabi", "{report}");
+    let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+    for barrier in ["dmb\tsy", "dsb\tsy", "isb\tsy"] {
+        assert!(assembly.contains(barrier), "{barrier}: {assembly}");
+    }
+    // `data` is lent one `struct word` (4 bytes): the store at `data + 4` is outside it.
+    let rejected = run("overrun", 1);
+    let stdout = String::from_utf8_lossy(&rejected.stdout);
+    assert!(
+        stdout.contains("overrun: REJECTED") && stdout.contains("[mem-write]"),
+        "{stdout}"
+    );
+    // `cmp.w r0, r1, lsr #6` (HAL_GetTick at -Os): the flags are not tracked, both arms checked.
+    let accepted = run("clamp_tick", 0);
+    let stdout = String::from_utf8_lossy(&accepted.stdout);
+    assert!(stdout.contains("clamp_tick: checked (lean)"), "{stdout}");
+    let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+    assert!(assembly.contains("cmp.w\tr0, r1, lsr #6"), "{assembly}");
+    // `tst r2, r0` (HAL_PWR_GetConfigAttributes): flags not tracked.
+    let accepted = run("get_attr", 0);
+    let stdout = String::from_utf8_lossy(&accepted.stdout);
+    assert!(stdout.contains("get_attr: checked (lean)"), "{stdout}");
+    let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+    assert!(assembly.contains("\ttst\t"), "{assembly}");
+    // `movwgt` in an IT block (FLASH_Erase_Sector at -Os on cortex-m33).
+    let accepted = run("pick", 0);
+    let stdout = String::from_utf8_lossy(&accepted.stdout);
+    assert!(stdout.contains("pick: checked (lean)"), "{stdout}");
+    let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+    assert!(assembly.contains("movwgt"), "{assembly}");
+}
+
+/// Functions that never return (OEMiROT's `Error_Handler` and `NVIC_SystemReset`) and a polling
+/// loop: `partial` contracts (Lean `MeetsFP`), `ensures false` for the `noreturn` ones, and a
+/// caller whose code after the call is unreachable (a trap). Each is checked in Lean.
+/// `Error_Handler` is in a section of its own, as in OEMiROT (`.BL2_Error_Code`, after `.text`).
+#[test]
+fn thumb_compile_noreturn() {
+    if !lean_ready("thumb_compile_noreturn") {
+        return;
+    }
+    let dir = Temp::new("thumb-noreturn");
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let source = dir.path("noreturn.c");
+    std::fs::write(
+        &source,
+        "__attribute__((noreturn, noinline, section(\".BL2_Error_Code\")))\n\
+         void Error_Handler(void) { while (1) { } }\n\
+         int checked_add(int a, int b) {\n\
+           if (a < 0 || b < 0) Error_Handler();\n\
+           return a + b;\n\
+         }\n\
+         #define AIRCR (*(volatile unsigned *)0xE000ED0CUL)\n\
+         __attribute__((noreturn)) void system_reset(void) {\n\
+           __builtin_arm_dsb(15);\n\
+           AIRCR = (0x5FAUL << 16) | (AIRCR & (7UL << 8)) | (1UL << 2);\n\
+           __builtin_arm_dsb(15);\n\
+           for (;;) { __asm volatile (\"nop\"); }\n\
+         }\n\
+         #define STATUS (*(volatile unsigned *)0xE000E010UL)\n\
+         void wait_ready(void) { while ((STATUS & 0x10000u) == 0u) { } }\n\
+         __attribute__((noinline)) void fih_panic_loop(void) {\n\
+           __asm volatile (\"b fih_panic_loop\");\n\
+           __asm volatile (\"b fih_panic_loop\");\n\
+         }\n\
+         ",
+    )
+    .unwrap();
+    let regions = dir.path("regions");
+    std::fs::write(&regions, "SCS 0xe000e000 0x1000 rw\n").unwrap();
+    let out = dir.path("out");
+    let output = nc(
+        &[
+            "compile",
+            &source,
+            "--target",
+            "thumb",
+            "--cpu",
+            "cortex-m33",
+            "--opt-level",
+            "s",
+            "--device-regions",
+            &regions,
+            "--function",
+            "Error_Handler",
+            "--function",
+            "checked_add",
+            "--function",
+            "system_reset",
+            "--function",
+            "wait_ready",
+            "--function",
+            "fih_panic_loop",
+            "-o",
+            &out,
+            "--lean-dir",
+            lean.to_str().unwrap(),
+            "--prove",
+        ],
+        0,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let ledger: Value =
+        serde_json::from_slice(&std::fs::read(dir.path("out/current/ledger.json")).unwrap())
+            .unwrap();
+    let handler = ledger["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "Error_Handler")
+        .unwrap();
+    assert_eq!(handler["evidence"]["kind"], "partial");
+    // MCUboot's `fih_panic_loop`: inline `b` to its own entry, repeated (unreachable copies).
+    for name in [
+        "Error_Handler",
+        "checked_add",
+        "system_reset",
+        "wait_ready",
+        "fih_panic_loop",
+    ] {
+        assert!(
+            stdout.contains(&format!("{name}: checked (lean)")),
+            "{name}: {stdout}"
+        );
+    }
+    let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+    assert!(
+        assembly.contains("#: fn Error_Handler [] partial ensures false"),
+        "{assembly}"
+    );
+    // the caller of a function that never returns is `partial`, and a trap (`udf #254`)
+    // follows the call
+    assert!(assembly.contains("bl\tError_Handler"), "{assembly}");
+    assert!(assembly.contains(".inst.n\t0xdefe"), "{assembly}");
+}
+
+/// A callee that never returns, defined in another object and given as an assumed contract
+/// (`#: partial extern fn Error_Handler … where false`): its caller is proved `MeetsFP` under
+/// `Fn.CalleesOkA`, and a checked `noreturn` leaf of the same run `MeetsFP` outright.
+#[test]
+fn thumb_compile_noreturn_assumed() {
+    if !lean_ready("thumb_compile_noreturn_assumed") {
+        return;
+    }
+    let dir = Temp::new("thumb-noreturn-assumed");
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let source = dir.path("caller.c");
+    std::fs::write(
+        &source,
+        "__attribute__((noreturn, noinline)) void spin(void) { while (1) { } }\n\
+         __attribute__((noinline)) int increment(int x) { return x + 1; }\n\
+         int twice(int x) { return increment(x) + 1; }\n\
+         void Error_Handler(void);\n\
+         int checked_add(int a, int b) { if (a < 0 || b < 0) Error_Handler(); return a + b; }\n",
+    )
+    .unwrap();
+    let stub = dir.path("stub.s");
+    std::fs::write(
+        &stub,
+        ".syntax unified\n.thumb\n.text\n.globl Error_Handler\n.thumb_func\n\
+         .type Error_Handler,%function\nError_Handler:\n    b Error_Handler\n",
+    )
+    .unwrap();
+    let object = dir.path("stub.o");
+    let output = Command::new("clang")
+        .args([
+            "--target=thumbv8m.main-none-eabi",
+            "-c",
+            &stub,
+            "-o",
+            &object,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let contracts = dir.path("eh.contracts");
+    std::fs::write(
+        &contracts,
+        "#: partial extern fn Error_Handler [] out r0: int where false stack 0\n",
+    )
+    .unwrap();
+    let out = dir.path("out");
+    let output = nc(
+        &[
+            "compile",
+            &source,
+            "--target",
+            "thumb",
+            "--cpu",
+            "cortex-m33",
+            "--opt-level",
+            "s",
+            "--function",
+            "spin",
+            "--function",
+            "increment",
+            "--function",
+            "twice",
+            "--function",
+            "checked_add",
+            "--link",
+            &object,
+            "--extern-contracts",
+            &contracts,
+            "-o",
+            &out,
+            "--lean-dir",
+            lean.to_str().unwrap(),
+            "--prove",
+            "--allow-assumptions",
+        ],
+        0,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("checked_add: checked (lean, assuming the contracts of Error_Handler)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("spin: checked (lean)"), "{stdout}");
+    let ledger: Value =
+        serde_json::from_slice(&std::fs::read(dir.path("out/current/ledger.json")).unwrap())
+            .unwrap();
+    let function = |name: &str| {
+        ledger["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == name)
+            .unwrap()
+    };
+    for (name, kind, status) in [
+        ("spin", "partial", "proved"),
+        ("checked_add", "partial", "proved_assuming"),
+        ("increment", "total", "proved"),
+        ("twice", "total", "proved_assuming"),
+    ] {
+        assert_eq!(function(name)["evidence"]["kind"], kind, "{name}");
+        assert_eq!(function(name)["status"], status, "{name}");
+    }
+    assert_eq!(
+        function("twice")["assumed_callee_contracts"],
+        serde_json::json!(["increment"])
+    );
+    let proof = std::fs::read_to_string(dir.path("out/current/Proof.lean")).unwrap();
+    assert!(
+        proof.contains("Fn.check_soundP fn_checked_add")
+            && proof.contains("Fn.check_soundFP fn_spin")
+            && proof.contains("Fn.check_soundIn fn_twice"),
+        "{proof}"
+    );
+}
+
+/// A two-word struct returned through `sret` and passed by value as `[2 x i32]` (MCUboot's
+/// `fih_int`): the callee borrows its 8-byte result, and the caller lends a slot of its own
+/// frame for it and passes the copy back in r0, r1.
+#[test]
+fn thumb_compile_struct_by_value() {
+    if !lean_ready("thumb_compile_struct_by_value") {
+        return;
+    }
+    let dir = Temp::new("thumb-struct");
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let source = dir.path("fih.c");
+    std::fs::write(
+        &source,
+        "typedef struct { volatile int val; volatile int msk; } fih_int;\n\
+         #define MASK 0x5a5a5a5a\n\
+         __attribute__((noinline)) fih_int fih_make(int v) {\n\
+           fih_int r; r.val = v; r.msk = v ^ MASK; return r;\n\
+         }\n\
+         __attribute__((noinline)) int fih_ok(fih_int x) { return x.val == (x.msk ^ MASK); }\n\
+         int fih_round(int v) { fih_int r = fih_make(v); return fih_ok(r); }\n",
+    )
+    .unwrap();
+    let out = dir.path("out");
+    for function in ["fih_make", "fih_ok", "fih_round"] {
+        let run = nc(
+            &[
+                "compile",
+                &source,
+                "--target",
+                "thumb",
+                "--cpu",
+                "cortex-m33",
+                "--opt-level",
+                "s",
+                "--function",
+                function,
+                "-o",
+                &out,
+                "--lean-dir",
+                lean.to_str().unwrap(),
+                "--prove",
+            ],
+            0,
+        );
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            stdout.contains(&format!("{function}: checked (lean)")),
+            "{stdout}"
+        );
+        let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+        match function {
+            "fih_make" => assert!(assembly.contains("borrow p0 |-> bytes[8] rw"), "{assembly}"),
+            "fih_ok" => assert!(
+                assembly.contains("in r0: int(x0_0), r1: int(x0_1)"),
+                "{assembly}"
+            ),
+            _ => assert!(assembly.contains("ldrd\tr0, r1, [sp]"), "{assembly}"),
+        }
+    }
+}
+
+/// AAPCS32 stacked arguments: a fifth argument is an `i32` field of the caller's argument
+/// area at the entry `sp`, read only; a pointer passed there borrows its referent.
+#[test]
+fn thumb_compile_stack_arguments() {
+    if !lean_ready("thumb_compile_stack_arguments") {
+        return;
+    }
+    let dir = Temp::new("thumb-stack-args");
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let source = dir.path("stack.c");
+    std::fs::write(
+        &source,
+        "struct buf { int w[4]; };\n\
+         int sum6(int a, int b, int c, int d, int e, int f) { return a + b + c + d + e + f; }\n\
+         void put5(int a, int b, int c, int d, struct buf *out) { out->w[0] = a + d; out->w[3] = b + c; }\n\
+         void bad5(int a, int b, int c, int d, struct buf *out) { ((int *)out)[4] = a; }\n",
+    )
+    .unwrap();
+    let out = dir.path("out");
+    let run = |function: &str, code: i32| {
+        let run = nc(
+            &[
+                "compile",
+                &source,
+                "--target",
+                "thumb",
+                "--cpu",
+                "cortex-m33",
+                "--opt-level",
+                "s",
+                "--function",
+                function,
+                "-o",
+                &out,
+                "--lean-dir",
+                lean.to_str().unwrap(),
+                "--prove",
+            ],
+            code,
+        );
+        String::from_utf8_lossy(&run.stdout).into_owned()
+    };
+    for function in ["sum6", "put5"] {
+        let stdout = run(function, 0);
+        assert!(
+            stdout.contains(&format!("{function}: checked (lean)")),
+            "{stdout}"
+        );
+    }
+    let assembly = std::fs::read_to_string(dir.path("out/current/annotated.s")).unwrap();
+    assert!(
+        assembly.contains("sp: int(sp_args)")
+            && assembly.contains("sp_args |-> bytes[4] ro {0: i32(p4)}"),
+        "{assembly}"
+    );
+    // `out` is one `struct buf` (16 bytes): the store at `out + 16` is outside it.
+    let stdout = run("bad5", 1);
+    assert!(
+        stdout.contains("bad5: REJECTED") && stdout.contains("[mem-write]"),
+        "{stdout}"
+    );
+}

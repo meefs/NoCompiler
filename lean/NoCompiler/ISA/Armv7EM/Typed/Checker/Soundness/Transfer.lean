@@ -467,6 +467,7 @@ theorem loadSlot_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
 /-- A field-backed load reads the tracked field value. -/
 theorem loadField_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
     {m : MState 32 Reg Aux} {ea : IExpr} {a : Addr32} {acc : Machine.Access} {e : IExpr}
+    (hH : ∀ p ∈ f.hypsOf S, p.holds ι)
     (h : Holds f E S (unview m) ι) (ha : HasInt32 ι a ea)
     (hc : f.loadField S ea acc = some e) :
     HasInt32 ι (Machine.loadVal m.mem acc a) e := by
@@ -474,7 +475,7 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
   split at hc
   case isFalse => cases hc
   rename_i hacc
-  cases hfa : f.fieldAddr? ea with
+  cases hfa : f.fieldAddr? (f.hypsOf S) ea with
   | none => rw [hfa] at hc; cases hc
   | some ic =>
   obtain ⟨i, c⟩ := ic
@@ -492,7 +493,7 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Typed.Ty} {ι : Val}
   have haddr : a = BitVec.ofInt 32 (bc0.base.eval ι + g.off) := by
     apply BitVec.eq_of_toNat_eq
     have := hasInt32_iff.1 ha
-    rw [BitVec.toNat_ofInt, hgo, ← hea ι]
+    rw [BitVec.toNat_ofInt, hgo, ← hea ι hH]
     have h0 := Int.emod_nonneg (ea.eval ι) (show (2 ^ 32 : Int) ≠ 0 by decide)
     omega
   have hf' : NoCompiler.Typed.CapW.fieldHolds 4 ι m.mem bc0 ⟨g.off.toNat, g.val, g.byte, false⟩ := by
@@ -549,7 +550,7 @@ theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Typed.Ty} {�
         | some e =>
           simp [NoCompiler.ISA.Armv7EM.Typed.Fn.loadTransfer, NoCompiler.ISA.Armv7EM.Typed.Fn.loadAt, hea, hd, hck, hslot, hfld] at hc
           subst S'
-          have hv : HasInt32 ι v e := loadField_sound h ha hfld
+          have hv : HasInt32 ι v e := loadField_sound (baseFacts_hold sf he rfl hpre h) h ha hfld
           exact ⟨_, _, ι, hrun, hs.symm ▸ h.setReg_expr hdest hv, fun _ _ => rfl, hp⟩
       | some e =>
         simp [NoCompiler.ISA.Armv7EM.Typed.Fn.loadTransfer, NoCompiler.ISA.Armv7EM.Typed.Fn.loadAt, hea, hd, hck, hslot] at hc
@@ -609,6 +610,9 @@ private theorem lower_skipsInIT {i : Instr} {ops : List Op} {s : State}
     · simp [skipsInIT, linearBody, withIT, fallthrough, hb rfl]
   cases i <;> simp only [lower] at hl
   case nop width =>
+    cases hl
+    simp [skipsInIT, fallthrough, Instr.width]
+  case barrier kind =>
     cases hl
     simp [skipsInIT, fallthrough, Instr.width]
   case it | bCond | cbz =>

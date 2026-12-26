@@ -19,6 +19,10 @@ A proof covers the selected functions of `linked.elf`, identified by its SHA-256
 - **External contracts.** Contracts for code outside the selection (`--extern-contracts`, allocators, `noreturn` callees) are assumed; a proof that uses one is `proved_assuming`.
 - **Type invariants.** An invariant holds on entry and is proved on exit for mutable borrows. Constructors outside the selection are not checked.
 
+For Thumb, `ledger.json` records each proved function's guarantee in `evidence.kind`. A `total` proof establishes safety and termination. A `partial` proof establishes safety throughout execution and the postcondition on return. It permits nontermination.
+
+When any selected Thumb function calls an assumed contract, Lean proves each function separately. Every caller then has status `proved_assuming` and lists its direct callees in `assumed_callee_contracts`, including callees proved separately in the same run. Leaves can still have status `proved`.
+
 ## 2. Usage
 
 ```sh
@@ -38,15 +42,19 @@ A `.c` file is C; `.cpp`, `.cc` or `.cxx` is C++; `--bin` selects a Cargo projec
 | `-o DIR` | artifact directory (default `nocompiler-out/` next to the source or `Cargo.toml`) |
 | `--prove` | also prove the checked functions in Lean |
 | `--allow-assumptions` | count `proved_assuming` as success |
-| `--extern-contracts FILE` | assumed contracts for linked functions outside the checked code |
+| `--extern-contracts FILE` | assumed contracts for linked functions outside the checked code (`#: extern fn …`, one per line; `#: partial extern fn … where false` for a Thumb callee that never returns, whose callers are then `partial`) |
 | `--entry-contracts FILE` | require each function's contract to match a reviewed one |
 | `--deployment-elf FILE` | require a deployed ELF to match `linked.elf` byte for byte |
 | `--infer-type-invariants`, `--invariants FILE` | inferred or declared struct length invariants |
 | `-I DIR`, `-D MACRO`, `--link FILE` | C/C++ only: passed to clang, or linked into the image |
+| `--opt-level 1\|2\|3\|s\|z` | C/C++: Clang optimization level (default `2`). The llc backend stays at `-O3` and honors the size attributes from `s` and `z` |
+| `--device-regions FILE` | Thumb, C/C++: memory-mapped device blocks (`NAME BASE SIZE rw\|ro` per line); a function that forms an address in a block with `movw`/`movt`, or calls one that does, is lent the whole block. The generated borrow contract checks access bounds and permissions. It gives no guarantee about peripheral behavior or register side effects. Static data symbols are lent the same way, without an option |
+| `--cpu cortex-m4\|cortex-m33` | Thumb, C/C++: the processor of the checked build (default `cortex-m4`, ARMv7E-M). `cortex-m33` builds ARMv8-M Mainline code (`thumbv8m.main`), checked against the same model ([isa.md](../implementation/isa.md#31-the-model)) |
+| `--cmse` | Thumb, `--cpu cortex-m33`: build a TrustZone secure image (`-mcmse`). Functions with `cmse_nonsecure_entry` or `cmse_nonsecure_call` compile to security-state changes, which are rejected |
 | `--profile`, `--features`, `--package`, `--locked` | Rust only: passed to Cargo |
 | `--checker`, `--lean-dir` | checker binary and Lean project, when not found automatically |
 
-Requirements: `clang` with the target backend for C/C++; for Rust, `nightly-2026-09-17` with `rustc-dev` and `llvm-tools` and the bare-metal target: `riscv64imac-unknown-none-elf`, `aarch64-unknown-none-softfloat` (or `aarch64-unknown-none`), `thumbv7em-none-eabihf` (or `thumbv7em-none-eabi`). The static musl release of `nocompiler` cannot run `compile`; build it from source.
+Requirements: `clang` with the target backend and `nightly-2026-09-17` with `llvm-tools` for C/C++; for Rust, `nightly-2026-09-17` with `rustc-dev` and `llvm-tools` and the bare-metal target: `riscv64imac-unknown-none-elf`, `aarch64-unknown-none-softfloat` (or `aarch64-unknown-none`), `thumbv7em-none-eabihf` (or `thumbv7em-none-eabi`). The static musl release of `nocompiler` cannot run `compile`; build it from source.
 
 ## 3. Output
 
@@ -79,7 +87,7 @@ RV64 is the most complete target; AArch64 and Thumb-2 accept fewer functions.
 | --- | --- | --- | --- |
 | `riscv64` | freestanding RV64IMA, LP64 | up to 8 integer/pointer (`a0`–`a7`) | Rust built without compressed instructions |
 | `aarch64` | freestanding AAPCS64, general registers only | up to 8 integer/pointer (`x0`–`x7`) | Rust built without NEON/FP |
-| `thumb` | freestanding ARMv7E-M, AAPCS32, Cortex-M4 soft-float | up to 4 integer/pointer (`r0`–`r3`) | a `bl` callee must be a safe Thumb function; borrows without fields or heap transfers |
+| `thumb` | freestanding ARMv7E-M (Cortex-M4) or ARMv8-M Mainline (Cortex-M33, `--cpu`), AAPCS32, soft-float | `r0`–`r3`: integers, pointers, small structs by value and an `sret` result pointer; further word arguments on the stack (callers of such functions are not supported) | a `bl` callee must be a safe Thumb function or have an `--extern-contracts` contract (`proved_assuming`); borrows without fields or heap transfers |
 
 ## 5. C and C++
 
@@ -87,6 +95,9 @@ RV64 is the most complete target; AArch64 and Thumb-2 accept fewer functions.
 - An entry returns an integer or void.
 - Callees defined in the same module are checked with the selection; other linked functions need `--extern-contracts` (example: [examples/typed/c/libc.contracts](../../examples/typed/c/libc.contracts)).
 - A pointer to a complete struct borrows one object of that type, read-only if it is never written through.
+- Thumb: a function the compiler marks `noreturn` (`_Noreturn`, `__attribute__((noreturn))`, or found so by LLVM) gets `partial … ensures false`; a function with a loop for which no measure is found (a polling loop such as `while (!(REG & READY));`) gets an `inv` without `decreases` and `partial`; callers of `partial` functions are `partial` too. They are proved as `MeetsFP`: every step is safe, termination is not claimed ([isa.md](../implementation/isa.md#37-functions-that-may-run-forever-partial-ensures-false)). Thumb is built with `llc -disable-tail-calls -trap-unreachable`: a call to another function is a `bl` (tail calls are not checked), and a trap follows a call that never returns. A linked `noreturn` callee that is not checked is assumed `partial extern fn … where false`.
+- Thumb: code in a section of its own (`__attribute__((section(".X")))`) is checked when the linker places that section directly after `.text` (the checked image is `.text` and the executable sections that continue it without a gap).
+- Thumb: a struct returned by value through a hidden result pointer (`sret`, in `r0`) is a writable borrow of the struct's size; a struct of up to four words passed by value (clang's `[N x i32]`) is one integer per register, named `x<i>_<word>`. A caller may lend a callee part of its own frame at or above `sp` (the result object, a local whose address it passes); its stack slots in the lent writable bytes are forgotten across the call.
 - Entry conditions can be stated in the source:
   - `__attribute__((annotate("nocompiler.borrow p 8*n ro")))`: `p` points to `8*n` readable bytes;
   - `annotate("nocompiler.align p 8")`: `p` is 8-byte aligned;

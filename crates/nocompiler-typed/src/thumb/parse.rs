@@ -103,6 +103,9 @@ pub enum ShiftKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instr {
     Nop,
+    /// `dmb sy` / `dsb sy` / `isb sy`: no architectural effect in the single-core memory model
+    /// (Lean `Instr.barrier`; docs/implementation/isa.md, §3.2).
+    Barrier,
     Udf,
     MovImm {
         rd: u8,
@@ -192,6 +195,9 @@ pub enum Instr {
     },
     /// Flag-setting test without writing a register (`tst`).
     TestFlags,
+    /// `cmp`/`cmn` with a shifted register operand (`cmp.w r3, r2, lsr #6`): the flags are
+    /// not tracked afterwards (the Lean checker's `flagsTransfer` has no affine operand).
+    CmpShifted,
     Load {
         rt: u8,
         width: u8,
@@ -253,7 +259,7 @@ pub enum Instr {
         hi: u8,
     },
     /// An instruction in an IT block, executed when `cond` holds (`movhi r0, r3`). Only a
-    /// non-flag-setting `mov` (register or immediate) is accepted.
+    /// non-flag-setting `mov` (register or immediate) or `movw` is accepted.
     Predicated {
         cond: Cond,
         instr: Box<Instr>,
@@ -315,6 +321,7 @@ impl Instr {
             | Instr::Ldrd { .. }
             | Instr::Strd { .. }
             | Instr::Bl { .. }
+            | Instr::Barrier
             | Instr::MulLong { .. } => 4,
             Instr::PureOp { dsp: Some(_), .. } | Instr::Saturate { .. } => 4,
             Instr::Load {
@@ -611,6 +618,12 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     if mn == "nop" {
         return Ok(Instr::Nop);
     }
+    // Only the SY option: the Lean decoder refuses the other barrier options.
+    if matches!(mn, "dmb" | "dsb" | "isb")
+        && (ops.is_empty() || (ops.len() == 1 && matches!(ops[0], "sy" | "#15" | "#0xf" | "0xf")))
+    {
+        return Ok(Instr::Barrier);
+    }
     if mn.starts_with("it")
         && mn.len() <= 5
         && mn[2..].chars().all(|c| c == 't' || c == 'e')
@@ -685,6 +698,20 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         reg(ops[2])?;
         reg(ops[3])?;
         return Ok(Instr::MulLong { lo, hi, dsp });
+    }
+    if let Some(cond) = mn
+        .strip_prefix("movw")
+        .filter(|suffix| suffix.len() == 2)
+        .and_then(Cond::parse)
+        .filter(|&cond| cond != Cond::Al)
+    {
+        return match parse_instr("movw", rest)? {
+            instr @ Instr::Movw { .. } => Ok(Instr::Predicated {
+                cond,
+                instr: Box::new(instr),
+            }),
+            _ => Err(format!("unsupported Thumb-2 instruction '{mn_raw} {rest}'")),
+        };
     }
     if let Some(cond) = mn
         .strip_prefix("mov")
@@ -796,6 +823,12 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             imm,
             set_flags: mn == "rsbs",
         });
+    }
+    if (mn == "cmp" || mn == "cmn") && ops.len() == 3 {
+        parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
+        parse_shift(ops[2])?;
+        return Ok(Instr::CmpShifted);
     }
     if (mn == "cmp" || mn == "cmn") && ops.len() == 2 {
         let rn = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
@@ -919,12 +952,23 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
                 | "sbfx"
                 | "udiv"
                 | "sdiv"
+                // Opaque results in the Lean model too (`Lowering.lower`): a bitfield insert or
+                // clear, a count, a bit or byte reversal, an or-not.
+                | "clz"
+                | "bfi"
+                | "bfc"
+                | "orn"
+                | "orns"
+                | "rbit"
+                | "rev"
+                | "rev16"
+                | "revsh"
         ) && !ops.is_empty()
     {
         let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
         let set_flags = matches!(
             mn,
-            "lsls" | "lsrs" | "asrs" | "ands" | "orrs" | "eors" | "bics" | "mvns" | "muls"
+            "lsls" | "lsrs" | "asrs" | "ands" | "orrs" | "eors" | "bics" | "mvns" | "muls" | "orns"
         );
         let shift_kind = match mn {
             "lsl" | "lsls" => Some(ShiftKind::Lsl),
@@ -1099,6 +1143,14 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
                 break;
             }
         }
+        // LLVM prints its trap (`llc -trap-unreachable`, after a call that never returns) as
+        // `.inst.n 0xdefe`: that is `udf #254`.
+        if rest
+            .strip_prefix(".inst.n")
+            .is_some_and(|word| word.trim().eq_ignore_ascii_case("0xdefe"))
+        {
+            rest = "udf #254";
+        }
         if rest.is_empty() || rest.starts_with('.') {
             continue;
         }
@@ -1145,6 +1197,27 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn barriers_only_with_the_sy_option() {
+        for (mn, ops) in [
+            ("dmb", "sy"),
+            ("dsb", "sy"),
+            ("isb", "sy"),
+            ("isb", ""),
+            ("dsb", "#15"),
+        ] {
+            assert_eq!(parse_instr(mn, ops), Ok(Instr::Barrier), "{mn} {ops}");
+        }
+        for (mn, ops) in [
+            ("dmb", "ish"),
+            ("dsb", "st"),
+            ("isb", "#0"),
+            ("dmb", "sy, sy"),
+        ] {
+            assert!(parse_instr(mn, ops).is_err(), "{mn} {ops}");
+        }
+    }
 
     #[test]
     fn saturation_operands() {

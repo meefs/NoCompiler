@@ -506,9 +506,10 @@ pub fn resolve_for(
             // `in sp: int(e)` (RV64): the entry `sp` names the caller's argument area, so a
             // `borrow` can give the stack arguments (read only; the function's own frame is
             // below `sp`). Its meaning is the usual `in` clause's; a call of such a function is
-            // not supported (check.rs).
-            let entry_sp = target == crate::target::Target::Riscv64
-                && reg == Reg(2)
+            // not supported (check.rs). Thumb: the same for `in sp` (r13); a call of such a
+            // function is refused for its `i32` fields (thumb/check.rs).
+            let entry_sp = ((target == crate::target::Target::Riscv64 && reg == Reg(2))
+                || (target == crate::target::Target::Thumb && reg == Reg(13)))
                 && r.hi.is_none()
                 && r.range.is_none();
             if target.fixed_at_call(reg) && !entry_sp {
