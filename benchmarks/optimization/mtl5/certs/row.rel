@@ -1,0 +1,4 @@
+# Straight-line comparison: no cuts, the original loop is unrolled by the checker.
+# Loads precede the single store on both sides: no precondition.
+outs
+zone 0

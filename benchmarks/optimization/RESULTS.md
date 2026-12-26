@@ -43,6 +43,10 @@ NEON (Lean's stage 1 did not finish in an hour: the byte-lane decision enumerate
 Rerun on this tree (2026-12-13): every row's command, the three combined libraries' commands and the ncself one, one
 at a time, each `proved` at L2 on the files with the hashes above (16 runs, 10 s to 22 min; no `sorryAx`).
 
+The [MTL5 mixed-precision GEMM kernels](mtl5/README.md) are built from pinned source
+(not a released library) and proved with `equiv prove --patched` (`RelCheck.deployed_equiv`
+and `RelCheck.outside_zone`); their table is in that README.
+
 ## GStreamer experimental-only SIMD artifacts
 
 The following historical artifacts include specialized SIMD slice audits.
