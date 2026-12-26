@@ -505,7 +505,7 @@ fn retain_checker_artifacts(
 
 impl Args {
     /// `--checker`, `$NOCOMPILER_TYPED`, `nocompiler-typed` next to this binary, or
-    /// `nocompiler safe` when only `nocompiler` is next to it.
+    /// `nocompiler safe` when invoked through the unified CLI or only that binary is installed.
     fn checker(&self) -> Checker {
         if let Some(program) = self
             .checker
@@ -520,7 +520,7 @@ impl Args {
         let exe = std::env::current_exe().unwrap_or_default();
         let typed = exe.with_file_name(format!("nocompiler-typed{}", std::env::consts::EXE_SUFFIX));
         let cli = exe.with_file_name(format!("nocompiler{}", std::env::consts::EXE_SUFFIX));
-        if !typed.is_file() && cli.is_file() {
+        if exe == cli || (!typed.is_file() && cli.is_file()) {
             return Checker {
                 program: cli,
                 prefix: Some("safe"),
