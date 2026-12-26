@@ -21,11 +21,7 @@ if [[ " $(kernels "$variant") " != *" $symbol "* ]]; then
     echo "no candidate for $symbol in the $variant build" >&2
     exit 2
 fi
-# The exact theorem does not observe the SIMD registers (simd_observations
-# "unconstrained"), so the AAPCS64 callee-saved d8-d15 are checked here: a
-# candidate that names none of v8-v15 cannot change them. The one exception is the
-# quad loop's save and restore of d8 below sp, the original's own pair (the
-# differential test compares d8-d15 across every call).
+# Fast diagnostic before the required Lean replay below.
 if grep -vE '^[[:space:]](str|ldr)[[:space:]]d8, (\[sp, #-16\]!|\[sp\], #16)$' "$candidate" |
     grep -nE '\b[vqdshb](8|9|1[0-5])\b'; then
     echo "$candidate: names a callee-saved SIMD register (v8-v15)" >&2
@@ -39,3 +35,5 @@ cd ../../..
 "$NOCOMPILER" equiv prove "$WORK/$variant/$lib.so:$symbol" "$here/$candidate:$symbol" \
     --cert "$here/$cert" --patched "$WORK/$variant/$symbol.so" \
     --keep "$dir" --mem "${REL_MEM:-8G}" "${@:3}"
+# Keep the CLI's JSON on stdout. A failure in either proof fails this script.
+"$here/check-saved.sh" "$dir" >&2

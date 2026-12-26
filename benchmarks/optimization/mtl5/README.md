@@ -12,7 +12,7 @@ Per-call numbers for the generic build (the Cortex-A78AE build differs by at mos
 four original instructions and has the same cycles), and for the two kernels that
 exist only in the Cortex-A78AE build:
 
-| Kernel | Types | Proof | Instructions per call | llvm-mca cycles per call |
+| Kernel | Types | Proof | QEMU instructions per call | llvm-mca cycles per call |
 | --- | --- | --- | --- | --- |
 | GEMM row, K = 64 | int8 → int32 | exact, proved | 710 → 223 | 192.2 → 126.2 (−34 %) |
 | GEMM row, K = 256 | int8 → int32 | exact, proved | 2,822 → 883 | 768.1 → 510.2 (−34 %) |
@@ -125,7 +125,7 @@ The replacement goes into the original's bytes when it fits, otherwise into a ne
 | cortex_a78ae | `mtl5_gemv_i8i32_8x64` | y disjoint from A and x | in place, 368 B | 115.9 s |
 | cortex_a78ae | `mtl5_quad_i8i32` (`quad.so`) | none | in place, 340 B | 126.0 s |
 
-Proof times are wall-clock on a shared, heavily loaded 16-core x86-64 host (the last
+The original equivalence timings exclude the separate SIMD replay. They are wall-clock on a shared, heavily loaded 16-core x86-64 host (the last
 run of each). Every run reports `"status":"proved"` with no `sorryAx`. The quad
 theorem is about MTL5's micro-kernel for every kp and ldc, so this one 126 s proof
 covers all the transformer shapes below.
@@ -165,11 +165,17 @@ examples/equivalence/a64/dot_bcast_l.s against dot_elem_r.s is proved and agains
 dot_elem_wrong.s (the wrong element) is not
 (crates/nocompiler-cli/tests/verification.rs, `a64_dot_by_element_meets_ld1r_broadcast`).
 
-**Callee-saved SIMD registers.** The theorem does not observe the SIMD registers,
-but AAPCS64 requires d8–d15 to be preserved. An earlier GEMV candidate used
-v8–v15: it proved equivalent and passed the output comparison, but corrupted the
-caller's floating-point values. `prove.sh` now refuses a candidate that names
-v8–v15, and the differential test checks d8–d15 across every call.
+**Callee-saved SIMD registers.** An earlier GEMV replacement corrupted the
+caller's floating-point values while passing the output comparison. After
+`equiv prove`, [prove.sh](prove.sh) now requires a second proof using
+[check-saved.sh](check-saved.sh). It reuses the emitted code, domains, entry
+points and preconditions. The theorem `candidate_preserves_d8_d15` compares
+the low 64 bits of v8–v15 on candidate return with their entry values whenever
+both runs finish. This permits changes to volatile registers and flags.
+For the quad loop, [SavedD.lean.inc](SavedD.lean.inc) strengthens the cut
+with the entry d8 spill and unchanged d9–d15. The checker verifies the
+strengthened cut on entry and on the back edge. The proof uses `native_decide`.
+The shell name check and differential harness give additional diagnostics.
 
 ## Measurements
 
@@ -386,7 +392,7 @@ path: all bit-identical. The earlier v8–v15 GEMV library fails all
 - Each theorem is function-level partial equivalence of one kernel: runs of the
   original and the optimized function that both finish, from the same input
   meeting the precondition, end with the same outputs and memory. Termination,
-  memory safety, the callee-saved SIMD registers, FPSR and whole-program behaviour
+  memory safety, FPSR and whole-program behaviour
   are outside it.
 - The GEMM driver is not proved, and that the GEMM result follows from the per-row
   theorem is not machine-checked. This includes MTL5's `gemm_blocked` around the quad
