@@ -10,7 +10,8 @@
 //! shift, IT blocks (including flag-setting 16-bit forms inside them, which do not set flags),
 //! conditional branches, `cbz`/`cbnz`, loads and stores in every addressing mode with
 //! writeback, `ldrd`/`strd`, `ldm`/`stm`, `push`/`pop`, literal-pool loads and the SY
-//! barriers `dmb`/`dsb`/`isb`.
+//! barriers `dmb`/`dsb`/`isb`, the hints `wfi`/`yield`, the DSP `umaal` and
+//! `smmul`/`smmla`/`smmls{r}`, and the exclusives `ldrex{b,h}`/`strex{b,h}`/`clrex`.
 //!
 //! Both runs stop at the program's `dump` label: qemu runs the dump code (stores of r0..r12,
 //! sp, lr and `mrs apsr`, then a `write` system call); Lean prints the same bytes from its final
@@ -350,7 +351,7 @@ fn body(r: &mut Rng, c: &str) -> String {
             ),
         },
         // the DSP extension
-        21..=25 => match r.below(6) {
+        21..=25 => match r.below(8) {
             0 => format!(
                 "{}{c} {}, {}, {}",
                 r.pick(&["smulbb", "smulbt", "smultb", "smultt"]),
@@ -388,13 +389,43 @@ fn body(r: &mut Rng, c: &str) -> String {
                 src(r),
                 src(r)
             ),
-            _ => format!(
+            5 => format!(
                 "{}{c} {}, {}, {}",
                 r.pick(&["sadd16", "ssub16", "uadd16", "usub16"]),
                 dst(r),
                 src(r),
                 src(r)
             ),
+            6 => {
+                let lo = dst(r);
+                let hi = loop {
+                    let h = dst(r);
+                    if h != lo {
+                        break h;
+                    }
+                };
+                format!("umaal{c} {lo}, {hi}, {}, {}", src(r), src(r))
+            }
+            _ => {
+                if r.coin() {
+                    format!(
+                        "{}{c} {}, {}, {}",
+                        r.pick(&["smmul", "smmulr"]),
+                        dst(r),
+                        src(r),
+                        src(r)
+                    )
+                } else {
+                    format!(
+                        "{}{c} {}, {}, {}, {}",
+                        r.pick(&["smmla", "smmlar", "smmls", "smmlsr"]),
+                        dst(r),
+                        src(r),
+                        src(r),
+                        src(r)
+                    )
+                }
+            }
         },
         // loads and stores off the buffer (r11)
         26..=31 => {
@@ -624,6 +655,51 @@ fn step(r: &mut Rng, label: &mut usize, depth: &mut u64) -> String {
                 4 * r.below(32)
             )
         }
+        // the hints the model runs as `nop` (no architectural effect on its state)
+        18 => format!(
+            "{}\n  {}",
+            r.pick(&[
+                "wfi", "yield", "wfe", "sev", "wfi.w", "yield.w", "wfe.w", "sev.w"
+            ]),
+            body(r, "")
+        ),
+        // Exclusives, in self-contained blocks (the monitor is clear before and after each):
+        // `ldrex`; register-only work; `strex` at the same address and size (succeeds), or with
+        // a `clrex` before the `strex` (fails). QEMU also compares the address and the memory
+        // value; Cortex-M does not. Which of a different address or an intervening store makes
+        // a `strex` fail is IMPLEMENTATION DEFINED, so neither is generated.
+        19 => {
+            let (suffix, size) = [("", 4), ("b", 1), ("h", 2)][r.below(3) as usize];
+            let off = size * r.below(64 / size);
+            let (setup, addr) = if size == 4 && r.coin() {
+                (String::new(), format!("[r11, #{off}]"))
+            } else {
+                (format!("add.w r10, r11, #{off}\n  "), "[r10]".to_string())
+            };
+            let rt = dst(r);
+            let rd = loop {
+                let d = dst(r);
+                if d != rt {
+                    break d;
+                }
+            };
+            let rv = loop {
+                let v = src(r);
+                if v != rd {
+                    break v;
+                }
+            };
+            let middle = match r.below(3) {
+                0 => String::new(),
+                1 => format!("adds {rt}, {rt}, #1\n  "),
+                _ => "clrex\n  ".to_string(),
+            };
+            format!("{setup}ldrex{suffix} {rt}, {addr}\n  {middle}strex{suffix} {rd}, {rv}, {addr}")
+        }
+        20 => format!("clrex\n  {}", body(r, "")),
+        // PRIMASK reads (0 in both: qemu-arm runs unprivileged and ignores the writes, so
+        // `msr primask` and `cpsid`/`cpsie` are not generated)
+        21 => format!("mrs {}, primask\n  {}", dst(r), body(r, "")),
         _ => body(r, ""),
     }
 }

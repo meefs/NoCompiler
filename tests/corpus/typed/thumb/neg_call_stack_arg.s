@@ -1,7 +1,7 @@
 #! target thumb
-#! expect call_stack_arg: reject call-inst
-# A call of a function with stacked arguments is not supported: its parameters named only by
-# i32 fields of the argument area are not inferred (nor would the fields be established).
+#! expect call_stack_arg: reject call-cap
+# The stacked argument's parameter is bound to the caller's slot (`slotBinds`), but an i32 field
+# is a signed word: a pointer known only as 0 ≤ q < 2^32 may not be one.
 #: fn call_stack_arg [q]
 #:   in r0: int(q)
 #:   borrow q ↦ bytes[8] rw

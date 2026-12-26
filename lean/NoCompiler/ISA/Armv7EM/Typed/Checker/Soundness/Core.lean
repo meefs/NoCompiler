@@ -42,11 +42,47 @@ theorem entD_sound {hyps : List Constr} {goal : Constr} (h : entD hyps goal = tr
       exact this ▸ hh p hp
     · exact Query.decide_sound h ι hh
 
+theorem entFew_sound {hyps : List Constr} {goal : Constr} (h : entFew hyps goal = true) (ι : Val)
+    (hh : ∀ p ∈ hyps, p.holds ι) : goal.holds ι := by
+  have hcs : ∀ c ∈ hyps.flatMap Constr.conjuncts, c.holds ι := fun c hc => by
+    obtain ⟨p, hp, hcp⟩ := List.mem_flatMap.1 hc
+    exact Constr.eval_of_conjunct hcp (hh p hp)
+  unfold entFew at h
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · rcases Bool.or_eq_true _ _ ▸ h with h | h
+    · exact entD_sound h ι fun c hc => hcs c (List.mem_filter.1 hc).1
+    · exact entD_sound h ι fun c hc => hcs c (List.mem_filter.1 hc).1
+  · rcases Bool.and_eq_true _ _ ▸ h with ⟨-, h⟩
+    unfold splitOne at h
+    obtain ⟨d, hd, hdd⟩ := List.any_eq_true.1 h
+    have hbase : ∀ c ∈ (hyps.flatMap Constr.conjuncts).filter
+        (fun p => match p with | .or .. => false | _ => true), c.holds ι :=
+      fun c hc => hcs c (List.mem_filter.1 hc).1
+    cases d with
+    | or a b =>
+      rcases Bool.and_eq_true _ _ ▸ hdd with ⟨ha, hb⟩
+      have hab : (Constr.or a b).holds ι := hcs _ hd
+      simp only [Constr.holds, Constr.eval, Bool.or_eq_true] at hab
+      rcases hab with hab | hab
+      · exact entD_sound ha ι fun c hc => by
+          rcases List.mem_cons.1 hc with rfl | hc
+          · exact hab
+          · exact hbase c hc
+      · exact entD_sound hb ι fun c hc => by
+          rcases List.mem_cons.1 hc with rfl | hc
+          · exact hab
+          · exact hbase c hc
+    | _ => simp at hdd
+
 theorem ent_sound {hyps : List Constr} {goal : Constr} (h : ent hyps goal = true) (ι : Val)
     (hh : ∀ p ∈ hyps, p.holds ι) : goal.holds ι := by
+  unfold ent at h
   rcases Bool.or_eq_true _ _ ▸ h with h | h
-  · exact entD_sound h ι hh
-  · exact byImp_sound h hh
+  · rcases Bool.or_eq_true _ _ ▸ h with h | h
+    · exact entD_sound h ι hh
+    · exact byImp_sound h hh
+  · rcases Bool.and_eq_true _ _ ▸ h with ⟨-, h⟩
+    exact Constr.conjuncts_holds fun c hc => entFew_sound (List.all_eq_true.1 h c hc) ι hh
 
 theorem hasInt32_iff {ι : Val} {w : Word32} {e : IExpr} :
     HasInt32 ι w e ↔ (w.toNat : Int) = e.eval ι % 2 ^ 32 :=
@@ -506,7 +542,8 @@ structure SigFacts (σ : NoCompiler.Typed.Sig) : Prop where
   noTake : σ.take = []
   noGive : σ.give = []
   borrowOk : ∀ b ∈ σ.borrow, b.outFields = [] ∧
-    ∃ bc, b.cap.kind = .bytes bc ∧ bc.fields = [] ∧ bc.heap = false ∧ b.cap.guard = .tt
+    ∃ bc, b.cap.kind = .bytes bc ∧ (∀ g ∈ bc.fields, g.w4 = true ∧ g.byte = false) ∧
+      bc.heap = false ∧ b.cap.guard = .tt
   inRegsLt : ∀ p ∈ σ.inRegs, p.1.val < 14
   outRegsLt : ∀ p ∈ σ.outRegs, p.1.val < 15
   outRegsVars : ∀ p ∈ σ.outRegs, ∀ v ∈ p.2.vars, v ∈ σ.params ∨ v ∈ σ.outVars
@@ -557,7 +594,7 @@ theorem sigOk_spec {σ : NoCompiler.Typed.Sig} (h : Fn.sigOk σ = true) : SigFac
   | token _ => rw [hk] at hkind; cases hkind
   | bytes bc =>
     rw [hk] at hkind
-    simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', beq_iff_eq, Bool.false_or]
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', beq_iff_eq, Bool.false_or]
       at hkind
     exact ⟨hof, bc, rfl, hkind.1.1, hkind.1.2, hkind.2⟩
 

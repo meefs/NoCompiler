@@ -16,8 +16,8 @@ theorem isb_sy : decodeWide 0xf3bf#16 0x8f6f#16 = some (.barrier .isb) := by dec
 /-- `dmb ish` (option 0xB) is not modelled. -/
 theorem dmb_ish : decodeWide 0xf3bf#16 0x8f5b#16 = some (.sysUnsupported "misc_ctrl" 4) := by
   decide +kernel
-/-- `clrex` (`f3bf 8f2f`) is not modelled. -/
-theorem clrex : decodeWide 0xf3bf#16 0x8f2f#16 = some (.sysUnsupported "misc_ctrl" 4) := by
+/-- `clrex` (`f3bf 8f2f`) clears the local exclusive monitor (`Instr.clrex`). -/
+theorem clrex : decodeWide 0xf3bf#16 0x8f2f#16 = some .clrex := by
   decide +kernel
 
 private def s0 : State :=

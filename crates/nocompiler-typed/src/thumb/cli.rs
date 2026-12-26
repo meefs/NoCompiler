@@ -49,9 +49,19 @@ pub(crate) fn check_sources<'a>(
     }
     let mut declarations = BTreeMap::new();
     let mut functions = Vec::new();
+    let mut unparsed = false;
     for (path, source) in sources {
-        match parse::parse(source) {
-            Ok(program) => {
+        match parse::parse_tolerant(source) {
+            Ok((program, left_out)) => {
+                // A function outside the Thumb parser's profile: rejected on its own, and the
+                // others checked (a caller of it has no contract).
+                for (name, error, _) in left_out.iter().filter(|(_, _, signed)| *signed) {
+                    eprintln!(
+                        "{name}: rejected [profile] at line {}: {}",
+                        error.line, error.msg
+                    );
+                    unparsed = true;
+                }
                 for (signature, line) in program.sigs {
                     use std::collections::btree_map::Entry;
                     match declarations.entry(signature.name.clone()) {
@@ -129,6 +139,43 @@ pub(crate) fn check_sources<'a>(
     {
         out.push_str("def requiredProfile : Profile := Profile.withDsp\n");
     }
+    // The callees a `blx` of `name` may call: functions with a callable contract whose entry
+    // (in the linked image) plus the Thumb bit is the constant of an `i32` field the function
+    // borrows. A `blx` resolves only to one of these (the Lean `Fn.callees`).
+    let pointers = |name: &str| -> Vec<(String, u64)> {
+        let Some((_, symbols, _)) = &image else {
+            return Vec::new();
+        };
+        let indirect = functions
+            .iter()
+            .filter(|f| f.name == name)
+            .flat_map(|f| &f.instrs)
+            .any(|p| matches!(p.instr, parse::Instr::Blx { .. }));
+        let Some(sig) = signatures.get(name).filter(|_| indirect) else {
+            return Vec::new();
+        };
+        let values: std::collections::BTreeSet<i128> = sig
+            .borrow
+            .iter()
+            .filter_map(|cap| match &cap.kind {
+                crate::language::sig::CapKind::Bytes { i32s, .. } => Some(i32s.values()),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|value| value.as_const())
+            .map(|value| value.rem_euclid(1 << 32))
+            .collect();
+        signatures
+            .values()
+            .filter(|callee| check::callable(callee))
+            .filter_map(|callee| {
+                let &entry = symbols.get(&callee.name)?;
+                values
+                    .contains(&(i128::from(entry) + 1))
+                    .then(|| (callee.name.clone(), entry))
+            })
+            .collect()
+    };
     let dependencies = |name: &str| -> Vec<String> {
         functions
             .iter()
@@ -138,6 +185,7 @@ pub(crate) fn check_sources<'a>(
                 parse::Instr::Bl { target } => Some(target.clone()),
                 _ => None,
             })
+            .chain(pointers(name).into_iter().map(|(callee, _)| callee))
             .collect()
     };
     // Assumed contracts (`extern fn`, `unsafe fn`): callable, never checked here.
@@ -242,7 +290,8 @@ pub(crate) fn check_sources<'a>(
         {
             return fail(format!("unsupported function name {}", sig.name));
         }
-        let record = match check::function(func, sig, &signatures, &mut names) {
+        let record = match check::function(func, sig, &signatures, &pointers(&sig.name), &mut names)
+        {
             Ok(record) => record,
             Err(error) => {
                 eprintln!(
@@ -398,7 +447,8 @@ pub(crate) fn check_sources<'a>(
                 .collect::<Vec<_>>();
             let _ = writeln!(out, "def program : List Fn := [{}]", functions.join(", "));
         }
-        return crate::cli::check_thumb_lean(file, &out, args, linked_program, &assuming);
+        let code = crate::cli::check_thumb_lean(file, &out, args, linked_program, &assuming);
+        return if unparsed { ExitCode::FAILURE } else { code };
     }
     for name in checked {
         match assuming.get(name.as_str()) {
@@ -409,7 +459,11 @@ pub(crate) fn check_sources<'a>(
             None => println!("{name}: checked (Thumb assembly)"),
         }
     }
-    ExitCode::SUCCESS
+    if unparsed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// The closed-program proof: each function's `Fn.check` by the library tactic `nocompiler_check`

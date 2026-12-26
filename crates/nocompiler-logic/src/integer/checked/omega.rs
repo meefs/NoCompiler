@@ -179,10 +179,21 @@ pub fn prove_with(hyps: &[Formula], goal: &Formula, budget: Budget) -> Verdict {
     // Reuse bounds before exploring disjunctions or eliminating variables.
     // If a source expression is nonnegative, weakening its constant keeps
     // it nonnegative without invoking the solver.
-    let implies = |hyp: &Formula| {
+    let atom_implies = |hyp: &Formula, goal: &Formula| {
         hyp == goal
             || matches!((hyp, goal), (Formula::Ge(from), Formula::Ge(to))
                 if from.terms == to.terms && from.konst <= to.konst)
+    };
+    // A disjunction implies the goal when each disjunct implies the goal or one of its
+    // disjuncts: the same apart condition written in the other order.
+    let implies = |hyp: &Formula| {
+        atom_implies(hyp, goal)
+            || match (hyp, goal) {
+                (Formula::Or(hs), Formula::Or(gs)) => {
+                    hs.iter().all(|h| gs.iter().any(|g| atom_implies(h, g)))
+                }
+                _ => false,
+            }
     };
     if hyps
         .iter()

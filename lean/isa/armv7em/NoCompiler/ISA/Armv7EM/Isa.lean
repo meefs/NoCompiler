@@ -210,6 +210,27 @@ inductive Instr
   /-- PKHBT (`tb = false`: bottom of `rn`, top of `rm lsl amt`) and PKHTB (`tb = true`: top
       of `rn`, bottom of `rm asr amt`, `amt` 32 for an encoded 0) (A7.7.91). -/
   | pkh (tb : Bool) (rd rn rm : Reg4) (amt : Nat)
+  /-- UMAAL: `(rdHi ++ rdLo) := rn * rm + rdLo + rdHi`, unsigned (A7.7.180). -/
+  | umaal (rdLo rdHi rn rm : Reg4)
+  /-- SMMUL/SMMLA/SMMLS{R}: the top word of `(ra << 32) ± rn * rm` (signed; `ra = pc`: no addend,
+      only without `sub`), plus `2^31` when rounding (A7.7.127-A7.7.129). -/
+  | smmul (rd rn rm ra : Reg4) (sub round : Bool)
+  /-- LDREX/LDREXB/LDREXH: a load from `rn + imm` that sets the local exclusive monitor
+      (A7.7.52-A7.7.54). -/
+  | ldrex (w : MemWidth) (rt rn : Reg4) (imm : Nat)
+  /-- STREX/STREXB/STREXH: with the local monitor set, store `rt` at `rn + imm` and write 0 to
+      `rd`; otherwise store nothing and write 1. Either way the monitor is cleared
+      (A7.7.167-A7.7.169). -/
+  | strex (w : MemWidth) (rd rt rn : Reg4) (imm : Nat)
+  /-- CLREX: clear the local exclusive monitor (A7.7.24). -/
+  | clrex
+  /-- MRS rd, PRIMASK: `rd := PRIMASK` (zero-extended bit) (A7.7.82, B5.2.2). -/
+  | mrsPrimask (rd : Reg4)
+  /-- MSR PRIMASK, rn: `PRIMASK := rn[0]`, as at privileged execution (A7.7.83, B5.2.3). -/
+  | msrPrimask (rn : Reg4)
+  /-- CPSID i (`disable`) / CPSIE i: set / clear PRIMASK, as at privileged execution
+      (A7.7.29, B5.2.1). -/
+  | cps (disable : Bool)
   -- Explicitly rejected profile/runtime classes (never step in Milestone 1)
   | fpUnsupported (width : Nat)
   | sysUnsupported (name : String) (width : Nat)
@@ -226,17 +247,18 @@ def Instr.width : Instr → Nat
   | .ldr _ _ _ _ _ wid | .str _ _ _ _ wid | .ldrLit _ _ _ _ wid | .push _ wid | .pop _ wid
   | .ldm _ _ _ wid | .stm _ _ _ wid | .b _ wid | .bCond _ _ wid | .nop wid
   | .fpUnsupported wid | .sysUnsupported _ wid => wid
-  | .cbz .. | .bx _ | .blx _ | .it .. => 2
+  | .cbz .. | .bx _ | .blx _ | .it .. | .cps _ => 2
   | .movt .. | .mvnImm .. | .rsbReg .. | .cmnImm .. | .tstImm .. | .logImm ..
   | .bfx .. | .bfc .. | .bfi .. | .sat .. | .clz .. | .mla .. | .mls ..
   | .umull .. | .smull .. | .umlal .. | .smlal .. | .div ..
   | .ldrd .. | .strd .. | .bl _ | .barrier _
   | .smlaxy .. | .smlalxy .. | .smlald .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 ..
-  | .extendAdd .. | .extend16 .. | .pkh .. => 4
+  | .extendAdd .. | .extend16 .. | .pkh .. | .umaal .. | .smmul ..
+  | .ldrex .. | .strex .. | .clrex | .mrsPrimask _ | .msrPrimask _ => 4
 
 def Instr.feature : Instr → Feature
   | .smlaxy .. | .smlalxy .. | .smlald .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 ..
-  | .extendAdd .. | .extend16 .. | .pkh .. => .dsp
+  | .extendAdd .. | .extend16 .. | .pkh .. | .umaal .. | .smmul .. => .dsp
   | .fpUnsupported _ => .fp
   | .sysUnsupported _ _ => .system
   | _ => .base
@@ -557,7 +579,8 @@ def decodeNarrow16 (hw : Halfword) : Option Instr :=
         let list := bits h 7 0 ||| m
         if list == 0 then none else some (.push (BitVec.ofNat 16 list) 2)
       else if bits h 11 5 == 0b0110011 then
-        some (.sysUnsupported "cps" 2)
+        -- CPSID i / CPSIE i (`b672` / `b662`); the FAULTMASK forms stay refused.
+        if bits h 3 0 == 0b0010 then some (.cps (bit h 4)) else some (.sysUnsupported "cps" 2)
       else if bits h 11 8 == 0b1010 then
         let op := bits h 7 6
         let rm := regOf (bits h 5 3)
@@ -580,10 +603,12 @@ def decodeNarrow16 (hw : Halfword) : Option Instr :=
         if mask == 0 then
           match firstCond with
           | 0 => some (.nop 2)
-          | 1 => some (.sysUnsupported "yield" 2)
-          | 2 => some (.sysUnsupported "wfe" 2)
-          | 3 => some (.sysUnsupported "wfi" 2)
-          | 4 => some (.sysUnsupported "sev" 2)
+          -- YIELD, WFE, WFI and SEV: hints with no effect on this state (an implementation may
+          -- run them as NOP; the model has no interrupts and no event register).
+          | 1 => some (.nop 2)
+          | 2 => some (.nop 2)
+          | 3 => some (.nop 2)
+          | 4 => some (.nop 2)
           | _ => none
         else if firstCond == 0xF || (firstCond == 0xE && popcount mask != 1) then none
         else
@@ -784,13 +809,21 @@ private def decodeBranchesMisc (w : Nat) : Option Instr :=
     else
       -- Miscellaneous control instructions (MSR, MRS, DSB, DMB, ISB, NOP.W): all refused
       -- except NOP.W (`f3af 8000`) and the SY barriers (`f3bf 8f4f/8f5f/8f6f`).
-      if w == 0xf3af8000 then some (.nop 4)
+      if w == 0xf3af8000 || w == 0xf3af8001 || w == 0xf3af8002 || w == 0xf3af8003 ||
+          w == 0xf3af8004 then some (.nop 4)
       -- DSB SY / DMB SY / ISB SY (A7.7.34, A7.7.33, A7.7.37); other options stay refused.
       else if w == 0xf3bf8f4f then some (.barrier .dsb)
       else if w == 0xf3bf8f5f then some (.barrier .dmb)
       else if w == 0xf3bf8f6f then some (.barrier .isb)
+      -- CLREX (A7.7.24)
+      else if w == 0xf3bf8f2f then some .clrex
       else if bits w 26 20 == 0b0111010 then some (.sysUnsupported "hint32" 4)
       else if bits w 26 20 == 0b0111011 then some (.sysUnsupported "misc_ctrl" 4)
+      -- MSR PRIMASK, rn (`f38n 8810`) / MRS rd, PRIMASK (`f3ef 8d10`); sp or pc unpredictable.
+      else if bits w 31 20 == 0xf38 && bits w 15 0 == 0x8810 then
+        (if badReg (regOf (bits w 19 16)) then none else some (.msrPrimask (regOf (bits w 19 16))))
+      else if bits w 31 16 == 0xf3ef && bits w 15 12 == 0b1000 && bits w 7 0 == 0x10 then
+        (if badReg (regOf (bits w 11 8)) then none else some (.mrsPrimask (regOf (bits w 11 8))))
       else if bits w 26 20 == 0b0111000 || bits w 26 20 == 0b0111001 then
         some (.sysUnsupported "msr" 4)
       else if bits w 26 20 == 0b0111110 || bits w 26 20 == 0b0111111 then
@@ -860,8 +893,24 @@ private def decodeLoadStoreDual (w : Nat) : Option Instr :=
   let rt2 := regOf (bits w 11 8)
   let imm8 := bits w 7 0 * 4
   if !p && !wb then
-    -- Exclusive or table branch
-    if !u then some (.sysUnsupported (if load then "ldrex" else "strex") 4)
+    -- Exclusive or table branch. Unpredictable forms (a PC base, `BadReg` registers, a
+    -- `STREX` status register equal to the base or the data, a nonzero `(1)` field) decode to
+    -- `none`.
+    let op3 := bits w 7 4
+    let low := regOf (bits w 3 0)
+    if !u then
+      -- LDREX (T1: bits 11:8 are `(1)(1)(1)(1)`) / STREX (T1: `rd` in bits 11:8)
+      if rn.val == 15 || badReg rt then none
+      else if load then (if rt2.val == 15 then some (.ldrex .w rt rn imm8) else none)
+      else if badReg rt2 || rt2 == rn || rt2 == rt then none
+      else some (.strex .w rt2 rt rn imm8)
+    else if op3 == 0b0100 || op3 == 0b0101 then
+      -- LDREXB/LDREXH (bits 11:8 and 3:0 are `(1)`) / STREXB/STREXH (`rd` in bits 3:0)
+      let size := if op3 == 0b0100 then MemWidth.b else .h
+      if rn.val == 15 || badReg rt || rt2.val != 15 then none
+      else if load then (if low.val == 15 then some (.ldrex size rt rn 0) else none)
+      else if badReg low || low == rn || low == rt then none
+      else some (.strex size low rt rn 0)
     else if load then some (.sysUnsupported "tb" 4)
     else none
   else if rn.val == 15 || badReg rt || badReg rt2 || (load && rt == rt2) ||
@@ -1032,6 +1081,12 @@ private def decodeMultiply (w : Nat) : Option Instr :=
       if ra.val == 15 then some (.smuad rd rn rm x)
       else some (.smlad rd rn rm ra x)
     else none
+  | 0b101 =>
+    -- DSP SMMLA{R} (ra != 15) and SMMUL{R} (ra == 15)
+    if bits w 5 5 == 0 then some (.smmul rd rn rm ra false (bit w 4)) else none
+  | 0b110 =>
+    -- DSP SMMLS{R}
+    if bits w 5 5 == 0 && ra.val != 15 then some (.smmul rd rn rm ra true (bit w 4)) else none
   | _ => none
 
 /-- Long multiply and divide (A5.3.17): no SP/PC operands, `RdLo ≠ RdHi`; SDIV/UDIV have
@@ -1060,6 +1115,7 @@ private def decodeMultiplyLong (w : Nat) : Option Instr :=
     | 0b100, 0b1100 => some (.smlald rdLo rdHi rn rm false)
     | 0b100, 0b1101 => some (.smlald rdLo rdHi rn rm true)
     | 0b110, 0b0000 => some (.umlal rdLo rdHi rn rm)
+    | 0b110, 0b0110 => some (.umaal rdLo rdHi rn rm)
     | _, _ => none
 
 /-- Decode a 32-bit Thumb-2 instruction `(hw1, hw2)` (ARMv7-M ARM Table A6-9). -/

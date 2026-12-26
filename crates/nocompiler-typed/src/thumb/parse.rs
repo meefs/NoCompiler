@@ -195,9 +195,16 @@ pub enum Instr {
     },
     /// Flag-setting test without writing a register (`tst`).
     TestFlags,
-    /// `cmp`/`cmn` with a shifted register operand (`cmp.w r3, r2, lsr #6`): the flags are
-    /// not tracked afterwards (the Lean checker's `flagsTransfer` has no affine operand).
-    CmpShifted,
+    /// `cmp`/`cmn` with a shifted register operand (`cmp.w r3, r2, lsl #2`). The flags of
+    /// `cmp rn, rm, lsl #k` are tracked as a comparison with `rm * 2^k` (the Lean affine operand
+    /// of `shl`); those of another shift, or of `cmn`, are not.
+    CmpShifted {
+        rn: u8,
+        rm: u8,
+        shift: ShiftKind,
+        amount: u8,
+        cmn: bool,
+    },
     Load {
         rt: u8,
         width: u8,
@@ -221,6 +228,49 @@ pub enum Instr {
         rt2: u8,
         mode: AddrMode,
     },
+    /// `ldm rn{!}, {..}` (increment after): words at rn, rn + 4, .. into the listed registers in
+    /// ascending order, then `rn += 4 * n` with `!`. No pc or sp in the list.
+    Ldm {
+        rn: u8,
+        regs: Vec<u8>,
+        writeback: bool,
+    },
+    /// `stm rn{!}, {..}` (increment after): the listed registers to rn, rn + 4, .., then the
+    /// writeback.
+    Stm {
+        rn: u8,
+        regs: Vec<u8>,
+        writeback: bool,
+    },
+    /// `ldrex{b,h} rt, [rn{, #imm}]`: a load (the Lean `ldrex` also sets the local exclusive
+    /// monitor, which the typed state does not track).
+    Ldrex {
+        rt: u8,
+        rn: u8,
+        imm: i64,
+        width: u8,
+    },
+    /// `strex{b,h} rd, rt, [rn{, #imm}]`: either stores `rt` and writes 0 to `rd`, or stores
+    /// nothing and writes 1 (the Lean `strex`, by the monitor).
+    Strex {
+        rd: u8,
+        rt: u8,
+        rn: u8,
+        imm: i64,
+        width: u8,
+    },
+    /// `clrex`: clears the local exclusive monitor (no typed effect).
+    Clrex,
+    /// `mrs rd, primask`: `rd` gets PRIMASK, 0 or 1.
+    Mrs {
+        rd: u8,
+    },
+    /// `msr primask, rn`: sets PRIMASK (no typed effect; the model has no exceptions).
+    Msr {
+        rn: u8,
+    },
+    /// `cpsid i` / `cpsie i`: sets / clears PRIMASK (no typed effect). Not in an IT block.
+    Cps,
     Push {
         regs: Vec<u8>,
     },
@@ -243,6 +293,12 @@ pub enum Instr {
     Bl {
         target: String,
     },
+    /// `blx rm`: a call through a register. The target is resolved by the checker, as the
+    /// Lean `ValueFlow.calleePointer`, to a callee whose entry plus one (the Thumb bit) the
+    /// register is known to hold.
+    Blx {
+        rm: u8,
+    },
     Bx {
         rm: u8,
         cond: Option<Cond>,
@@ -258,8 +314,9 @@ pub enum Instr {
         lo: u8,
         hi: u8,
     },
-    /// An instruction in an IT block, executed when `cond` holds (`movhi r0, r3`). Only a
-    /// non-flag-setting `mov` (register or immediate) or `movw` is accepted.
+    /// An instruction in an IT block, executed when `cond` holds (`movhi r0, r3`, `lsleq r2,
+    /// r2, #2`): any instruction that does not change the control flow (`predicable`), and a
+    /// `pop {.., pc}` in the last slot.
     Predicated {
         cond: Cond,
         instr: Box<Instr>,
@@ -310,7 +367,7 @@ impl Instr {
         matches!(
             self,
             Instr::PureOp { dsp: Some(_), .. } | Instr::MulLong { dsp: true, .. }
-        )
+        ) || matches!(self, Instr::Predicated { instr, .. } if instr.is_dsp())
     }
 
     /// Rough byte width when no linked ELF is supplied (2 or 4).
@@ -322,6 +379,11 @@ impl Instr {
             | Instr::Strd { .. }
             | Instr::Bl { .. }
             | Instr::Barrier
+            | Instr::Ldrex { .. }
+            | Instr::Strex { .. }
+            | Instr::Clrex
+            | Instr::Mrs { .. }
+            | Instr::Msr { .. }
             | Instr::MulLong { .. } => 4,
             Instr::PureOp { dsp: Some(_), .. } | Instr::Saturate { .. } => 4,
             Instr::Load {
@@ -554,7 +616,9 @@ fn encode_it_state(mn: &str, cond: Cond) -> Option<u8> {
 fn dsp_operands(mn: &str, ops: &[&str]) -> Result<Option<DspEffect>, String> {
     use DspEffect::*;
     let (effect, regs) = match mn {
-        "pkhbt" | "sxtab16" | "smulbb" | "smulbt" | "smultb" | "smultt" => (Packed, 3),
+        "pkhbt" | "sxtab16" | "smulbb" | "smulbt" | "smultb" | "smultt" | "uxtab" | "uxtah"
+        | "sxtab" | "sxtah" | "smmul" | "smmulr" => (Packed, 3),
+        "smmla" | "smmlar" | "smmls" | "smmlsr" => (Packed, 4),
         "qadd" | "qsub" | "qdadd" | "qdsub" => (StickyQ, 3),
         "smlabb" | "smlabt" | "smlatb" | "smlatt" => (StickyQ, 4),
         _ => return Ok(None),
@@ -578,7 +642,12 @@ fn dsp_operands(mn: &str, ops: &[&str]) -> Result<Option<DspEffect>, String> {
             if tokens.next().is_some()
                 || !matches!(
                     (mn, kind.as_str(), amount),
-                    ("pkhbt", "lsl", 0..=31) | ("sxtab16", "ror", 0 | 8 | 16 | 24)
+                    ("pkhbt", "lsl", 0..=31)
+                        | (
+                            "sxtab16" | "uxtab" | "uxtah" | "sxtab" | "sxtah",
+                            "ror",
+                            0 | 8 | 16 | 24
+                        )
                 )
             {
                 return Err(invalid());
@@ -605,7 +674,53 @@ pub(super) fn and_mask(mask: u32) -> Option<(u8, bool, bool)> {
     }
 }
 
+/// An instruction an IT block may predicate in this checker: one that does not change the
+/// control flow (the Lean checker checks its taken step under the condition and the skipped
+/// edge under the negation; `pop {.., pc}` is handled on its own).
+pub fn predicable(instr: &Instr) -> bool {
+    !matches!(
+        instr,
+        Instr::It { .. }
+            | Instr::Predicated { .. }
+            | Instr::B { .. }
+            | Instr::BCond { .. }
+            | Instr::Cbz { .. }
+            | Instr::Bl { .. }
+            | Instr::Blx { .. }
+            | Instr::Bx { .. }
+            | Instr::Udf
+            | Instr::Cps
+            | Instr::Pop { pop_pc: true, .. }
+    )
+}
+
 fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
+    parse_plain(mn_raw, rest).or_else(|error| {
+        // `<mnemonic><cond>` in an IT block (`movteq`, `mvnne`, `lsleq`, `addhi.w`), tried only
+        // for a mnemonic that is not an instruction by itself (`teq`, `umlal`, `movs`).
+        let (mn, width) = match mn_raw.strip_suffix(".w") {
+            Some(mn) => (mn, ".w"),
+            None => (mn_raw.strip_suffix(".n").unwrap_or(mn_raw), ""),
+        };
+        let split = mn
+            .len()
+            .checked_sub(2)
+            .filter(|&at| at > 0 && mn.is_char_boundary(at));
+        let Some(at) = split else { return Err(error) };
+        match Cond::parse(&mn[at..]).filter(|&cond| cond != Cond::Al) {
+            Some(cond) => match parse_plain(&format!("{}{width}", &mn[..at]), rest) {
+                Ok(instr) if predicable(&instr) => Ok(Instr::Predicated {
+                    cond,
+                    instr: Box::new(instr),
+                }),
+                _ => Err(error),
+            },
+            None => Err(error),
+        }
+    })
+}
+
+fn parse_plain(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     // Strip `.w` / `.n` Thumb width qualifier from mnemonic (e.g. `ldr.w`, `bne.w`, `adds.n`).
     let mn = mn_raw
         .strip_suffix(".w")
@@ -615,7 +730,9 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     if mn == "udf" && ops.len() == 1 && parse_imm(ops[0]).is_some_and(|v| (0..=255).contains(&v)) {
         return Ok(Instr::Udf);
     }
-    if mn == "nop" {
+    // YIELD, WFE, WFI and SEV are hints with no effect on the modeled state (the Lean decoder
+    // gives `nop`).
+    if matches!(mn, "nop" | "wfi" | "yield" | "wfe" | "sev") && ops.is_empty() {
         return Ok(Instr::Nop);
     }
     // Only the SY option: the Lean decoder refuses the other barrier options.
@@ -650,6 +767,13 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             cond: Some(cond),
         });
     }
+    if mn == "blx" && ops.len() == 1 {
+        let rm = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        if rm == 15 {
+            return Err("blx cannot use pc".into());
+        }
+        return Ok(Instr::Blx { rm });
+    }
     if mn == "bl" && ops.len() == 1 {
         return Ok(Instr::Bl {
             target: ops[0].to_string(),
@@ -677,6 +801,114 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             target: ops[1].to_string(),
         });
     }
+    if mn == "clrex" && ops.is_empty() {
+        return Ok(Instr::Clrex);
+    }
+    // PRIMASK only (the Lean decoder refuses the other system registers); sp or pc is
+    // unpredictable.
+    if matches!(mn, "cpsid" | "cpsie") && ops.len() == 1 && ops[0] == "i" {
+        return Ok(Instr::Cps);
+    }
+    let plain = |r: &str| parse_reg(r).filter(|&r| r != 13 && r != 15);
+    if mn == "mrs"
+        && let [rd, sys] = ops.as_slice()
+        && sys.eq_ignore_ascii_case("primask")
+        && let Some(rd) = plain(rd)
+    {
+        return Ok(Instr::Mrs { rd });
+    }
+    if mn == "msr"
+        && let [sys, rn] = ops.as_slice()
+        && sys.eq_ignore_ascii_case("primask")
+        && let Some(rn) = plain(rn)
+    {
+        return Ok(Instr::Msr { rn });
+    }
+    let exclusive = match mn {
+        "ldrex" | "strex" => Some(4u8),
+        "ldrexb" | "strexb" => Some(1),
+        "ldrexh" | "strexh" => Some(2),
+        _ => None,
+    };
+    if let Some(width) = exclusive {
+        let load = mn.starts_with("ldrex");
+        let regs = if load { 1 } else { 2 };
+        let bad = || format!("unsupported Thumb-2 instruction '{mn_raw} {rest}'");
+        if ops.len() <= regs {
+            return Err(bad());
+        }
+        let reg = |s: &str| parse_reg(s).ok_or_else(|| format!("bad register '{s}'"));
+        let AddrMode::Offset { rn, imm } = parse_addr_mode(&ops[regs..])? else {
+            return Err(bad());
+        };
+        let encodable = if width == 4 {
+            (0..=1020).contains(&imm) && imm % 4 == 0
+        } else {
+            imm == 0
+        };
+        if !encodable || rn == 15 {
+            return Err(bad());
+        }
+        // As the Lean decoder: sp or pc as a data or status register, or a status register
+        // equal to the data or the base, is unpredictable.
+        let named: Vec<u8> = ops[..regs]
+            .iter()
+            .map(|r| reg(r))
+            .collect::<Result<_, _>>()?;
+        if named.iter().any(|&r| r == 13 || r == 15)
+            || (!load && (named[0] == named[1] || named[0] == rn))
+        {
+            return Err(bad());
+        }
+        return Ok(if load {
+            Instr::Ldrex {
+                rt: named[0],
+                rn,
+                imm,
+                width,
+            }
+        } else {
+            Instr::Strex {
+                rd: named[0],
+                rt: named[1],
+                rn,
+                imm,
+                width,
+            }
+        });
+    }
+    let multiple = match mn {
+        "ldm" | "ldmia" | "ldmfd" => Some(true),
+        "stm" | "stmia" | "stmea" => Some(false),
+        _ => None,
+    };
+    if let Some(load) = multiple
+        && ops.len() == 2
+    {
+        let (base, writeback) = match ops[0].strip_suffix('!') {
+            Some(base) => (base.trim(), true),
+            None => (ops[0], false),
+        };
+        let rn = parse_reg(base).ok_or_else(|| format!("bad register '{base}'"))?;
+        let (regs, pc) = parse_reg_list(ops[1])?;
+        // An sp base only without writeback (the writeback forms are push/pop).
+        if pc || regs.is_empty() || (rn == 13 && writeback) || regs.contains(&13) {
+            return Err(format!("unsupported Thumb-2 instruction '{mn_raw} {rest}'"));
+        }
+        return Ok(if load {
+            Instr::Ldm {
+                rn,
+                regs,
+                writeback,
+            }
+        } else {
+            Instr::Stm {
+                rn,
+                regs,
+                writeback,
+            }
+        });
+    }
     if mn == "push" && ops.len() == 1 {
         let (regs, pop_pc) = parse_reg_list(ops[0])?;
         if pop_pc {
@@ -690,7 +922,7 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     }
     let dsp = matches!(
         mn,
-        "smlalbb" | "smlalbt" | "smlaltb" | "smlaltt" | "smlald" | "smlaldx"
+        "smlalbb" | "smlalbt" | "smlaltb" | "smlaltt" | "smlald" | "smlaldx" | "umaal"
     );
     if (dsp || matches!(mn, "umull" | "smull" | "smlal")) && ops.len() == 4 {
         let reg = |s: &str| parse_reg(s).ok_or_else(|| format!("bad register '{s}'"));
@@ -813,6 +1045,55 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             }
         });
     }
+    // `addw`/`subw rd, rn, #imm12`: the Lean `addImm`/`subImm` without flags.
+    if matches!(mn, "addw" | "subw") && (ops.len() == 2 || ops.len() == 3) {
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let rn = match ops.len() {
+            3 => parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?,
+            _ => rd,
+        };
+        let imm = parse_imm(ops[ops.len() - 1])
+            .filter(|imm| (0..4096).contains(imm))
+            .ok_or_else(|| format!("bad {mn} immediate '{}'", ops[ops.len() - 1]))?;
+        return Ok(if mn == "subw" {
+            Instr::SubImm {
+                rd,
+                rn,
+                imm,
+                set_flags: false,
+            }
+        } else {
+            Instr::AddImm {
+                rd,
+                rn,
+                imm,
+                set_flags: false,
+            }
+        });
+    }
+    // `rsb rd, rn, rm{, shift}`: an opaque value (the Lean transfer knows at least that much).
+    if (mn == "rsb" || mn == "rsbs")
+        && (ops.len() == 4 || (ops.len() == 3 && parse_imm(ops[2]).is_none()))
+    {
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        for op in &ops[1..3] {
+            parse_reg(op).ok_or_else(|| format!("bad register '{op}'"))?;
+        }
+        if let Some(shift) = ops.get(3) {
+            parse_shift(shift)?;
+        }
+        return Ok(Instr::PureOp {
+            rd,
+            set_flags: mn == "rsbs",
+            dsp: None,
+            shift_imm: None,
+            divide: false,
+            clear_mask: false,
+            mask_nonnegative: false,
+            mask_reg: None,
+            zero_mask: None,
+        });
+    }
     if (mn == "rsb" || mn == "rsbs") && ops.len() == 3 {
         let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
         let rn = parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
@@ -825,10 +1106,16 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         });
     }
     if (mn == "cmp" || mn == "cmn") && ops.len() == 3 {
-        parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
-        parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
-        parse_shift(ops[2])?;
-        return Ok(Instr::CmpShifted);
+        let rn = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let rm = parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
+        let (shift, amount) = parse_shift(ops[2])?;
+        return Ok(Instr::CmpShifted {
+            rn,
+            rm,
+            shift,
+            amount,
+            cmn: mn == "cmn",
+        });
     }
     if (mn == "cmp" || mn == "cmn") && ops.len() == 2 {
         let rn = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
@@ -1035,7 +1322,95 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
 }
 
 /// Parse a typed Thumb-2 assembly file into signatures, functions, and annotations.
+/// A function left out by `parse_tolerant`: its name, the error, and whether it had a `#: fn`
+/// signature (whether it was to be checked).
+pub type LeftOut = (String, ParseError, bool);
+
+/// `parse`, with a function whose body does not parse left out: its body and its `#: fn`
+/// signature are blanked (line numbers kept) and the text is parsed again. Returns the program and
+/// each left-out function. An error outside a function body is returned.
+pub fn parse_tolerant(src: &str) -> Result<(Program, Vec<LeftOut>), ParseError> {
+    let mut text: Vec<String> = src.lines().map(str::to_owned).collect();
+    let mut left_out = Vec::new();
+    loop {
+        let joined = text.join("\n");
+        let error = match parse(&joined) {
+            Ok(program) => return Ok((program, left_out)),
+            Err(error) => error,
+        };
+        let functions: std::collections::BTreeSet<String> = text
+            .iter()
+            .filter_map(|line| {
+                let rest = line.trim().strip_prefix(".type")?;
+                let (name, kind) = rest.split_once(',')?;
+                kind.contains("function").then(|| name.trim().to_owned())
+            })
+            .collect();
+        // The function whose label is the last one before the failing line.
+        let at = error
+            .line
+            .saturating_sub(1)
+            .min(text.len().saturating_sub(1));
+        let Some((start, name)) = (0..=at).rev().find_map(|i| {
+            let label = text[i].trim().strip_suffix(':')?;
+            functions.contains(label).then(|| (i, label.to_owned()))
+        }) else {
+            return Err(error);
+        };
+        if left_out.iter().any(|(seen, _, _): &LeftOut| *seen == name) {
+            return Err(error);
+        }
+        let end = (start + 1..text.len())
+            .find(|&i| {
+                let line = text[i].trim();
+                line.strip_prefix(".size")
+                    .and_then(|rest| rest.split_once(','))
+                    .is_some_and(|(sized, _)| sized.trim() == name)
+                    || line
+                        .strip_suffix(':')
+                        .is_some_and(|label| functions.contains(label))
+            })
+            .unwrap_or(text.len());
+        for line in &mut text[start..end] {
+            line.clear();
+        }
+        // Its signature, with continuation lines (`#:` followed by more indentation).
+        let header = format!("#: fn {name} ");
+        let signed = text.iter().any(|line| line.starts_with(&header));
+        if let Some(sig) = text.iter().position(|line| line.starts_with(&header)) {
+            text[sig].clear();
+            for line in text.iter_mut().skip(sig + 1) {
+                if line.starts_with("#:  ") {
+                    line.clear();
+                } else {
+                    break;
+                }
+            }
+        }
+        left_out.push((name, error, signed));
+    }
+}
+
+/// Symbols a `.type NAME,%function` (or `%object`) directive declares.
+fn typed_symbols(src: &str, kind: &str) -> std::collections::BTreeSet<String> {
+    src.lines()
+        .filter_map(|line| {
+            let rest = line.trim().strip_prefix(".type")?;
+            let (name, ty) = rest.split_once(',')?;
+            let ty = ty.trim();
+            (ty == format!("%{kind}") || ty == format!("@{kind}")).then(|| name.trim().to_owned())
+        })
+        .collect()
+}
+
 pub fn parse(src: &str) -> Result<Program, ParseError> {
+    // In compiler output, where functions are declared (`.type f,%function`), a label that is
+    // not a function symbol is a plain label of the enclosing function: MCUboot's `FIH_CALL`
+    // puts global inline-asm labels (`FIH_LABEL_FIH_CALL_START_0:`) inside a body. A data
+    // object's label (`%object`) is no code label. Without any `.type`, every label that does
+    // not start with `.` begins a function.
+    let functions = typed_symbols(src, "function");
+    let objects = typed_symbols(src, "object");
     let mut sigs: Vec<(SSig, usize)> = Vec::new();
     let mut funcs: Vec<Func> = Vec::new();
     let mut pending_annots: Vec<(usize, Annot)> = Vec::new();
@@ -1125,7 +1500,12 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
         while let Some(colon) = rest.find(':') {
             let cand = rest[..colon].trim();
             if !cand.is_empty() && !cand.contains(char::is_whitespace) {
-                if !cand.starts_with('.') {
+                let plain = !functions.is_empty() && !functions.contains(cand);
+                if plain && objects.contains(cand) {
+                    // a data object's label
+                } else if plain && cur.is_some() {
+                    pending_labels.push((cand.to_string(), line_no));
+                } else if !cand.starts_with('.') {
                     if let Some(f) = cur.take() {
                         funcs.push(f);
                     }

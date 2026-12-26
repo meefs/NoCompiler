@@ -486,6 +486,7 @@ def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
   match i with
   | .it .. => inIT
   | .cbz .. => inIT
+  | .cps _ => inIT
   | .movReg _ _ true 2 => inIT
   | .bCond .. => inIT
   | _ => inIT && i.isBranch && !lastInIT

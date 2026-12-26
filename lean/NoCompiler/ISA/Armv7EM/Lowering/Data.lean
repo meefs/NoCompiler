@@ -1176,4 +1176,50 @@ theorem smlald_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (swap : Bool) (s : 
     wideDualMultiplyWords, splitWideWord, exec, Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, hp,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := NoCompiler.ISA.Armv7EM.Reg4.pc), hlo, hhi, heq, hs]
 
+private def umaalData (args : List Word32) (flags : Flags) : List Word32 × Flags :=
+  ((match args with
+    | [x, y, lo, hi] => splitWideWord (umaalWide x y lo hi)
+    | _ => []), flags)
+
+def multiplyDoubleAccumulate (rdLo rdHi rn rm : Reg4) : List Op :=
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (.data umaalData) 4
+
+theorem umaal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State)
+    (hp : prof.dsp = true) :
+    MOp.run sem (multiplyDoubleAccumulate rdLo rdHi rn rm) (view s) =
+      ((exec prof (.umaal rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold multiplyDoubleAccumulate
+  rw [dataWriteWith_run (operation := umaalData)
+    (hsem := by intro args flags aux; cases flags; rfl)]
+  by_cases hlo : rdLo = NoCompiler.ISA.Armv7EM.Reg4.pc <;>
+  by_cases hhi : rdHi = NoCompiler.ISA.Armv7EM.Reg4.pc <;>
+  by_cases heq : rdLo = rdHi <;>
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, umaalData,
+    splitWideWord, exec, Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, hp,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := NoCompiler.ISA.Armv7EM.Reg4.pc), hlo, hhi, heq, hs]
+
+private def smmulData (acc sub round : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags :=
+  ((match args with
+    | x :: y :: rest => [smmulTop x y (if acc then rest.head? else none) sub round]
+    | _ => []), flags)
+
+def multiplyMostSignificant (rd rn rm ra : Reg4) (sub round : Bool) : List Op :=
+  dataWriteWith false [rd] [rn, rm, ra] (.data (smmulData (ra != NoCompiler.ISA.Armv7EM.Reg4.pc) sub round)) 4
+
+theorem smmul_run (prof : Profile) (rd rn rm ra : Reg4) (sub round : Bool) (s : State)
+    (hp : prof.dsp = true) :
+    MOp.run sem (multiplyMostSignificant rd rn rm ra sub round) (view s) =
+      ((exec prof (.smmul rd rn rm ra sub round) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold multiplyMostSignificant
+  rw [dataWriteWith_run (operation := smmulData (ra != NoCompiler.ISA.Armv7EM.Reg4.pc) sub round)
+    (hsem := by intro args flags aux; cases flags; rfl)]
+  by_cases hr : rd = NoCompiler.ISA.Armv7EM.Reg4.pc <;>
+  by_cases ha : ra = NoCompiler.ISA.Armv7EM.Reg4.pc <;>
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, smmulData,
+    exec, Instr.feature, NoCompiler.ISA.Armv7EM.Profile.allowsFeature, hp,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := NoCompiler.ISA.Armv7EM.Reg4.pc), hr, ha, hs]
+
 end NoCompiler.ISA.Armv7EM.Lowering

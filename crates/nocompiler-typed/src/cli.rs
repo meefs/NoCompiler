@@ -839,7 +839,13 @@ pub(crate) fn check_thumb_lean(
         &eval_file,
         Mode::Env,
         Limits {
-            wall_secs: Some(600),
+            // A unit with many functions (the H533 PKA HAL) may need longer than the default.
+            wall_secs: Some(
+                std::env::var("NOCOMPILER_THUMB_LEAN_SECS")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(600),
+            ),
             memory: Some("4G"),
             ..Limits::default()
         },

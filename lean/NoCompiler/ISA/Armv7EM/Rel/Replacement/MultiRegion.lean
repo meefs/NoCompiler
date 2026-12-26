@@ -24,7 +24,7 @@ def live (s : NoCompiler.ISA.Armv7EM.State) : Prop := s.halted = false
 
 theorem live_ag (prof : NoCompiler.ISA.Armv7EM.Profile) {Z : BitVec 32 → Prop} {s t : NoCompiler.ISA.Armv7EM.State}
     (ag : AgM (NoCompiler.ISA.Armv7EM.Lowering.isa prof) Z s t) : live s ↔ live t := by
-  have h : s.halted = t.halted := congrArg Prod.snd (agm_aux ag)
+  have h : s.halted = t.halted := congrArg (fun a => a.2.1) (agm_aux ag)
   simp [live, h]
 
 /-- **Bare-metal ARMv7E-M / Thumb-2 `MixedMach 32`** over `NoCompiler.ISA.Armv7EM.Code`. -/

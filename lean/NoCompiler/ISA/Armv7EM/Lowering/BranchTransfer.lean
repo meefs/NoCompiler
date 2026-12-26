@@ -85,7 +85,7 @@ def transfer (entryIT : BitVec 8) (knownCond : Cond → Option Bool := fun _ => 
   step := step entryIT knownCond zero
   assume q c taken := if test zero q c = some (!taken) then none else some q
 
-private theorem decision_sound {entryIT it : BitVec 8} {flags : Flags} {halted : Bool}
+private theorem decision_sound {entryIT it : BitVec 8} {flags : Flags} {halted : Bool × Bool × Bool}
     (htaken : it = entryIT → (it.toNat &&& 0xF) != 0 →
       condHolds (BitVec.ofNat 4 (it.toNat >>> 4)) flags.n flags.z flags.c flags.v = true)
     {branch : Bool} {v : Word32} (h : decideIT entryIT branch it = some v) :
@@ -140,6 +140,11 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
       case wideHalfMultiply nTop mTop => simp [transfer, step] at hc
       case wideDualMultiply swap => simp [transfer, step] at hc
       case boundedData bound operation => simp [transfer, step] at hc
+      case setExclusive on => simp [transfer, step] at hc
+      case exclusiveStatus => simp [transfer, step] at hc
+      case readPrimask => simp [transfer, step] at hc
+      case setPrimask => simp [transfer, step] at hc
+      case setPrimaskTo on => simp [transfer, step] at hc
       case condValue cond =>
         cases ds with
         | nil => simp [transfer, step] at hc
