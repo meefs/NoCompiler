@@ -22,6 +22,11 @@ pub struct Shape {
     /// between the first loop's end and the second's head (too few elements, a runtime check of
     /// the arrays overlapping).
     pub second_entry: bool,
+    /// Every accumulator (an unrolled loop keeps several), in order of first use.
+    pub accs: Vec<(u8, u32)>,
+    /// The loop's head (the backward branch's target) and its backward branch.
+    pub head: u64,
+    pub tail: u64,
 }
 
 fn decode_all(side: &Side) -> Vec<Insn> {
@@ -85,17 +90,33 @@ fn vec_acc(w: u32) -> Option<(u8, u32)> {
     (fmla || rd == rn || rd == rm).then_some((rd, lanes))
 }
 
-/// The shape of the side's (first) loop: the body runs from a backward conditional branch's
-/// target to the branch.
+/// The shape of the side's (first) loop.
 pub fn shape(side: &Side) -> Option<Shape> {
+    shapes(side).into_iter().next()
+}
+
+/// Every loop of the side, in address order (`-O3`: an unrolled main loop, then a remainder
+/// loop): each body runs from a backward conditional branch's target to the branch.
+pub fn shapes(side: &Side) -> Vec<Shape> {
     let insns = decode_all(side);
-    let (lo, hi) = insns.iter().find_map(|i| match i.flow {
-        Flow::CondBranch(t) if t.get() < i.addr.get() && t.get() >= side.entry => {
-            Some((t.get(), i.addr.get()))
-        }
-        _ => None,
-    })?;
-    let mut s = Shape::default();
+    insns
+        .iter()
+        .filter_map(|i| match i.flow {
+            Flow::CondBranch(t) if t.get() < i.addr.get() && t.get() >= side.entry => {
+                Some((t.get(), i.addr.get()))
+            }
+            _ => None,
+        })
+        .map(|(lo, hi)| loop_shape(side, &insns, lo, hi))
+        .collect()
+}
+
+fn loop_shape(side: &Side, insns: &[Insn], lo: u64, hi: u64) -> Shape {
+    let mut s = Shape {
+        head: lo,
+        tail: hi,
+        ..Shape::default()
+    };
     let lo2 = insns.iter().find_map(|i| match i.flow {
         Flow::CondBranch(t) if t.get() < i.addr.get() && t.get() > hi => Some(t.get()),
         _ => None,
@@ -133,6 +154,9 @@ pub fn shape(side: &Side) -> Option<Shape> {
     for k in ((lo - side.entry) / 4)..=((hi - side.entry) / 4) {
         if let Some(acc) = side.words.get(start + k as usize).and_then(|w| vec_acc(*w)) {
             s.acc.get_or_insert(acc);
+            if !s.accs.contains(&acc) {
+                s.accs.push(acc);
+            }
         }
     }
     for i in insns
@@ -173,7 +197,7 @@ pub fn shape(side: &Side) -> Option<Shape> {
                 }
             }
             // an accumulator: the destination is also an operand (`fmla`: always)
-            "fadd" | "fmla" | "fmadd" if s.acc.is_none() => {
+            "fadd" | "fmla" | "fmadd" => {
                 if let Some((d, lanes)) = ops.first().and_then(vreg) {
                     let is_d = |o: &Operand| vreg(o).map(|v| v.0) == Some(d);
                     let reads = match i.mnemonic {
@@ -182,14 +206,17 @@ pub fn shape(side: &Side) -> Option<Shape> {
                         _ => ops[1..].iter().any(is_d),
                     };
                     if reads {
-                        s.acc = Some((d, lanes));
+                        s.acc.get_or_insert((d, lanes));
+                        if !s.accs.contains(&(d, lanes)) {
+                            s.accs.push((d, lanes));
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
-    Some(s)
+    s
 }
 
 #[cfg(test)]
