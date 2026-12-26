@@ -34,7 +34,9 @@ struct ExposedTB : public TripleBandLinearOp {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    std::ofstream out(argv[1], std::ios::binary);
+    std::ofstream out;
+    out.exceptions(std::ios::failbit | std::ios::badbit);
+    out.open(argv[1], std::ios::binary);
 
     // 1. Heston 200x100 full 20,000-point grid + adversarial -0.0, Inf, qNaN, sNaN at boundaries
     {
@@ -65,6 +67,8 @@ int main(int argc, char** argv) {
         dump(out, op1.apply(rhs));
         dump(out, dxy.apply(rhs));
 
+        op0.expose_temp()[0] = -0.0;
+        op1.expose_temp()[0] = -0.0;
         Array s0 = op0.solve_splitting(rhs, -0.02, 1.0);
         Array s1 = op1.solve_splitting(s0, -0.02, 1.0);
         dump(out, s0);
@@ -88,14 +92,18 @@ int main(int argc, char** argv) {
         Array rhs_inf = rhs;
         rhs_inf[4999] = std::numeric_limits<double>::infinity();
         dump(out, op0.solve_splitting(rhs_inf, -0.02, 1.0));
+        dump(out, op0.expose_temp());
         dump(out, op1.solve_splitting(rhs_inf, -0.02, 1.0));
+        dump(out, op1.expose_temp());
 
         // Adversarial qNaN & sNaN at split boundaries
         Array rhs_qnan = rhs;
         rhs_qnan[9999] = std::numeric_limits<double>::quiet_NaN();
         rhs_qnan[5000] = std::numeric_limits<double>::signaling_NaN();
         dump(out, op0.solve_splitting(rhs_qnan, -0.02, 1.0));
+        dump(out, op0.expose_temp());
         dump(out, op1.solve_splitting(rhs_qnan, -0.02, 1.0));
+        dump(out, op1.expose_temp());
     }
 
     // 2. THE EXACT ALIASING COUNTEREXAMPLE: rhs IS temp_ (same Array object)!
@@ -140,12 +148,12 @@ int main(int argc, char** argv) {
         dump(out, dxx.solve_splitting(r, -0.01, 1.0));
     }
 
-    // 4. Zero-pivot exception consistency (both original and patched must throw QuantLib::Error)
-    {
+    // 4. Both directions must throw QuantLib::Error on a zero pivot.
+    for (Size direction : {0U, 1U}) {
         auto m1 = ext::make_shared<Uniform1dMesher>(0.0, 1.0, 16);
         auto m2 = ext::make_shared<Uniform1dMesher>(0.0, 1.0, 8);
         auto mesher = ext::make_shared<FdmMesherComposite>(m1, m2);
-        ExposedTB op0(0, mesher);
+        ExposedTB op0(direction, mesher);
         for (Size i = 0; i < 128; ++i) {
             op0.expose_lower()[i] = 0.0;
             op0.expose_diag()[i] = 1.0;
@@ -159,6 +167,7 @@ int main(int argc, char** argv) {
         } catch (const Error&) {
             threw = 1;
         }
+        if (!threw) return 3;
         out.write(reinterpret_cast<const char*>(&threw), 8);
     }
 
@@ -167,14 +176,36 @@ int main(int argc, char** argv) {
         SobolRsg s1(1, 0, SobolRsg::JoeKuoD7);
         for (int i = 0; i < 65536; ++i) {
             const auto& v = s1.nextInt32Sequence();
-            if ((i & 255) == 0 || i < 64 || i > 65500) dump_vec(out, v);
+            dump_vec(out, v);
         }
         SobolRsg s12(12, 0, SobolRsg::JoeKuoD7);
         for (int i = 0; i < 4096; ++i) {
             const auto& v = s12.nextInt32Sequence();
-            if ((i & 63) == 0 || i < 32) dump_vec(out, v);
+            dump_vec(out, v);
         }
     }
 
+    // A late exceptional value exercises fallback after earlier stores.
+    // Initialize the scratch sentinel explicitly because temp_[0] is never written.
+    for (Size direction : {0U, 1U}) {
+        auto mesh = ext::make_shared<FdmMesherComposite>(
+            ext::make_shared<Uniform1dMesher>(0.0, 1.0, 16),
+            ext::make_shared<Uniform1dMesher>(0.0, 1.0, 8));
+        ExposedTB op(direction, mesh);
+        Array rhs(128, 1.0);
+        for (Size i = 0; i < rhs.size(); ++i) {
+            op.expose_lower()[i] = op.expose_upper()[i] = 0.0;
+            op.expose_diag()[i] = 1.0;
+            op.expose_temp()[i] = 17.0;
+        }
+        for (double v : {-0.0, std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN(),
+                         std::numeric_limits<double>::signaling_NaN()}) {
+            rhs[127] = v;
+            dump(out, op.solve_splitting(rhs, 1.0, 1.0));
+            dump(out, op.expose_temp());
+        }
+    }
+    out.close();
     return 0;
 }

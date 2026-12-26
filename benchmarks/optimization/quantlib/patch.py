@@ -13,30 +13,30 @@ import struct
 import subprocess
 from pathlib import Path
 
-EXPECTED_ORIG_SHA256 = "d34bda77a860b02037cd5b3ffb3a488b4406499d69fad666ca1456d8d0552da3"
+EXPECTED_ORIG_SHA256 = "093b12753fdbe1eccf10145d30585ce6853e3e298ffc61401ad9709d62230bd8"
 
 ORIG_SYMS = [
-    0x16c575c, 0x16c58a8,
-    0x19e32f8, 0x19e3330,
-    0x19ef4cc, 0x19ef4fc, 0x19ef478, 0x19ef534,
-    0x19eb1cc, 0x19eb26c,
-    0x19e6e60, 0x19e6f4c,
-    0x19e6b48,
+    0xd2d64c, 0xd2d798,
+    0xa3af74, 0xa3afac,
+    0xa3b514, 0xa3b544, 0xa3b4c0, 0xa3b57c,
+    0xa35b40, 0xa35be0,
+    0xa3bc88, 0xa3bd74,
+    0xa3b970,
 ]
 
 NEW_VADDR = 0x1f00000
 
 JUMP_SITES = [
-    ("nc_cache_get", 0x16c56a8),
-    ("nc_tb_mult", 0x19e32f4),
-    ("nc_tb_apply", 0x19ef468),
-    ("nc_np_apply", 0x19eb1c8),
-    ("nc_solve_direct", 0x19e6e5c),
-    ("nc_solve_indirect", 0x19e6b40),
+    ("nc_cache_get", 0xd2d598),
+    ("nc_tb_mult", 0xa3af70),
+    ("nc_tb_apply", 0xa3b4b0),
+    ("nc_np_apply", 0xa35b3c),
+    ("nc_solve_direct", 0xa3bc84),
+    ("nc_solve_indirect", 0xa3b968),
 ]
 
-SOBOL_PATCH_C48 = 0x1a24c48
-SOBOL_PATCH_D4C = 0x1a24d4c
+SOBOL_PATCH_C48 = 0x9fe69c
+SOBOL_PATCH_D4C = 0x9fe7a0
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -62,7 +62,7 @@ def main() -> None:
     ap.add_argument("--nm", default="llvm-nm-15")
     args = ap.parse_args()
 
-    lld = args.lld or shutil.which("ld.lld") or "/tmp/ql-work/lld-root/usr/bin/ld.lld"
+    lld = args.lld or shutil.which("ld.lld-15") or "ld.lld"
     here = Path(__file__).resolve().parent
     kernels_s = here / "kernels.s"
     args.out_dir.mkdir(parents=True, exist_ok=True)

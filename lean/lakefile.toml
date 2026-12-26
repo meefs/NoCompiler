@@ -130,7 +130,7 @@ srcDir = "../benchmarks/optimization/person/lean"
 needs = ["@/personElf"]
 globs = ["Person.+"]
 
-# Stateless, unconditionally bit-exact AArch64 proofs for QuantLib 1.45.0
+# Stateless AArch64 region proofs for the pinned QuantLib 1.45-dev snapshot
 # (benchmarks/optimization/quantlib/).
 [[lean_lib]]
 name = "QuantLib"

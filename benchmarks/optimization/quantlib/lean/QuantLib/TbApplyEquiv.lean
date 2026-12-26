@@ -12,11 +12,11 @@ import QuantLib.ExtraLemmas
 /-!
 # Standard NoCompiler Machine-Code Equivalence Proof: `TripleBandLinearOp::apply`
 
-Connects the actual ELF machine code (`tbApplyOrigCode` at `0x19ef468..0x19ef4cc` vs
+Connects the actual ELF machine code (`tbApplyOrigCode` at `0xa3b4b0..0xa3b514` vs
 `tbApplyHookCode` + `tbApplyOptCode` at `0x1f00330..0x1f00540`) directly on **NoCompiler's
 standard `NoCompiler.ISA.AArch64.HwStep`** (`HwS`), discharging ALL FOUR standard NoCompiler
-theorems across ALL 3 exits (normal exit `0x19ef534` and both null-pointer assertion exits
-`0x19ef4cc`, `0x19ef4fc`):
+theorems across ALL 3 exits (normal exit `0xa3b57c` and both null-pointer assertion exits
+`0xa3b514`, `0xa3b544`):
 - `tbApply_relSim` (`NoCompiler.Core.RelSim`)
 - `tbApply_regionRefines` (`NoCompiler.Core.RegionRefines`)
 - `tbApply_partialEquiv` (`NoCompiler.Core.PartialEquiv`)
@@ -30,13 +30,13 @@ open QuantLib.Code QuantLib.IEEE QuantLib.Guards QuantLib.Stencils QuantLib.Step
 set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 
-/-- Original `TripleBandLinearOp::apply` loop domain (`0x19ef468..0x19ef4cc`, 25 words). -/
-def DL : Dom := [(0x19ef468#64, 0x64)]
+/-- Original `TripleBandLinearOp::apply` loop domain (`0xa3b4b0..0xa3b514`, 25 words). -/
+def DL : Dom := [(0xa3b4b0#64, 0x64)]
 /-- Patched domain: original hook + placed `nc_tb_apply` (`0x1f00330..0x1f00540`, 132 words). -/
-def DR : Dom := [(0x19ef468#64, 0x64), (0x1f00330#64, 0x210)]
+def DR : Dom := [(0xa3b4b0#64, 0x64), (0x1f00330#64, 0x210)]
 
-/-- Standard NoCompiler observation: at `0x19ef534`, epilogue restores `x19..x30` from stack
-    (`x26` is dead before `ldp x26, x25, [sp, #32]` at `0x19ef544`). -/
+/-- Standard NoCompiler observation: at `0xa3b57c`, epilogue restores `x19..x30` from stack
+    (`x26` is dead before `ldp x26, x25, [sp, #32]` at `0xa3b58c`). -/
 def obs : NoCompiler.ISA.AArch64.Rel.Obs := ⟨[], 0⟩
 
 private theorem memDL_of {s : State} (a : Word) (h : s.pc = a) (ha : DL.mem a) : DL.mem s.pc := h ▸ ha
@@ -64,32 +64,32 @@ private theorem memDR_of_DL {a : Word} (h : DL.mem a) : DR.mem a := by
 
 /-! ## 1. Top-Level Instruction Decode Lemmas -/
 
-private theorem dec_H468 : (tbApplyHookCode.fetch 0x19ef468#64).bind Arm64.decode = some (.b (0x1f00330#64 - 0x19ef468#64)) := rfl
-private theorem dec_L468 : (tbApplyOrigCode.fetch 0x19ef468#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 19#5) (.Offset (.gpr 21#5) 80#64)) := rfl
-private theorem dec_L46c : (tbApplyOrigCode.fetch 0x19ef46c#64).bind Arm64.decode = some (.cbz .W64 false (.gpr 19#5) (0x19ef4cc#64 - 0x19ef46c#64)) := rfl
-private theorem dec_L470 : (tbApplyOrigCode.fetch 0x19ef470#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 8#5) (.Offset (.gpr 19#5) 8#64)) := rfl
-private theorem dec_L474 : (tbApplyOrigCode.fetch 0x19ef474#64).bind Arm64.decode = some (.cbz .W64 false (.gpr 8#5) (0x19ef4fc#64 - 0x19ef474#64)) := rfl
-private theorem dec_L478 : (tbApplyOrigCode.fetch 0x19ef478#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 9#5) (.Offset (.gpr 8#5) 0#64)) := rfl
-private theorem dec_L47c : (tbApplyOrigCode.fetch 0x19ef47c#64).bind Arm64.decode = some (.logicalShift .W32 .ORR (.gpr 8#5) .xzr (.gpr 26#5) .LSL 0) := rfl
-private theorem dec_L480 : (tbApplyOrigCode.fetch 0x19ef480#64).bind Arm64.decode = some (.addSubShift .W64 .SUBS .xzr (.gpr 9#5) (.gpr 8#5) .LSL 0) := rfl
-private theorem dec_L484 : (tbApplyOrigCode.fetch 0x19ef484#64).bind Arm64.decode = some (.bCond .LS (0x19ef534#64 - 0x19ef484#64)) := rfl
-private theorem dec_L488 : (tbApplyOrigCode.fetch 0x19ef488#64).bind Arm64.decode = some (.bitfield .W64 .UBFM (.gpr 9#5) (.gpr 8#5) 61 60) := rfl
-private theorem dec_L48c : (tbApplyOrigCode.fetch 0x19ef48c#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 10#5) (.Offset (.gpr 20#5) 0#64)) := rfl
-private theorem dec_L490 : (tbApplyOrigCode.fetch 0x19ef490#64).bind Arm64.decode = some (.addSubImm .W32 .ADD (.gpr 26#5) (.gpr 8#5) 1#12 false) := rfl
-private theorem dec_L494 : (tbApplyOrigCode.fetch 0x19ef494#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 11#5) (.RegOffset (.gpr 23#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L498 : (tbApplyOrigCode.fetch 0x19ef498#64).bind Arm64.decode = some (.ldrSimd .D64 0#5 (.RegOffset (.gpr 10#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L49c : (tbApplyOrigCode.fetch 0x19ef49c#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 28#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L4a0 : (tbApplyOrigCode.fetch 0x19ef4a0#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 12#5) (.RegOffset (.gpr 25#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L4a4 : (tbApplyOrigCode.fetch 0x19ef4a4#64).bind Arm64.decode = some (.ldrSimd .D64 2#5 (.RegOffset (.gpr 10#5) (.gpr 11#5) .UXTX 3)) := rfl
-private theorem dec_L4a8 : (tbApplyOrigCode.fetch 0x19ef4a8#64).bind Arm64.decode = some (.ldrSimd .D64 3#5 (.RegOffset (.gpr 27#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L4ac : (tbApplyOrigCode.fetch 0x19ef4ac#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 0#5) := rfl
-private theorem dec_L4b0 : (tbApplyOrigCode.fetch 0x19ef4b0#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 10#5) (.gpr 12#5) .UXTX 3)) := rfl
-private theorem dec_L4b4 : (tbApplyOrigCode.fetch 0x19ef4b4#64).bind Arm64.decode = some (.fpDataProc3 1#2 false 3#5 false 0#5 2#5 0#5) := rfl
-private theorem dec_L4b8 : (tbApplyOrigCode.fetch 0x19ef4b8#64).bind Arm64.decode = some (.ldrSimd .D64 2#5 (.RegOffset (.gpr 24#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L4bc : (tbApplyOrigCode.fetch 0x19ef4bc#64).bind Arm64.decode = some (.fpDataProc3 1#2 false 2#5 false 0#5 1#5 0#5) := rfl
-private theorem dec_L4c0 : (tbApplyOrigCode.fetch 0x19ef4c0#64).bind Arm64.decode = some (.strSimd .D64 0#5 (.RegOffset (.gpr 22#5) (.gpr 9#5) .UXTX 0)) := rfl
-private theorem dec_L4c4 : (tbApplyOrigCode.fetch 0x19ef4c4#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 19#5) (.Offset (.gpr 21#5) 80#64)) := rfl
-private theorem dec_L4c8 : (tbApplyOrigCode.fetch 0x19ef4c8#64).bind Arm64.decode = some (.cbz .W64 true (.gpr 19#5) (0x19ef470#64 - 0x19ef4c8#64)) := rfl
+private theorem dec_H468 : (tbApplyHookCode.fetch 0xa3b4b0#64).bind Arm64.decode = some (.b (0x1f00330#64 - 0xa3b4b0#64)) := rfl
+private theorem dec_L468 : (tbApplyOrigCode.fetch 0xa3b4b0#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 19#5) (.Offset (.gpr 21#5) 80#64)) := rfl
+private theorem dec_L46c : (tbApplyOrigCode.fetch 0xa3b4b4#64).bind Arm64.decode = some (.cbz .W64 false (.gpr 19#5) (0xa3b514#64 - 0xa3b4b4#64)) := rfl
+private theorem dec_L470 : (tbApplyOrigCode.fetch 0xa3b4b8#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 8#5) (.Offset (.gpr 19#5) 8#64)) := rfl
+private theorem dec_L474 : (tbApplyOrigCode.fetch 0xa3b4bc#64).bind Arm64.decode = some (.cbz .W64 false (.gpr 8#5) (0xa3b544#64 - 0xa3b4bc#64)) := rfl
+private theorem dec_L478 : (tbApplyOrigCode.fetch 0xa3b4c0#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 9#5) (.Offset (.gpr 8#5) 0#64)) := rfl
+private theorem dec_L47c : (tbApplyOrigCode.fetch 0xa3b4c4#64).bind Arm64.decode = some (.logicalShift .W32 .ORR (.gpr 8#5) .xzr (.gpr 26#5) .LSL 0) := rfl
+private theorem dec_L480 : (tbApplyOrigCode.fetch 0xa3b4c8#64).bind Arm64.decode = some (.addSubShift .W64 .SUBS .xzr (.gpr 9#5) (.gpr 8#5) .LSL 0) := rfl
+private theorem dec_L484 : (tbApplyOrigCode.fetch 0xa3b4cc#64).bind Arm64.decode = some (.bCond .LS (0xa3b57c#64 - 0xa3b4cc#64)) := rfl
+private theorem dec_L488 : (tbApplyOrigCode.fetch 0xa3b4d0#64).bind Arm64.decode = some (.bitfield .W64 .UBFM (.gpr 9#5) (.gpr 8#5) 61 60) := rfl
+private theorem dec_L48c : (tbApplyOrigCode.fetch 0xa3b4d4#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 10#5) (.Offset (.gpr 20#5) 0#64)) := rfl
+private theorem dec_L490 : (tbApplyOrigCode.fetch 0xa3b4d8#64).bind Arm64.decode = some (.addSubImm .W32 .ADD (.gpr 26#5) (.gpr 8#5) 1#12 false) := rfl
+private theorem dec_L494 : (tbApplyOrigCode.fetch 0xa3b4dc#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 11#5) (.RegOffset (.gpr 23#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L498 : (tbApplyOrigCode.fetch 0xa3b4e0#64).bind Arm64.decode = some (.ldrSimd .D64 0#5 (.RegOffset (.gpr 10#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L49c : (tbApplyOrigCode.fetch 0xa3b4e4#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 28#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L4a0 : (tbApplyOrigCode.fetch 0xa3b4e8#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 12#5) (.RegOffset (.gpr 25#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L4a4 : (tbApplyOrigCode.fetch 0xa3b4ec#64).bind Arm64.decode = some (.ldrSimd .D64 2#5 (.RegOffset (.gpr 10#5) (.gpr 11#5) .UXTX 3)) := rfl
+private theorem dec_L4a8 : (tbApplyOrigCode.fetch 0xa3b4f0#64).bind Arm64.decode = some (.ldrSimd .D64 3#5 (.RegOffset (.gpr 27#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L4ac : (tbApplyOrigCode.fetch 0xa3b4f4#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 0#5) := rfl
+private theorem dec_L4b0 : (tbApplyOrigCode.fetch 0xa3b4f8#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 10#5) (.gpr 12#5) .UXTX 3)) := rfl
+private theorem dec_L4b4 : (tbApplyOrigCode.fetch 0xa3b4fc#64).bind Arm64.decode = some (.fpDataProc3 1#2 false 3#5 false 0#5 2#5 0#5) := rfl
+private theorem dec_L4b8 : (tbApplyOrigCode.fetch 0xa3b500#64).bind Arm64.decode = some (.ldrSimd .D64 2#5 (.RegOffset (.gpr 24#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L4bc : (tbApplyOrigCode.fetch 0xa3b504#64).bind Arm64.decode = some (.fpDataProc3 1#2 false 2#5 false 0#5 1#5 0#5) := rfl
+private theorem dec_L4c0 : (tbApplyOrigCode.fetch 0xa3b508#64).bind Arm64.decode = some (.strSimd .D64 0#5 (.RegOffset (.gpr 22#5) (.gpr 9#5) .UXTX 0)) := rfl
+private theorem dec_L4c4 : (tbApplyOrigCode.fetch 0xa3b50c#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 19#5) (.Offset (.gpr 21#5) 80#64)) := rfl
+private theorem dec_L4c8 : (tbApplyOrigCode.fetch 0xa3b510#64).bind Arm64.decode = some (.cbz .W64 true (.gpr 19#5) (0xa3b4b8#64 - 0xa3b510#64)) := rfl
 
 private theorem dec_O330 : (tbApplyOptCode.fetch 0x1f00330#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 19#5) (.Offset (.gpr 21#5) 80#64)) := rfl
 private theorem dec_O334 : (tbApplyOptCode.fetch 0x1f00334#64).bind Arm64.decode = some (.cbz .W64 false (.gpr 19#5) (0x1f00538#64 - 0x1f00334#64)) := rfl
@@ -134,10 +134,10 @@ private theorem dec_O520 : (tbApplyOptCode.fetch 0x1f00520#64).bind Arm64.decode
 private theorem dec_O524 : (tbApplyOptCode.fetch 0x1f00524#64).bind Arm64.decode = some (.addSubShift .W64 .SUBS .xzr (.gpr 0#5) (.gpr 9#5) .LSL 0) := rfl
 private theorem dec_O528 : (tbApplyOptCode.fetch 0x1f00528#64).bind Arm64.decode = some (.bCond .CS (0x1f00534#64 - 0x1f00528#64)) := rfl
 private theorem dec_O52c : (tbApplyOptCode.fetch 0x1f0052c#64).bind Arm64.decode = some (.bitfield .W64 .UBFM (.gpr 26#5) (.gpr 16#5) 3 63) := rfl
-private theorem dec_O530 : (tbApplyOptCode.fetch 0x1f00530#64).bind Arm64.decode = some (.b (0x19ef478#64 - 0x1f00530#64)) := rfl
-private theorem dec_O534 : (tbApplyOptCode.fetch 0x1f00534#64).bind Arm64.decode = some (.b (0x19ef534#64 - 0x1f00534#64)) := rfl
-private theorem dec_O538 : (tbApplyOptCode.fetch 0x1f00538#64).bind Arm64.decode = some (.b (0x19ef4cc#64 - 0x1f00538#64)) := rfl
-private theorem dec_O53c : (tbApplyOptCode.fetch 0x1f0053c#64).bind Arm64.decode = some (.b (0x19ef4fc#64 - 0x1f0053c#64)) := rfl
+private theorem dec_O530 : (tbApplyOptCode.fetch 0x1f00530#64).bind Arm64.decode = some (.b (0xa3b4c0#64 - 0x1f00530#64)) := rfl
+private theorem dec_O534 : (tbApplyOptCode.fetch 0x1f00534#64).bind Arm64.decode = some (.b (0xa3b57c#64 - 0x1f00534#64)) := rfl
+private theorem dec_O538 : (tbApplyOptCode.fetch 0x1f00538#64).bind Arm64.decode = some (.b (0xa3b514#64 - 0x1f00538#64)) := rfl
+private theorem dec_O53c : (tbApplyOptCode.fetch 0x1f0053c#64).bind Arm64.decode = some (.b (0xa3b544#64 - 0x1f0053c#64)) := rfl
 
 /-! ## 2. Arithmetic & Memory Permission Helpers -/
 
@@ -347,21 +347,21 @@ private theorem fastMemOk_write128 {Z : Word → Prop} {x20 x21 mesher layout : 
   rw [write128_eq, addr_add_off8_8]
   exact fastMemOk_write64 hn hi hmeta (fastMemOk_write64 hn (by omega) hmeta h _) _
 
-/-- Data address accessed by any memory instruction in `[0x19ef470, 0x19ef4cc)`. -/
+/-- Data address accessed by any memory instruction in `[0xa3b4b8, 0xa3b514)`. -/
 def tailDataAddr (s : State) : Option Word :=
-  if s.pc = 0x19ef470#64 then some (s.regs.read 19#5 + 8#64)
-  else if s.pc = 0x19ef478#64 then some (s.regs.read 8#5)
-  else if s.pc = 0x19ef48c#64 then some (s.regs.read 20#5)
-  else if s.pc = 0x19ef494#64 then some (s.regs.read 23#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef498#64 then some (s.regs.read 10#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef49c#64 then some (s.regs.read 28#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef4a0#64 then some (s.regs.read 25#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef4a4#64 then some (s.regs.read 10#5 + (s.regs.read 11#5 <<< 3))
-  else if s.pc = 0x19ef4a8#64 then some (s.regs.read 27#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef4b0#64 then some (s.regs.read 10#5 + (s.regs.read 12#5 <<< 3))
-  else if s.pc = 0x19ef4b8#64 then some (s.regs.read 24#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef4c0#64 then some (s.regs.read 22#5 + s.regs.read 9#5)
-  else if s.pc = 0x19ef4c4#64 then some (s.regs.read 21#5 + 80#64)
+  if s.pc = 0xa3b4b8#64 then some (s.regs.read 19#5 + 8#64)
+  else if s.pc = 0xa3b4c0#64 then some (s.regs.read 8#5)
+  else if s.pc = 0xa3b4d4#64 then some (s.regs.read 20#5)
+  else if s.pc = 0xa3b4dc#64 then some (s.regs.read 23#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b4e0#64 then some (s.regs.read 10#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b4e4#64 then some (s.regs.read 28#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b4e8#64 then some (s.regs.read 25#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b4ec#64 then some (s.regs.read 10#5 + (s.regs.read 11#5 <<< 3))
+  else if s.pc = 0xa3b4f0#64 then some (s.regs.read 27#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b4f8#64 then some (s.regs.read 10#5 + (s.regs.read 12#5 <<< 3))
+  else if s.pc = 0xa3b500#64 then some (s.regs.read 24#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b508#64 then some (s.regs.read 22#5 + s.regs.read 9#5)
+  else if s.pc = 0xa3b50c#64 then some (s.regs.read 21#5 + 80#64)
   else none
 
 /-- Every data access along `l`'s original execution avoids patched code bytes `Z`
@@ -439,10 +439,10 @@ private theorem permEqZ_write64 {Z : Word → Prop} {m1 m2 : Memory} (hp : PermE
     |> fun h => permEqZ_write8 h _ _) |> fun h => permEqZ_write8 h _ _)
     |> fun h => permEqZ_write8 h _ _) |> fun h => permEqZ_write8 h _ _) |> fun h => permEqZ_write8 h _ _)
 
-/-- Entry relation for `TripleBandLinearOp::apply` at `0x19ef468`. -/
+/-- Entry relation for `TripleBandLinearOp::apply` at `0xa3b4b0`. -/
 structure EntryRel (Z : Word → Prop) (l r : State) : Prop where
-  pcL     : l.pc = 0x19ef468#64
-  pcR     : r.pc = 0x19ef468#64
+  pcL     : l.pc = 0xa3b4b0#64
+  pcR     : r.pc = 0xa3b4b0#64
   liveL   : l.status = .Running
   liveR   : r.status = .Running
   regsEq  : l.regs = r.regs
@@ -467,32 +467,32 @@ structure EntryRel (Z : Word → Prop) (l r : State) : Prop where
     FastMemOk Z (l.regs.read 20#5) (l.regs.read 21#5) mesher layout p n l.mem ∧
     FastMemOk Z (r.regs.read 20#5) (r.regs.read 21#5) mesher layout p n r.mem
 
-/-- Exit observation across ALL 3 exits (`0x19ef534`, `0x19ef4cc`, `0x19ef4fc`). -/
+/-- Exit observation across ALL 3 exits (`0xa3b57c`, `0xa3b514`, `0xa3b544`). -/
 def ExitObs (Z : Word → Prop) (l r : State) : Prop :=
-  (l.pc = 0x19ef534#64 ∧ r.pc = 0x19ef534#64 ∧
+  (l.pc = 0xa3b57c#64 ∧ r.pc = 0xa3b57c#64 ∧
    l.status = .Running ∧ r.status = .Running ∧
    l.sp = r.sp ∧ MemZ Z l.mem r.mem ∧
    (∀ j : BitVec 5, j.toNat ≥ 19 → j ≠ 26#5 → l.regs.read j = r.regs.read j))
   ∨
-  ((l.pc = 0x19ef4cc#64 ∨ l.pc = 0x19ef4fc#64) ∧ r.pc = l.pc ∧
+  ((l.pc = 0xa3b514#64 ∨ l.pc = 0xa3b544#64) ∧ r.pc = l.pc ∧
    l.status = .Running ∧ r.status = .Running ∧
    l.sp = r.sp ∧ MemZ Z l.mem r.mem ∧
    l.regs.read 2#5 = r.regs.read 2#5 ∧ l.regs.read 13#5 = r.regs.read 13#5 ∧
    (∀ j : BitVec 5, j.toNat ≥ 19 → l.regs.read j = r.regs.read j))
 
-/-! ## 4. Universal Lockstep Fallback Simulation (`0x19ef470..0x19ef4c8`) -/
+/-! ## 4. Universal Lockstep Fallback Simulation (`0xa3b4b8..0xa3b510`) -/
 
-/-- Full lockstep relation in `[0x19ef470, 0x19ef4cc)` (covers ALL pre-write fallbacks, even
+/-- Full lockstep relation in `[0xa3b4b8, 0xa3b514)` (covers ALL pre-write fallbacks, even
     with aliasing, non-constant metadata, or `n ≥ 2^32`, by direct induction on `Core.Run`!). -/
 structure TailRel (Z : Word → Prop) (l r : State) : Prop where
   pcEq    : l.pc = r.pc
-  pcIn    : l.pc = 0x19ef470#64 ∨ l.pc = 0x19ef474#64 ∨ l.pc = 0x19ef478#64 ∨ l.pc = 0x19ef47c#64 ∨
-            l.pc = 0x19ef480#64 ∨ l.pc = 0x19ef484#64 ∨ l.pc = 0x19ef488#64 ∨ l.pc = 0x19ef48c#64 ∨
-            l.pc = 0x19ef490#64 ∨ l.pc = 0x19ef494#64 ∨ l.pc = 0x19ef498#64 ∨ l.pc = 0x19ef49c#64 ∨
-            l.pc = 0x19ef4a0#64 ∨ l.pc = 0x19ef4a4#64 ∨ l.pc = 0x19ef4a8#64 ∨ l.pc = 0x19ef4ac#64 ∨
-            l.pc = 0x19ef4b0#64 ∨ l.pc = 0x19ef4b4#64 ∨ l.pc = 0x19ef4b8#64 ∨ l.pc = 0x19ef4bc#64 ∨
-            l.pc = 0x19ef4c0#64 ∨ l.pc = 0x19ef4c4#64 ∨ l.pc = 0x19ef4c8#64 ∨
-            l.pc = 0x19ef534#64 ∨ l.pc = 0x19ef4cc#64 ∨ l.pc = 0x19ef4fc#64
+  pcIn    : l.pc = 0xa3b4b8#64 ∨ l.pc = 0xa3b4bc#64 ∨ l.pc = 0xa3b4c0#64 ∨ l.pc = 0xa3b4c4#64 ∨
+            l.pc = 0xa3b4c8#64 ∨ l.pc = 0xa3b4cc#64 ∨ l.pc = 0xa3b4d0#64 ∨ l.pc = 0xa3b4d4#64 ∨
+            l.pc = 0xa3b4d8#64 ∨ l.pc = 0xa3b4dc#64 ∨ l.pc = 0xa3b4e0#64 ∨ l.pc = 0xa3b4e4#64 ∨
+            l.pc = 0xa3b4e8#64 ∨ l.pc = 0xa3b4ec#64 ∨ l.pc = 0xa3b4f0#64 ∨ l.pc = 0xa3b4f4#64 ∨
+            l.pc = 0xa3b4f8#64 ∨ l.pc = 0xa3b4fc#64 ∨ l.pc = 0xa3b500#64 ∨ l.pc = 0xa3b504#64 ∨
+            l.pc = 0xa3b508#64 ∨ l.pc = 0xa3b50c#64 ∨ l.pc = 0xa3b510#64 ∨
+            l.pc = 0xa3b57c#64 ∨ l.pc = 0xa3b514#64 ∨ l.pc = 0xa3b544#64
   liveL   : l.status = .Running
   liveR   : r.status = .Running
   spEq    : l.sp = r.sp
@@ -504,57 +504,57 @@ structure TailRel (Z : Word → Prop) (l r : State) : Prop where
   -- Registers live at each point:
   r2Eq    : l.regs.read 2#5 = r.regs.read 2#5
   r8Eq    : l.regs.read 8#5 = r.regs.read 8#5
-  r9Eq    : l.pc = 0x19ef47c#64 ∨ l.pc = 0x19ef480#64 ∨ l.pc = 0x19ef48c#64 ∨ l.pc = 0x19ef490#64 ∨
-            l.pc = 0x19ef494#64 ∨ l.pc = 0x19ef498#64 ∨ l.pc = 0x19ef49c#64 ∨ l.pc = 0x19ef4a0#64 ∨
-            l.pc = 0x19ef4a4#64 ∨ l.pc = 0x19ef4a8#64 ∨ l.pc = 0x19ef4ac#64 ∨ l.pc = 0x19ef4b0#64 ∨
-            l.pc = 0x19ef4b4#64 ∨ l.pc = 0x19ef4b8#64 ∨ l.pc = 0x19ef4bc#64 ∨ l.pc = 0x19ef4c0#64 →
+  r9Eq    : l.pc = 0xa3b4c4#64 ∨ l.pc = 0xa3b4c8#64 ∨ l.pc = 0xa3b4d4#64 ∨ l.pc = 0xa3b4d8#64 ∨
+            l.pc = 0xa3b4dc#64 ∨ l.pc = 0xa3b4e0#64 ∨ l.pc = 0xa3b4e4#64 ∨ l.pc = 0xa3b4e8#64 ∨
+            l.pc = 0xa3b4ec#64 ∨ l.pc = 0xa3b4f0#64 ∨ l.pc = 0xa3b4f4#64 ∨ l.pc = 0xa3b4f8#64 ∨
+            l.pc = 0xa3b4fc#64 ∨ l.pc = 0xa3b500#64 ∨ l.pc = 0xa3b504#64 ∨ l.pc = 0xa3b508#64 →
             l.regs.read 9#5 = r.regs.read 9#5
-  r10Eq   : l.pc = 0x19ef490#64 ∨ l.pc = 0x19ef494#64 ∨ l.pc = 0x19ef498#64 ∨ l.pc = 0x19ef49c#64 ∨
-            l.pc = 0x19ef4a0#64 ∨ l.pc = 0x19ef4a4#64 ∨ l.pc = 0x19ef4a8#64 ∨ l.pc = 0x19ef4ac#64 ∨
-            l.pc = 0x19ef4b0#64 → l.regs.read 10#5 = r.regs.read 10#5
-  r11Eq   : l.pc = 0x19ef498#64 ∨ l.pc = 0x19ef49c#64 ∨ l.pc = 0x19ef4a0#64 ∨ l.pc = 0x19ef4a4#64 →
+  r10Eq   : l.pc = 0xa3b4d8#64 ∨ l.pc = 0xa3b4dc#64 ∨ l.pc = 0xa3b4e0#64 ∨ l.pc = 0xa3b4e4#64 ∨
+            l.pc = 0xa3b4e8#64 ∨ l.pc = 0xa3b4ec#64 ∨ l.pc = 0xa3b4f0#64 ∨ l.pc = 0xa3b4f4#64 ∨
+            l.pc = 0xa3b4f8#64 → l.regs.read 10#5 = r.regs.read 10#5
+  r11Eq   : l.pc = 0xa3b4e0#64 ∨ l.pc = 0xa3b4e4#64 ∨ l.pc = 0xa3b4e8#64 ∨ l.pc = 0xa3b4ec#64 →
             l.regs.read 11#5 = r.regs.read 11#5
-  r12Eq   : l.pc = 0x19ef4a4#64 ∨ l.pc = 0x19ef4a8#64 ∨ l.pc = 0x19ef4ac#64 ∨ l.pc = 0x19ef4b0#64 →
+  r12Eq   : l.pc = 0xa3b4ec#64 ∨ l.pc = 0xa3b4f0#64 ∨ l.pc = 0xa3b4f4#64 ∨ l.pc = 0xa3b4f8#64 →
             l.regs.read 12#5 = r.regs.read 12#5
   r13Eq   : l.regs.read 13#5 = r.regs.read 13#5
   r19Eq   : l.regs.read 19#5 = r.regs.read 19#5
   r20to30 : ∀ j : BitVec 5, j.toNat ≥ 20 → l.regs.read j = r.regs.read j
-  psEq    : l.pc = 0x19ef484#64 → l.pstate = r.pstate
-  d0Eq    : l.pc = 0x19ef49c#64 ∨ l.pc = 0x19ef4a0#64 ∨ l.pc = 0x19ef4a4#64 ∨ l.pc = 0x19ef4a8#64 ∨
-            l.pc = 0x19ef4ac#64 ∨ l.pc = 0x19ef4b0#64 ∨ l.pc = 0x19ef4b4#64 ∨ l.pc = 0x19ef4b8#64 ∨
-            l.pc = 0x19ef4bc#64 ∨ l.pc = 0x19ef4c0#64 → l.readVReg64 0#5 = r.readVReg64 0#5
-  d1Eq    : l.pc = 0x19ef4a0#64 ∨ l.pc = 0x19ef4a4#64 ∨ l.pc = 0x19ef4a8#64 ∨ l.pc = 0x19ef4ac#64 ∨
-            l.pc = 0x19ef4b4#64 ∨ l.pc = 0x19ef4b8#64 ∨ l.pc = 0x19ef4bc#64 → l.readVReg64 1#5 = r.readVReg64 1#5
-  d2Eq    : l.pc = 0x19ef4a8#64 ∨ l.pc = 0x19ef4ac#64 ∨ l.pc = 0x19ef4b0#64 ∨ l.pc = 0x19ef4b4#64 ∨
-            l.pc = 0x19ef4bc#64 → l.readVReg64 2#5 = r.readVReg64 2#5
-  d3Eq    : l.pc = 0x19ef4ac#64 ∨ l.pc = 0x19ef4b0#64 ∨ l.pc = 0x19ef4b4#64 → l.readVReg64 3#5 = r.readVReg64 3#5
+  psEq    : l.pc = 0xa3b4cc#64 → l.pstate = r.pstate
+  d0Eq    : l.pc = 0xa3b4e4#64 ∨ l.pc = 0xa3b4e8#64 ∨ l.pc = 0xa3b4ec#64 ∨ l.pc = 0xa3b4f0#64 ∨
+            l.pc = 0xa3b4f4#64 ∨ l.pc = 0xa3b4f8#64 ∨ l.pc = 0xa3b4fc#64 ∨ l.pc = 0xa3b500#64 ∨
+            l.pc = 0xa3b504#64 ∨ l.pc = 0xa3b508#64 → l.readVReg64 0#5 = r.readVReg64 0#5
+  d1Eq    : l.pc = 0xa3b4e8#64 ∨ l.pc = 0xa3b4ec#64 ∨ l.pc = 0xa3b4f0#64 ∨ l.pc = 0xa3b4f4#64 ∨
+            l.pc = 0xa3b4fc#64 ∨ l.pc = 0xa3b500#64 ∨ l.pc = 0xa3b504#64 → l.readVReg64 1#5 = r.readVReg64 1#5
+  d2Eq    : l.pc = 0xa3b4f0#64 ∨ l.pc = 0xa3b4f4#64 ∨ l.pc = 0xa3b4f8#64 ∨ l.pc = 0xa3b4fc#64 ∨
+            l.pc = 0xa3b504#64 → l.readVReg64 2#5 = r.readVReg64 2#5
+  d3Eq    : l.pc = 0xa3b4f4#64 ∨ l.pc = 0xa3b4f8#64 ∨ l.pc = 0xa3b4fc#64 → l.readVReg64 3#5 = r.readVReg64 3#5
 
-private theorem tbApplyHook_fetch_eq_orig (pc : Word) (hmem : DL.mem pc) (hne : pc ≠ 0x19ef468#64) :
+private theorem tbApplyHook_fetch_eq_orig (pc : Word) (hmem : DL.mem pc) (hne : pc ≠ 0xa3b4b0#64) :
     tbApplyHookCode.fetch pc = tbApplyOrigCode.fetch pc := by
   unfold DL Machine.Dom.mem at hmem
   simp only [List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq] at hmem
   unfold Code.fetch tbApplyHookCode tbApplyOrigCode; dsimp only
-  by_cases hmod : (pc - 0x19ef468#64).toNat % 4 = 0
+  by_cases hmod : (pc - 0xa3b4b0#64).toNat % 4 = 0
   · simp only [hmod, ↓reduceIte]
-    have hnz : (pc - 0x19ef468#64).toNat ≠ 0 := by
+    have hnz : (pc - 0xa3b4b0#64).toNat ≠ 0 := by
       intro hz; apply hne
-      have : pc - 0x19ef468#64 = 0#64 := BitVec.eq_of_toNat_eq (by simpa using hz); bv_omega
-    have hk : (pc - 0x19ef468#64).toNat / 4 = 1 ∨ (pc - 0x19ef468#64).toNat / 4 = 2 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 3 ∨ (pc - 0x19ef468#64).toNat / 4 = 4 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 5 ∨ (pc - 0x19ef468#64).toNat / 4 = 6 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 7 ∨ (pc - 0x19ef468#64).toNat / 4 = 8 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 9 ∨ (pc - 0x19ef468#64).toNat / 4 = 10 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 11 ∨ (pc - 0x19ef468#64).toNat / 4 = 12 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 13 ∨ (pc - 0x19ef468#64).toNat / 4 = 14 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 15 ∨ (pc - 0x19ef468#64).toNat / 4 = 16 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 17 ∨ (pc - 0x19ef468#64).toNat / 4 = 18 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 19 ∨ (pc - 0x19ef468#64).toNat / 4 = 20 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 21 ∨ (pc - 0x19ef468#64).toNat / 4 = 22 ∨
-        (pc - 0x19ef468#64).toNat / 4 = 23 ∨ (pc - 0x19ef468#64).toNat / 4 = 24 := by omega
+      have : pc - 0xa3b4b0#64 = 0#64 := BitVec.eq_of_toNat_eq (by simpa using hz); bv_omega
+    have hk : (pc - 0xa3b4b0#64).toNat / 4 = 1 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 2 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 3 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 4 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 5 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 6 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 7 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 8 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 9 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 10 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 11 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 12 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 13 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 14 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 15 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 16 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 17 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 18 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 19 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 20 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 21 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 22 ∨
+        (pc - 0xa3b4b0#64).toNat / 4 = 23 ∨ (pc - 0xa3b4b0#64).toNat / 4 = 24 := by omega
     rcases hk with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;> (rw [h]; rfl)
   · simp only [hmod, ↓reduceIte]
 
-private theorem dec_H_tail {pc : Word} {i : Instr} (hmem : DL.mem pc) (hne : pc ≠ 0x19ef468#64)
+private theorem dec_H_tail {pc : Word} {i : Instr} (hmem : DL.mem pc) (hne : pc ≠ 0xa3b4b0#64)
     (h : (tbApplyOrigCode.fetch pc).bind Arm64.decode = some i) :
     (tbApplyHookCode.fetch pc).bind Arm64.decode = some i := by
   rwa [tbApplyHook_fetch_eq_orig pc hmem hne]
@@ -632,16 +632,16 @@ private theorem canWrite_of_strD_reg_running {s : State} {vd rn rm : BitVec 5}
 @[local simp] private theorem setPState_readVReg64 (s : State) (ps : PState) (r : BitVec 5) : (s.setPState ps).readVReg64 r = s.readVReg64 r := rfl
 
 private theorem tail_lockstep_4c8 {Z : Word → Prop} {l l' r : State}
-    (ht : TailRel Z l r) (hin : InD DL l) (hst : HwS l l') (hpc : l.pc = 0x19ef4c8#64) :
+    (ht : TailRel Z l r) (hin : InD DL l) (hst : HwS l l') (hpc : l.pc = 0xa3b510#64) :
     ∃ r', HwS r r' ∧ TailRel Z l' r' := by
   have hav' : DataAvoidsZ Z l' := fun s'' hst'' => ht.avoidsZ s'' (.step hin hst hst'')
   obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4c8
   obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4c8)
   have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
   rw [exec_cbz64 l true (by decide)] at hinv
-  have hinv' : l' = if (l.regs.read 19#5 != 0#64) = true then l.setPC (l.pc + (0x19ef470#64 - 0x19ef4c8#64)) else l.advancePC := by
+  have hinv' : l' = if (l.regs.read 19#5 != 0#64) = true then l.setPC (l.pc + (0xa3b4b8#64 - 0xa3b510#64)) else l.advancePC := by
     simpa using hinv
-  have stR : HwS r (if (l.regs.read 19#5 != 0#64) = true then r.setPC (r.pc + (0x19ef470#64 - 0x19ef4c8#64)) else r.advancePC) := by
+  have stR : HwS r (if (l.regs.read 19#5 != 0#64) = true then r.setPC (r.pc + (0xa3b4b8#64 - 0xa3b510#64)) else r.advancePC) := by
     have := hwStep_of_fetch (s := r) ht.liveR (fetchMem_of_loaded ht.loadRH ((ht.pcEq ▸ hpc) ▸ hfR) hdR) (by intro h; cases h)
     rw [exec_cbz64 r true (by decide), ← ht.r19Eq] at this
     simpa using this
@@ -663,8 +663,8 @@ private theorem tail_lockstep_4c8 {Z : Word → Prop} {l l' r : State}
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
   · simp only [h19, ↓reduceIte] at hav' ⊢
-    have hpcL' : l.pc + (0x19ef470#64 - 0x19ef4c8#64) = 0x19ef470#64 := by rw [hpc, add_sub_cancel_bv]
-    have hpcR' : r.pc + (0x19ef470#64 - 0x19ef4c8#64) = 0x19ef470#64 := by rw [← ht.pcEq, hpcL']
+    have hpcL' : l.pc + (0xa3b4b8#64 - 0xa3b510#64) = 0xa3b4b8#64 := by rw [hpc, add_sub_cancel_bv]
+    have hpcR' : r.pc + (0xa3b4b8#64 - 0xa3b510#64) = 0xa3b4b8#64 := by rw [← ht.pcEq, hpcL']
     rw [hpcL'] at hav' ⊢; rw [hpcR']
     exact {
       pcEq := rfl
@@ -682,7 +682,7 @@ private theorem tail_lockstep_4c8 {Z : Word → Prop} {l l' r : State}
       d2Eq := fun h => by simp [State.setPC] at h
       d3Eq := fun h => by simp [State.setPC] at h }
 
-/-- Helper: one lockstep step of `TailRel` when `l.pc ∈ DL` (each of the 23 instructions in `0x19ef470..0x19ef4c8`!). -/
+/-- Helper: one lockstep step of `TailRel` when `l.pc ∈ DL` (each of the 23 instructions in `0xa3b4b8..0xa3b510`!). -/
 private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
     (ht : TailRel Z l r) (hin : InD DL l) (hst : HwS l l') (hlive' : l'.status = .Running) :
     ∃ r', HwS r r' ∧ TailRel Z l' r' := by
@@ -692,7 +692,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
   rcases hpcL_in with hpc | hpc | hpc | hpc | hpc | hpc | hpc | hpc |
     hpc | hpc | hpc | hpc | hpc | hpc | hpc | hpc |
     hpc | hpc | hpc | hpc | hpc | hpc | hpc | hpc | hpc | hpc
-  -- 0x19ef470: ldr x8, [x19, #8]
+  -- 0xa3b4b8: ldr x8, [x19, #8]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L470
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L470)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -729,7 +729,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef474: cbz x8, 0x19ef4fc
+  -- 0xa3b4bc: cbz x8, 0xa3b544
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L474
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L474)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -769,7 +769,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
         d1Eq := fun h => by simp [State.setPC, hpc] at h
         d2Eq := fun h => by simp [State.setPC, hpc] at h
         d3Eq := fun h => by simp [State.setPC, hpc] at h }
-  -- 0x19ef478: ldr x9, [x8]
+  -- 0xa3b4c0: ldr x9, [x8]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L478
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L478)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -805,7 +805,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef47c: mov w8, w26
+  -- 0xa3b4c4: mov w8, w26
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L47c
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L47c)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -835,7 +835,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef480: cmp x9, x8
+  -- 0xa3b4c8: cmp x9, x8
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L480
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L480)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -858,7 +858,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef484: b.ls 0x19ef534
+  -- 0xa3b4cc: b.ls 0xa3b57c
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L484
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L484)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -897,7 +897,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
         d1Eq := fun h => by simp [State.setPC, hpc] at h
         d2Eq := fun h => by simp [State.setPC, hpc] at h
         d3Eq := fun h => by simp [State.setPC, hpc] at h }
-  -- 0x19ef488: lsl x9, x8, #3
+  -- 0xa3b4d0: lsl x9, x8, #3
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L488
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L488)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -925,7 +925,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef48c: ldr x10, [x20]
+  -- 0xa3b4d4: ldr x10, [x20]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L48c
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L48c)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -963,7 +963,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef490: add w26, w8, #1
+  -- 0xa3b4d8: add w26, w8, #1
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L490
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L490)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -994,7 +994,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef494: ldr x11, [x23, x9]
+  -- 0xa3b4dc: ldr x11, [x23, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L494
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L494)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1031,7 +1031,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef498: ldr d0, [x10, x9]
+  -- 0xa3b4e0: ldr d0, [x10, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L498
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L498)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1060,7 +1060,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef49c: ldr d1, [x28, x9]
+  -- 0xa3b4e4: ldr d1, [x28, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L49c
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L49c)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1090,7 +1090,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun _ => by simp [hvEq]
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4a0: ldr x12, [x25, x9]
+  -- 0xa3b4e8: ldr x12, [x25, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4a0
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4a0)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1128,7 +1128,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d0Eq := fun _ => hd0, d1Eq := fun _ => hd1
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4a4: ldr d2, [x10, x11, lsl #3]
+  -- 0xa3b4ec: ldr d2, [x10, x11, lsl #3]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4a4
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4a4)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1160,7 +1160,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (1#5 : BitVec 5) ≠ 2#5), hd1]
       d2Eq := fun _ => by simp [hvEq]
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4a8: ldr d3, [x27, x9]
+  -- 0xa3b4f0: ldr d3, [x27, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4a8
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4a8)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1191,7 +1191,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (1#5 : BitVec 5) ≠ 3#5), hd1]
       d2Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (2#5 : BitVec 5) ≠ 3#5), hd2]
       d3Eq := fun _ => by simp [hvEq] }
-  -- 0x19ef4ac: fmul d0, d0, d1
+  -- 0xa3b4f4: fmul d0, d0, d1
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4ac
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4ac)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1214,7 +1214,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (2#5 : BitVec 5) ≠ 0#5), hd2]
       d3Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (3#5 : BitVec 5) ≠ 0#5), hd3] }
-  -- 0x19ef4b0: ldr d1, [x10, x12, lsl #3]
+  -- 0xa3b4f8: ldr d1, [x10, x12, lsl #3]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4b0
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4b0)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1247,7 +1247,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun _ => by simp [hvEq]
       d2Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (2#5 : BitVec 5) ≠ 1#5), hd2]
       d3Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (3#5 : BitVec 5) ≠ 1#5), hd3] }
-  -- 0x19ef4b4: fmadd d0, d2, d3, d0
+  -- 0xa3b4fc: fmadd d0, d2, d3, d0
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4b4
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4b4)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1272,7 +1272,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (1#5 : BitVec 5) ≠ 0#5), hd1]
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4b8: ldr d2, [x24, x9]
+  -- 0xa3b500: ldr d2, [x24, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4b8
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4b8)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1304,7 +1304,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun _ => by simp [readVReg64_setD_ne _ (by decide : (1#5 : BitVec 5) ≠ 2#5), hd1]
       d2Eq := fun _ => by simp [hvEq]
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4bc: fmadd d0, d1, d2, d0
+  -- 0xa3b504: fmadd d0, d1, d2, d0
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4bc
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4bc)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1328,7 +1328,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4c0: str d0, [x22, x9]
+  -- 0xa3b508: str d0, [x22, x9]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4c0
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4c0)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1362,7 +1362,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4c4: ldr x19, [x21, #80]
+  -- 0xa3b50c: ldr x19, [x21, #80]
   · obtain ⟨_, hfL, hdL⟩ := Option.bind_eq_some_iff.mp dec_L4c4
     obtain ⟨_, hfR, hdR⟩ := Option.bind_eq_some_iff.mp (dec_H_tail (by rw [← hpc]; exact hin.1) (by decide) dec_L4c4)
     have hinv := hwStep_inv_fetch (fetchMem_of_loaded ht.loadL (hpc ▸ hfL) hdL) (by intro h; cases h) hst
@@ -1399,7 +1399,7 @@ private theorem tail_lockstep_one {Z : Word → Prop} {l l' r : State}
       d1Eq := fun h => by simp [State.advancePC, hpc] at h
       d2Eq := fun h => by simp [State.advancePC, hpc] at h
       d3Eq := fun h => by simp [State.advancePC, hpc] at h }
-  -- 0x19ef4c8: cbnz x19, 0x19ef470
+  -- 0xa3b510: cbnz x19, 0xa3b4b8
   · exact tail_lockstep_4c8 ht hin hst hpc
   -- 3 Exit PCs contradict `hin.1 : DL.mem l.pc`
   · have h1 := hin.1; rw [hpc] at h1; exact absurd h1 (by decide)
@@ -1452,13 +1452,13 @@ theorem match_tail_lockstep {Z : Word → Prop} {l r f : State}
 
 /-! ## 5. Fast-Path Original Scalar Loop & 2-Way NEON Vector Loop on `HwS` -/
 
-/-- One scalar iteration of `TripleBandLinearOp::apply` (`0x19ef478..0x19ef4c8` back to `0x19ef478`),
+/-- One scalar iteration of `TripleBandLinearOp::apply` (`0xa3b4c0..0xa3b510` back to `0xa3b4c0`),
     valid for BOTH `tbApplyOrigCode` (on `DL`) and `tbApplyHookCode` (on `DR`)! -/
 theorem scalar_iter_from_478 {D : Dom} {c : Code} {Z : Word → Prop}
-    (hc : ∀ pc, DL.mem pc → pc ≠ 0x19ef468#64 → c.fetch pc = tbApplyOrigCode.fetch pc)
+    (hc : ∀ pc, DL.mem pc → pc ≠ 0xa3b4b0#64 → c.fetch pc = tbApplyOrigCode.fetch pc)
     (hD : ∀ a, DL.mem a → D.mem a)
     {s : State} {x20 x21 mesher layout : Word} {p : TbApplyPtrs} {n i : Nat}
-    (hpc : s.pc = 0x19ef478#64) (hrun : s.status = .Running) (hl : c.LoadedA s.mem)
+    (hpc : s.pc = 0xa3b4c0#64) (hrun : s.status = .Running) (hl : c.LoadedA s.mem)
     (hn32 : n < 2 ^ 32) (hi : i < n) (hmnz : mesher ≠ 0#64) (hlnz : layout ≠ 0#64)
     (hmeta : tbApplyMetaGuards p.ret x21 mesher layout x20 n = true)
     (hmok : FastMemOk Z x20 x21 mesher layout p n s.mem)
@@ -1472,13 +1472,13 @@ theorem scalar_iter_from_478 {D : Dom} {c : Code} {Z : Word → Prop}
       r8 = layout ∧
       Core.Steps HwS (InD D) s
         { s with
-          pc := 0x19ef478#64
+          pc := 0xa3b4c0#64
           regs := (((((s.regs.write 9#5 r9).write 8#5 r8).write 10#5 r10).write 26#5 (BitVec.ofNat 64 (i + 1))).write 11#5 r11).write 12#5 r12
           vregs := (((s.vregs.write 0#5 v0).write 1#5 v1).write 2#5 v2).write 3#5 v3
           pstate := ps'
           fpsr := f'
           mem := tbApplyScalarStep p s.mem i } := by
-  have dec : ∀ {pc : Word} {inst : Instr}, DL.mem pc → pc ≠ 0x19ef468#64 →
+  have dec : ∀ {pc : Word} {inst : Instr}, DL.mem pc → pc ≠ 0xa3b4b0#64 →
       (tbApplyOrigCode.fetch pc).bind Arm64.decode = some inst →
       (c.fetch pc).bind Arm64.decode = some inst := fun hm hne hd => by rw [hc _ hm hne]; exact hd
   obtain ⟨_, hf78, hd78⟩ := Option.bind_eq_some_iff.mp (dec (by decide) (by decide) dec_L478)
@@ -1540,29 +1540,29 @@ theorem scalar_iter_from_478 {D : Dom} {c : Code} {Z : Word → Prop}
   let vr8 := vr7.write 2#5 (u_i.zeroExtend 128)
   let vr9 := vr8.write 0#5 (acc2.zeroExtend 128)
   -- Flat states (`s1..s23`)
-  let s1  : State := { s with pc := 0x19ef47c#64, regs := rf1 }
-  let s2  : State := { s with pc := 0x19ef480#64, regs := rf2 }
-  let s3  : State := { s with pc := 0x19ef484#64, regs := rf2, pstate := ps }
-  let s4  : State := { s with pc := 0x19ef488#64, regs := rf2, pstate := ps }
-  let s5  : State := { s with pc := 0x19ef48c#64, regs := rf3, pstate := ps }
-  let s6  : State := { s with pc := 0x19ef490#64, regs := rf4, pstate := ps }
-  let s7  : State := { s with pc := 0x19ef494#64, regs := rf5, pstate := ps }
-  let s8  : State := { s with pc := 0x19ef498#64, regs := rf6, pstate := ps }
-  let s9  : State := { s with pc := 0x19ef49c#64, regs := rf6, vregs := vr1, pstate := ps }
-  let s10 : State := { s with pc := 0x19ef4a0#64, regs := rf6, vregs := vr2, pstate := ps }
-  let s11 : State := { s with pc := 0x19ef4a4#64, regs := rf7, vregs := vr2, pstate := ps }
-  let s12 : State := { s with pc := 0x19ef4a8#64, regs := rf7, vregs := vr3, pstate := ps }
-  let s13 : State := { s with pc := 0x19ef4ac#64, regs := rf7, vregs := vr4, pstate := ps }
-  let s14 : State := { s with pc := 0x19ef4b0#64, regs := rf7, vregs := vr5, pstate := ps, fpsr := f1 }
-  let s15 : State := { s with pc := 0x19ef4b4#64, regs := rf7, vregs := vr6, pstate := ps, fpsr := f1 }
-  let s16 : State := { s with pc := 0x19ef4b8#64, regs := rf7, vregs := vr7, pstate := ps, fpsr := f2 }
-  let s17 : State := { s with pc := 0x19ef4bc#64, regs := rf7, vregs := vr8, pstate := ps, fpsr := f2 }
-  let s18 : State := { s with pc := 0x19ef4c0#64, regs := rf7, vregs := vr9, pstate := ps, fpsr := f3 }
-  let s19 : State := { s with pc := 0x19ef4c4#64, regs := rf7, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
-  let s20 : State := { s with pc := 0x19ef4c8#64, regs := rf8, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
-  let s21 : State := { s with pc := 0x19ef470#64, regs := rf8, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
-  let s22 : State := { s with pc := 0x19ef474#64, regs := rf9, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
-  let s23 : State := { s with pc := 0x19ef478#64, regs := rf9, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
+  let s1  : State := { s with pc := 0xa3b4c4#64, regs := rf1 }
+  let s2  : State := { s with pc := 0xa3b4c8#64, regs := rf2 }
+  let s3  : State := { s with pc := 0xa3b4cc#64, regs := rf2, pstate := ps }
+  let s4  : State := { s with pc := 0xa3b4d0#64, regs := rf2, pstate := ps }
+  let s5  : State := { s with pc := 0xa3b4d4#64, regs := rf3, pstate := ps }
+  let s6  : State := { s with pc := 0xa3b4d8#64, regs := rf4, pstate := ps }
+  let s7  : State := { s with pc := 0xa3b4dc#64, regs := rf5, pstate := ps }
+  let s8  : State := { s with pc := 0xa3b4e0#64, regs := rf6, pstate := ps }
+  let s9  : State := { s with pc := 0xa3b4e4#64, regs := rf6, vregs := vr1, pstate := ps }
+  let s10 : State := { s with pc := 0xa3b4e8#64, regs := rf6, vregs := vr2, pstate := ps }
+  let s11 : State := { s with pc := 0xa3b4ec#64, regs := rf7, vregs := vr2, pstate := ps }
+  let s12 : State := { s with pc := 0xa3b4f0#64, regs := rf7, vregs := vr3, pstate := ps }
+  let s13 : State := { s with pc := 0xa3b4f4#64, regs := rf7, vregs := vr4, pstate := ps }
+  let s14 : State := { s with pc := 0xa3b4f8#64, regs := rf7, vregs := vr5, pstate := ps, fpsr := f1 }
+  let s15 : State := { s with pc := 0xa3b4fc#64, regs := rf7, vregs := vr6, pstate := ps, fpsr := f1 }
+  let s16 : State := { s with pc := 0xa3b500#64, regs := rf7, vregs := vr7, pstate := ps, fpsr := f2 }
+  let s17 : State := { s with pc := 0xa3b504#64, regs := rf7, vregs := vr8, pstate := ps, fpsr := f2 }
+  let s18 : State := { s with pc := 0xa3b508#64, regs := rf7, vregs := vr9, pstate := ps, fpsr := f3 }
+  let s19 : State := { s with pc := 0xa3b50c#64, regs := rf7, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
+  let s20 : State := { s with pc := 0xa3b510#64, regs := rf8, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
+  let s21 : State := { s with pc := 0xa3b4b8#64, regs := rf8, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
+  let s22 : State := { s with pc := 0xa3b4bc#64, regs := rf9, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
+  let s23 : State := { s with pc := 0xa3b4c0#64, regs := rf9, vregs := vr9, pstate := ps, fpsr := f3, mem := m' }
   have hl' : c.LoadedA m' := loadedA_write64 hl (hmok.wrRet i hi)
   have hmok' : FastMemOk Z x20 x21 mesher layout p n m' := fastMemOk_write64 (by omega) hi hmeta hmok acc2
   have hlsF : ConditionHolds .LS ps = false := by
@@ -1740,44 +1740,44 @@ theorem scalar_iter_from_478 {D : Dom} {c : Code} {Z : Word → Prop}
     by_cases h0 : v = 0#5; · subst h0; simp [vr9, VRegFile.write]
     simp [vr9, vr8, vr7, vr6, vr5, vr4, vr3, vr2, vr1, VRegFile.write, h3, h2, h1, h0]
   have hSteps : Core.Steps HwS (InD D) s s23 :=
-    .step ⟨hD _ (memDL_of 0x19ef478#64 hpc (by decide)), hrun⟩ st0
-    (.step ⟨hD _ (memDL_of 0x19ef47c#64 rfl (by decide)), hrun⟩ st1
-    (.step ⟨hD _ (memDL_of 0x19ef480#64 rfl (by decide)), hrun⟩ st2
-    (.step ⟨hD _ (memDL_of 0x19ef484#64 rfl (by decide)), hrun⟩ st3
-    (.step ⟨hD _ (memDL_of 0x19ef488#64 rfl (by decide)), hrun⟩ st4
-    (.step ⟨hD _ (memDL_of 0x19ef48c#64 rfl (by decide)), hrun⟩ st5
-    (.step ⟨hD _ (memDL_of 0x19ef490#64 rfl (by decide)), hrun⟩ st6
-    (.step ⟨hD _ (memDL_of 0x19ef494#64 rfl (by decide)), hrun⟩ st7
-    (.step ⟨hD _ (memDL_of 0x19ef498#64 rfl (by decide)), hrun⟩ st8
-    (.step ⟨hD _ (memDL_of 0x19ef49c#64 rfl (by decide)), hrun⟩ st9
-    (.step ⟨hD _ (memDL_of 0x19ef4a0#64 rfl (by decide)), hrun⟩ st10
-    (.step ⟨hD _ (memDL_of 0x19ef4a4#64 rfl (by decide)), hrun⟩ st11
-    (.step ⟨hD _ (memDL_of 0x19ef4a8#64 rfl (by decide)), hrun⟩ st12
-    (.step ⟨hD _ (memDL_of 0x19ef4ac#64 rfl (by decide)), hrun⟩ st13
-    (.step ⟨hD _ (memDL_of 0x19ef4b0#64 rfl (by decide)), hrun⟩ st14
-    (.step ⟨hD _ (memDL_of 0x19ef4b4#64 rfl (by decide)), hrun⟩ st15
-    (.step ⟨hD _ (memDL_of 0x19ef4b8#64 rfl (by decide)), hrun⟩ st16
-    (.step ⟨hD _ (memDL_of 0x19ef4bc#64 rfl (by decide)), hrun⟩ st17
-    (.step ⟨hD _ (memDL_of 0x19ef4c0#64 rfl (by decide)), hrun⟩ st18
-    (.step ⟨hD _ (memDL_of 0x19ef4c4#64 rfl (by decide)), hrun⟩ st19
-    (.step ⟨hD _ (memDL_of 0x19ef4c8#64 rfl (by decide)), hrun⟩ st20
-    (.step ⟨hD _ (memDL_of 0x19ef470#64 rfl (by decide)), hrun⟩ st21
-    (.step ⟨hD _ (memDL_of 0x19ef474#64 rfl (by decide)), hrun⟩ st22 (.refl _)))))))))))))))))))))))
+    .step ⟨hD _ (memDL_of 0xa3b4c0#64 hpc (by decide)), hrun⟩ st0
+    (.step ⟨hD _ (memDL_of 0xa3b4c4#64 rfl (by decide)), hrun⟩ st1
+    (.step ⟨hD _ (memDL_of 0xa3b4c8#64 rfl (by decide)), hrun⟩ st2
+    (.step ⟨hD _ (memDL_of 0xa3b4cc#64 rfl (by decide)), hrun⟩ st3
+    (.step ⟨hD _ (memDL_of 0xa3b4d0#64 rfl (by decide)), hrun⟩ st4
+    (.step ⟨hD _ (memDL_of 0xa3b4d4#64 rfl (by decide)), hrun⟩ st5
+    (.step ⟨hD _ (memDL_of 0xa3b4d8#64 rfl (by decide)), hrun⟩ st6
+    (.step ⟨hD _ (memDL_of 0xa3b4dc#64 rfl (by decide)), hrun⟩ st7
+    (.step ⟨hD _ (memDL_of 0xa3b4e0#64 rfl (by decide)), hrun⟩ st8
+    (.step ⟨hD _ (memDL_of 0xa3b4e4#64 rfl (by decide)), hrun⟩ st9
+    (.step ⟨hD _ (memDL_of 0xa3b4e8#64 rfl (by decide)), hrun⟩ st10
+    (.step ⟨hD _ (memDL_of 0xa3b4ec#64 rfl (by decide)), hrun⟩ st11
+    (.step ⟨hD _ (memDL_of 0xa3b4f0#64 rfl (by decide)), hrun⟩ st12
+    (.step ⟨hD _ (memDL_of 0xa3b4f4#64 rfl (by decide)), hrun⟩ st13
+    (.step ⟨hD _ (memDL_of 0xa3b4f8#64 rfl (by decide)), hrun⟩ st14
+    (.step ⟨hD _ (memDL_of 0xa3b4fc#64 rfl (by decide)), hrun⟩ st15
+    (.step ⟨hD _ (memDL_of 0xa3b500#64 rfl (by decide)), hrun⟩ st16
+    (.step ⟨hD _ (memDL_of 0xa3b504#64 rfl (by decide)), hrun⟩ st17
+    (.step ⟨hD _ (memDL_of 0xa3b508#64 rfl (by decide)), hrun⟩ st18
+    (.step ⟨hD _ (memDL_of 0xa3b50c#64 rfl (by decide)), hrun⟩ st19
+    (.step ⟨hD _ (memDL_of 0xa3b510#64 rfl (by decide)), hrun⟩ st20
+    (.step ⟨hD _ (memDL_of 0xa3b4b8#64 rfl (by decide)), hrun⟩ st21
+    (.step ⟨hD _ (memDL_of 0xa3b4bc#64 rfl (by decide)), hrun⟩ st22 (.refl _)))))))))))))))))))))))
   refine ⟨layout, off, p.r, idx0, idx2, acc2.zeroExtend 128, r_2.zeroExtend 128,
     u_i.zeroExtend 128, l_i.zeroExtend 128, f3, ps, rfl, ?_⟩
   simpa only [s23, hrfEq, hvrEq, m', tbApplyScalarStep] using hSteps
 
-/-- Full scalar loop from `0x19ef478` with `x26 = i` (`i ≤ n`) runs `tbApplyScalarLoop p i (n - i) m`
-    and exits at `0x19ef534`! -/
+/-- Full scalar loop from `0xa3b4c0` with `x26 = i` (`i ≤ n`) runs `tbApplyScalarLoop p i (n - i) m`
+    and exits at `0xa3b57c`! -/
 theorem scalar_loop_to_exit {D : Dom} {c : Code} {Z : Word → Prop}
-    (hc : ∀ pc, DL.mem pc → pc ≠ 0x19ef468#64 → c.fetch pc = tbApplyOrigCode.fetch pc)
+    (hc : ∀ pc, DL.mem pc → pc ≠ 0xa3b4b0#64 → c.fetch pc = tbApplyOrigCode.fetch pc)
     (hD : ∀ a, DL.mem a → D.mem a)
     {x20 x21 mesher layout : Word} {p : TbApplyPtrs} {n : Nat}
     (hn32 : n < 2 ^ 32) (hmnz : mesher ≠ 0#64) (hlnz : layout ≠ 0#64)
     (hmeta : tbApplyMetaGuards p.ret x21 mesher layout x20 n = true) :
     ∀ (rem i : Nat) (s : State),
       i + rem = n →
-      s.pc = 0x19ef478#64 → s.status = .Running → c.LoadedA s.mem →
+      s.pc = 0xa3b4c0#64 → s.status = .Running → c.LoadedA s.mem →
       FastMemOk Z x20 x21 mesher layout p n s.mem →
       s.regs.read 8#5 = layout → s.regs.read 19#5 = mesher →
       s.regs.read 20#5 = x20 → s.regs.read 21#5 = x21 →
@@ -1787,7 +1787,7 @@ theorem scalar_loop_to_exit {D : Dom} {c : Code} {Z : Word → Prop}
       s.regs.read 27#5 = p.lo → s.regs.read 28#5 = p.di →
       ∃ sEnd,
         Core.Steps HwS (InD D) s sEnd ∧
-        sEnd.pc = 0x19ef534#64 ∧ sEnd.status = .Running ∧ sEnd.sp = s.sp ∧
+        sEnd.pc = 0xa3b57c#64 ∧ sEnd.status = .Running ∧ sEnd.sp = s.sp ∧
         sEnd.mem = tbApplyScalarLoop p i rem s.mem ∧
         (∀ j : BitVec 5, j.toNat ≥ 19 → j ≠ 26#5 → sEnd.regs.read j = s.regs.read j) := by
   intro rem
@@ -1796,7 +1796,7 @@ theorem scalar_loop_to_exit {D : Dom} {c : Code} {Z : Word → Prop}
     intro i s hiEq hpc hrun hl hmok hx8 hx19 hx20 hx21 hx22 hx23 hx24 hx25 hx26 hx27 hx28
     have hi : i = n := by omega
     subst i
-    have dec : ∀ {pc : Word} {inst : Instr}, DL.mem pc → pc ≠ 0x19ef468#64 →
+    have dec : ∀ {pc : Word} {inst : Instr}, DL.mem pc → pc ≠ 0xa3b4b0#64 →
         (tbApplyOrigCode.fetch pc).bind Arm64.decode = some inst →
         (c.fetch pc).bind Arm64.decode = some inst := fun hm hne hd => by rw [hc _ hm hne]; exact hd
     obtain ⟨_, hf78, hd78⟩ := Option.bind_eq_some_iff.mp (dec (by decide) (by decide) dec_L478)
@@ -1806,10 +1806,10 @@ theorem scalar_loop_to_exit {D : Dom} {c : Code} {Z : Word → Prop}
     let rf1 := s.regs.write 9#5 (BitVec.ofNat 64 n)
     let rf2 := rf1.write 8#5 (BitVec.ofNat 64 n)
     let ps := (AddWithCarry64 (BitVec.ofNat 64 n) (~~~(BitVec.ofNat 64 n)) true).2
-    let s1 : State := { s with pc := 0x19ef47c#64, regs := rf1 }
-    let s2 : State := { s with pc := 0x19ef480#64, regs := rf2 }
-    let s3 : State := { s with pc := 0x19ef484#64, regs := rf2, pstate := ps }
-    let s4 : State := { s with pc := 0x19ef534#64, regs := rf2, pstate := ps }
+    let s1 : State := { s with pc := 0xa3b4c4#64, regs := rf1 }
+    let s2 : State := { s with pc := 0xa3b4c8#64, regs := rf2 }
+    let s3 : State := { s with pc := 0xa3b4cc#64, regs := rf2, pstate := ps }
+    let s4 : State := { s with pc := 0xa3b57c#64, regs := rf2, pstate := ps }
     have st0 : HwS s s1 := by
       have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hl (hpc ▸ hf78) hd78) (by intro h; cases h)
       rw [exec_ldr64_off s (by decide) (by decide) 0#64 (by simpa [hx8] using hmok.rdSize)] at this
@@ -1828,10 +1828,10 @@ theorem scalar_loop_to_exit {D : Dom} {c : Code} {Z : Word → Prop}
     have st3 : HwS s3 s4 :=
       hwStep_bCond_to (s := s3) hrun (fetchMem_of_loaded hl hf84 hd84) (by simpa [s3] using hlsT) (add_sub_cancel_bv _ _)
     refine ⟨s4,
-      .step ⟨hD _ (memDL_of 0x19ef478#64 hpc (by decide)), hrun⟩ st0
-      (.step ⟨hD _ (memDL_of 0x19ef47c#64 rfl (by decide)), hrun⟩ st1
-      (.step ⟨hD _ (memDL_of 0x19ef480#64 rfl (by decide)), hrun⟩ st2
-      (.step ⟨hD _ (memDL_of 0x19ef484#64 rfl (by decide)), hrun⟩ st3 (.refl _)))),
+      .step ⟨hD _ (memDL_of 0xa3b4c0#64 hpc (by decide)), hrun⟩ st0
+      (.step ⟨hD _ (memDL_of 0xa3b4c4#64 rfl (by decide)), hrun⟩ st1
+      (.step ⟨hD _ (memDL_of 0xa3b4c8#64 rfl (by decide)), hrun⟩ st2
+      (.step ⟨hD _ (memDL_of 0xa3b4cc#64 rfl (by decide)), hrun⟩ st3 (.refl _)))),
       rfl, hrun, rfl, rfl, fun j hj _ => by
         have h8 : j ≠ 8#5 := by intro h; subst h; simp at hj
         have h9 : j ≠ 9#5 := by intro h; subst h; simp at hj
@@ -1844,7 +1844,7 @@ theorem scalar_loop_to_exit {D : Dom} {c : Code} {Z : Word → Prop}
     rw [hr8] at st1
     let s' : State :=
       { s with
-        pc := 0x19ef478#64
+        pc := 0xa3b4c0#64
         regs := (((((s.regs.write 9#5 r9).write 8#5 layout).write 10#5 r10).write 26#5 (BitVec.ofNat 64 (i + 1))).write 11#5 r11).write 12#5 r12
         vregs := (((s.vregs.write 0#5 v0).write 1#5 v1).write 2#5 v2).write 3#5 v3
         pstate := ps', fpsr := f', mem := tbApplyScalarStep p s.mem i }
@@ -2245,7 +2245,7 @@ private theorem opt_vec_iter {Z : Word → Prop} {x20 x21 mesher layout : Word}
     refine ⟨s22, Core.Steps.trans (Core.Steps.trans stPre stB) stBody, rfl, hrun, rfl, hmemEq,
       by simp [s22], fun j h11 h12 h14 h15 h16 => by simp [s22, read_write_ne _ h16, hrf4_other j h11 h12 h14 h15]⟩
 
-/-- Resume from `0x1f0052c` (`lsr x26, x16, #3; b 0x19ef478`) and run scalar remainder to `0x19ef534`! -/
+/-- Resume from `0x1f0052c` (`lsr x26, x16, #3; b 0xa3b4c0`) and run scalar remainder to `0xa3b57c`! -/
 private theorem opt_resume_to_exit {Z : Word → Prop} {x20 x21 mesher layout : Word}
     {p : TbApplyPtrs} {n i : Nat} {s : State}
     (hpc : s.pc = 0x1f0052c#64) (hrun : s.status = .Running)
@@ -2261,13 +2261,13 @@ private theorem opt_resume_to_exit {Z : Word → Prop} {x20 x21 mesher layout : 
     (hx28 : s.regs.read 28#5 = p.di) :
     ∃ sEnd,
       Core.Steps HwS (InD DR) s sEnd ∧
-      sEnd.pc = 0x19ef534#64 ∧ sEnd.status = .Running ∧ sEnd.sp = s.sp ∧
+      sEnd.pc = 0xa3b57c#64 ∧ sEnd.status = .Running ∧ sEnd.sp = s.sp ∧
       sEnd.mem = tbApplyScalarLoop p i (n - i) s.mem ∧
       (∀ j : BitVec 5, j.toNat ≥ 19 → j ≠ 26#5 → sEnd.regs.read j = s.regs.read j) := by
   obtain ⟨_, hf52c, hd52c⟩ := Option.bind_eq_some_iff.mp dec_O52c
   obtain ⟨_, hf530, hd530⟩ := Option.bind_eq_some_iff.mp dec_O530
   let s1 : State := { s with pc := 0x1f00530#64, regs := s.regs.write 26#5 (BitVec.ofNat 64 i) }
-  let s2 : State := { s with pc := 0x19ef478#64, regs := s.regs.write 26#5 (BitVec.ofNat 64 i) }
+  let s2 : State := { s with pc := 0xa3b4c0#64, regs := s.regs.write 26#5 (BitVec.ofNat 64 i) }
   have st0 : HwS s s1 := by
     have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hlO (hpc ▸ hf52c) hd52c) (by intro h; cases h)
     rw [exec_lsr3_64 s (by decide) (by decide), hx16, off8_lsr3 i (by omega)] at this
@@ -2296,7 +2296,7 @@ private theorem opt_resume_to_exit {Z : Word → Prop} {x20 x21 mesher layout : 
       rw [hregE j hj h26]; simp [s2, read_write_ne _ h26]⟩
 
 /-- Full `.Ltb_vec` loop (`rem` remaining 2-wide pairs starting at `i = 2 * (pairs - rem)`)
-    through epilogue / fallback resume, ALWAYS exiting at `0x19ef534` with exact memory
+    through epilogue / fallback resume, ALWAYS exiting at `0xa3b57c` with exact memory
     `tbApplyVecLoop p n i rem s.mem`! -/
 private theorem opt_vec_loop_to_exit {Z : Word → Prop} {x20 x21 mesher layout : Word}
     {p : TbApplyPtrs} {n pairs : Nat}
@@ -2316,7 +2316,7 @@ private theorem opt_vec_loop_to_exit {Z : Word → Prop} {x20 x21 mesher layout 
       s.regs.read 27#5 = p.lo → s.regs.read 28#5 = p.di →
       ∃ sEnd,
         Core.Steps HwS (InD DR) s sEnd ∧
-        sEnd.pc = 0x19ef534#64 ∧ sEnd.status = .Running ∧ sEnd.sp = s.sp ∧
+        sEnd.pc = 0xa3b57c#64 ∧ sEnd.status = .Running ∧ sEnd.sp = s.sp ∧
         sEnd.mem = tbApplyVecLoop p n i rem s.mem ∧
         (∀ j : BitVec 5, j.toNat ≥ 19 → j ≠ 26#5 → sEnd.regs.read j = s.regs.read j) := by
   intro rem
@@ -2385,11 +2385,11 @@ private theorem opt_vec_loop_to_exit {Z : Word → Prop} {x20 x21 mesher layout 
           simpa [s2, s3, psEnd, read_write_eq, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 0#5), h9_1,
             State.advancePC, State.setPState] using this
         by_cases heven : n ≤ i + 2
-        · -- Even `n = i + 2`: `b.hs 0x1f00534; b 0x19ef534`!
+        · -- Even `n = i + 2`: `b.hs 0x1f00534; b 0xa3b57c`!
           have hhs : ConditionHolds .CS s3.pstate = true := by
             simp only [s3, psEnd, cmp_hs_ofNat (i + 2) n (by omega) (by omega)]; simp [heven]
           let s4 : State := { s1 with pc := 0x1f00534#64, regs := s1.regs.write 0#5 (BitVec.ofNat 64 (i + 2)), pstate := psEnd }
-          let s5 : State := { s1 with pc := 0x19ef534#64, regs := s1.regs.write 0#5 (BitVec.ofNat 64 (i + 2)), pstate := psEnd }
+          let s5 : State := { s1 with pc := 0xa3b57c#64, regs := s1.regs.write 0#5 (BitVec.ofNat 64 (i + 2)), pstate := psEnd }
           have st4 : HwS s3 s4 := hwStep_bCond_to (s := s3) hrun1 (fetchMem_of_loaded hlO1 hf528 hd528) hhs (add_sub_cancel_bv _ _)
           have st5 : HwS s4 s5 := hwStep_b_to (s := s4) hrun1 (fetchMem_of_loaded hlO1 hf534 hd534)
           have hrem0 : n - (i + 2) = 0 := by omega
@@ -2750,7 +2750,7 @@ private theorem tbApplyScalarLoop_memZ {Z : Word → Prop} {x20 x21 mesher layou
     exact ih (i + 1) _ _ (by omega) hstep (fastMemOk_write64 hn (by omega) hmeta hmok _)
 
 /-- **Core Run-Matching Theorem** for `TripleBandLinearOp::apply` directly on `HwS`:
-    connects entry `0x19ef468` across ALL 3 exits (`0x19ef4cc`, `0x19ef4fc`, `0x19ef534`),
+    connects entry `0xa3b4b0` across ALL 3 exits (`0xa3b514`, `0xa3b544`, `0xa3b57c`),
     handling ALL pre-write fallbacks via universal lockstep and the fast 2-way NEON path via
     `Stencils.tbApply_full_equiv`! -/
 theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l r)
@@ -2786,7 +2786,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
   obtain ⟨_, hfO534, hdO534⟩ := Option.bind_eq_some_iff.mp dec_O534
   obtain ⟨_, hfO538, hdO538⟩ := Option.bind_eq_some_iff.mp dec_O538
   obtain ⟨_, hfO53c, hdO53c⟩ := Option.bind_eq_some_iff.mp dec_O53c
-  -- Step 1: `ldr x19, [x21, #80]` on both sides (after right jumps `0x19ef468 -> 0x1f00330`)
+  -- Step 1: `ldr x19, [x21, #80]` on both sides (after right jumps `0xa3b4b0 -> 0x1f00330`)
   let x20 := l.regs.read 20#5
   let x21 := l.regs.read 21#5
   let mesher := l.mem.read64 (x21 + 80#64)
@@ -2794,7 +2794,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
     rw [← he.regsEq]; exact he.memZ.read64 he.zMesher
   have hrdMR : r.mem.canRead (r.regs.read 21#5 + 80#64) 8 = true := by
     rw [← he.regsEq, ← permEqZ_canRead he.permEq he.zMesher]; exact he.rdMesherL
-  let l1 : State := { l with pc := 0x19ef46c#64, regs := l.regs.write 19#5 mesher }
+  let l1 : State := { l with pc := 0xa3b4b4#64, regs := l.regs.write 19#5 mesher }
   let r0 : State := { r with pc := 0x1f00330#64 }
   let r1 : State := { r with pc := 0x1f00334#64, regs := r.regs.write 19#5 mesher }
   have stL0 : HwS l l1 := by
@@ -2807,39 +2807,39 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
     rw [exec_ldr64_off r0 (by decide) (by decide) 80#64 (by simpa [r0] using hrdMR)] at this
     simpa [r0, r1, mesher, hMesherEq, State.advancePC, setR] using this
   have runL1 := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL))
-    (.step ⟨memDL_of 0x19ef468#64 he.pcL (by decide), he.liveL⟩ stL0 (.refl _)) runL
+    (.step ⟨memDL_of 0xa3b4b0#64 he.pcL (by decide), he.liveL⟩ stL0 (.refl _)) runL
   by_cases hm0 : mesher = 0#64
-  · -- **EXIT 1**: `mesher == 0` -> both exit at `0x19ef4cc`!
-    let l2 : State := { l with pc := 0x19ef4cc#64, regs := l.regs.write 19#5 mesher }
+  · -- **EXIT 1**: `mesher == 0` -> both exit at `0xa3b514`!
+    let l2 : State := { l with pc := 0xa3b514#64, regs := l.regs.write 19#5 mesher }
     let r2 : State := { r with pc := 0x1f00538#64, regs := r.regs.write 19#5 mesher }
-    let r3 : State := { r with pc := 0x19ef4cc#64, regs := r.regs.write 19#5 mesher }
+    let r3 : State := { r with pc := 0xa3b514#64, regs := r.regs.write 19#5 mesher }
     have stL1 : HwS l1 l2 := hwStep_cbz64_to (s := l1) (isNZ := false) (r := 19#5) (by decide) he.liveL
       (fetchMem_of_loaded he.loadL hfL46c hdL46c) (by simp [l1, hm0]) (add_sub_cancel_bv _ _)
     have stR1 : HwS r1 r2 := hwStep_cbz64_to (s := r1) (isNZ := false) (r := 19#5) (by decide) he.liveR
       (fetchMem_of_loaded he.loadRO hfO334 hdO334) (by simp [r1, hm0]) (add_sub_cancel_bv _ _)
     have stR2 : HwS r2 r3 := hwStep_b_to (s := r2) he.liveR (fetchMem_of_loaded he.loadRO hfO538 hdO538)
     have hfEq : f = l2 := run_end_of_not_mem
-      (run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) (.step ⟨memDL_of (s := l1) 0x19ef46c#64 rfl (by decide), he.liveL⟩ stL1 (.refl _)) runL1)
-      (by show ¬ DL.mem 0x19ef4cc#64; decide)
+      (run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) (.step ⟨memDL_of (s := l1) 0xa3b4b4#64 rfl (by decide), he.liveL⟩ stL1 (.refl _)) runL1)
+      (by show ¬ DL.mem 0xa3b514#64; decide)
     refine ⟨r3,
-      .step ⟨memDR_of 0x19ef468#64 he.pcR (by decide), he.liveR⟩ stRb
+      .step ⟨memDR_of 0xa3b4b0#64 he.pcR (by decide), he.liveR⟩ stRb
       (.step ⟨memDR_of 0x1f00330#64 rfl (by decide), he.liveR⟩ stR0
       (.step ⟨memDR_of 0x1f00334#64 rfl (by decide), he.liveR⟩ stR1
       (.step ⟨memDR_of 0x1f00538#64 rfl (by decide), he.liveR⟩ stR2
-      (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x19ef4cc#64; decide)))))),
+      (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3b514#64; decide)))))),
       .inr ?_⟩
     rw [hfEq]; exact ⟨.inl rfl, rfl, he.liveL, he.liveR, he.spEq, he.memZ,
       by simp [l2, r3, he.regsEq], by simp [l2, r3, he.regsEq], fun j _ => by simp [l2, r3, he.regsEq]⟩
-  · -- `mesher ≠ 0`: advance to `0x19ef470` / `0x1f00338` and load `x8 = [x19, #8]`
-    let l2 : State := { l with pc := 0x19ef470#64, regs := l.regs.write 19#5 mesher }
+  · -- `mesher ≠ 0`: advance to `0xa3b4b8` / `0x1f00338` and load `x8 = [x19, #8]`
+    let l2 : State := { l with pc := 0xa3b4b8#64, regs := l.regs.write 19#5 mesher }
     let r2 : State := { r with pc := 0x1f00338#64, regs := r.regs.write 19#5 mesher }
     have stL1 : HwS l1 l2 := hwStep_cbz64_fall (s := l1) (isNZ := false) (r := 19#5) (by decide) he.liveL
       (fetchMem_of_loaded he.loadL hfL46c hdL46c) (by simp [l1, hm0]) rfl
     have stR1 : HwS r1 r2 := hwStep_cbz64_fall (s := r1) (isNZ := false) (r := 19#5) (by decide) he.liveR
       (fetchMem_of_loaded he.loadRO hfO334 hdO334) (by simp [r1, hm0]) rfl
     have stToL2 : Core.Steps HwS (InD DL) l l2 :=
-      .step ⟨memDL_of 0x19ef468#64 he.pcL (by decide), he.liveL⟩ stL0
-      (.step ⟨memDL_of 0x19ef46c#64 rfl (by decide), he.liveL⟩ stL1 (.refl _))
+      .step ⟨memDL_of 0xa3b4b0#64 he.pcL (by decide), he.liveL⟩ stL0
+      (.step ⟨memDL_of 0xa3b4b4#64 rfl (by decide), he.liveL⟩ stL1 (.refl _))
     have runL2 := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) stToL2 runL
     have hzL8 : ∀ k < 8, ¬ Z (mesher + 8#64 + BitVec.ofNat 64 k) :=
       he.avoidsZ l2 stToL2 _ (by simp [tailDataAddr, l2])
@@ -2847,7 +2847,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
       have aux : ∀ s, s = l2 → Core.Run HwS (InD DL) s f → l.mem.canRead (mesher + 8#64) 8 = true := by
         intro s hs hrunS
         cases hrunS with
-        | done hnot => exact absurd ⟨memDL_of 0x19ef470#64 (hs ▸ rfl) (by decide), hs ▸ he.liveL⟩ hnot
+        | done hnot => exact absurd ⟨memDL_of 0xa3b4b8#64 (hs ▸ rfl) (by decide), hs ▸ he.liveL⟩ hnot
         | step _ hst rest =>
           subst hs
           have hlive3 := run_next_running rest hrunF
@@ -2858,7 +2858,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
       rw [← permEqZ_canRead he.permEq hzL8]; exact hrdLayL
     let layout := l.mem.read64 (mesher + 8#64)
     have hLayEq : layout = r.mem.read64 (mesher + 8#64) := he.memZ.read64 hzL8
-    let l3 : State := { l with pc := 0x19ef474#64, regs := (l.regs.write 19#5 mesher).write 8#5 layout }
+    let l3 : State := { l with pc := 0xa3b4bc#64, regs := (l.regs.write 19#5 mesher).write 8#5 layout }
     let r3 : State := { r with pc := 0x1f0033c#64, regs := (r.regs.write 19#5 mesher).write 8#5 layout }
     have stL2 : HwS l2 l3 := by
       have := hwStep_of_fetch (s := l2) he.liveL (fetchMem_of_loaded he.loadL hfL470 hdL470) (by intro h; cases h)
@@ -2869,44 +2869,44 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
       rw [exec_ldr64_off r2 (by decide) (by decide) 8#64 (by simpa [r2] using hrdLayR)] at this
       simpa [r2, r3, layout, hLayEq, State.advancePC, setR] using this
     have stToL3 : Core.Steps HwS (InD DL) l l3 :=
-      Core.Steps.trans stToL2 (.step ⟨memDL_of 0x19ef470#64 rfl (by decide), he.liveL⟩ stL2 (.refl _))
+      Core.Steps.trans stToL2 (.step ⟨memDL_of 0xa3b4b8#64 rfl (by decide), he.liveL⟩ stL2 (.refl _))
     have runL3 := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) stToL3 runL
     by_cases hl0 : layout = 0#64
-    · -- **EXIT 2**: `layout == 0` -> both exit at `0x19ef4fc`!
-      let l4 : State := { l with pc := 0x19ef4fc#64, regs := l3.regs }
+    · -- **EXIT 2**: `layout == 0` -> both exit at `0xa3b544`!
+      let l4 : State := { l with pc := 0xa3b544#64, regs := l3.regs }
       let r4 : State := { r with pc := 0x1f0053c#64, regs := r3.regs }
-      let r5 : State := { r with pc := 0x19ef4fc#64, regs := r3.regs }
+      let r5 : State := { r with pc := 0xa3b544#64, regs := r3.regs }
       have stL3 : HwS l3 l4 := hwStep_cbz64_to (s := l3) (isNZ := false) (r := 8#5) (by decide) he.liveL
         (fetchMem_of_loaded he.loadL hfL474 hdL474) (by simp [l3, hl0]) (add_sub_cancel_bv _ _)
       have stR3 : HwS r3 r4 := hwStep_cbz64_to (s := r3) (isNZ := false) (r := 8#5) (by decide) he.liveR
         (fetchMem_of_loaded he.loadRO hfO33c hdO33c) (by simp [r3, hl0]) (add_sub_cancel_bv _ _)
       have stR4 : HwS r4 r5 := hwStep_b_to (s := r4) he.liveR (fetchMem_of_loaded he.loadRO hfO53c hdO53c)
       have hfEq : f = l4 := run_end_of_not_mem
-        (run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) (.step ⟨memDL_of (s := l3) 0x19ef474#64 rfl (by decide), he.liveL⟩ stL3 (.refl _)) runL3)
-        (by show ¬ DL.mem 0x19ef4fc#64; decide)
+        (run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) (.step ⟨memDL_of (s := l3) 0xa3b4bc#64 rfl (by decide), he.liveL⟩ stL3 (.refl _)) runL3)
+        (by show ¬ DL.mem 0xa3b544#64; decide)
       refine ⟨r5,
-        .step ⟨memDR_of 0x19ef468#64 he.pcR (by decide), he.liveR⟩ stRb
+        .step ⟨memDR_of 0xa3b4b0#64 he.pcR (by decide), he.liveR⟩ stRb
         (.step ⟨memDR_of 0x1f00330#64 rfl (by decide), he.liveR⟩ stR0
         (.step ⟨memDR_of 0x1f00334#64 rfl (by decide), he.liveR⟩ stR1
         (.step ⟨memDR_of 0x1f00338#64 rfl (by decide), he.liveR⟩ stR2
         (.step ⟨memDR_of 0x1f0033c#64 rfl (by decide), he.liveR⟩ stR3
         (.step ⟨memDR_of 0x1f0053c#64 rfl (by decide), he.liveR⟩ stR4
-        (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x19ef4fc#64; decide)))))))),
+        (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3b544#64; decide)))))))),
         .inr ?_⟩
       rw [hfEq]; exact ⟨.inr rfl, rfl, he.liveL, he.liveR, he.spEq, he.memZ,
         by simp [l4, r5, l3, r3, he.regsEq], by simp [l4, r5, l3, r3, he.regsEq],
         fun j _ => by simp [l4, r5, l3, r3, he.regsEq]⟩
-    · -- `layout ≠ 0`: both reach `0x19ef478` / `0x1f00340` and load `x9 = [x8]` (`n`)!
-      let l4 : State := { l with pc := 0x19ef478#64, regs := l3.regs }
+    · -- `layout ≠ 0`: both reach `0xa3b4c0` / `0x1f00340` and load `x9 = [x8]` (`n`)!
+      let l4 : State := { l with pc := 0xa3b4c0#64, regs := l3.regs }
       let r4 : State := { r with pc := 0x1f00340#64, regs := r3.regs }
       have stL3 : HwS l3 l4 := hwStep_cbz64_fall (s := l3) (isNZ := false) (r := 8#5) (by decide) he.liveL
         (fetchMem_of_loaded he.loadL hfL474 hdL474) (by simp [l3, hl0]) rfl
       have stR3 : HwS r3 r4 := hwStep_cbz64_fall (s := r3) (isNZ := false) (r := 8#5) (by decide) he.liveR
         (fetchMem_of_loaded he.loadRO hfO33c hdO33c) (by simp [r3, hl0]) rfl
       have stToL4 : Core.Steps HwS (InD DL) l l4 :=
-        Core.Steps.trans stToL3 (.step ⟨memDL_of 0x19ef474#64 rfl (by decide), he.liveL⟩ stL3 (.refl _))
+        Core.Steps.trans stToL3 (.step ⟨memDL_of 0xa3b4bc#64 rfl (by decide), he.liveL⟩ stL3 (.refl _))
       have stToR4 : Core.Steps HwS (InD DR) r r4 :=
-        .step ⟨memDR_of 0x19ef468#64 he.pcR (by decide), he.liveR⟩ stRb
+        .step ⟨memDR_of 0xa3b4b0#64 he.pcR (by decide), he.liveR⟩ stRb
         (.step ⟨memDR_of 0x1f00330#64 rfl (by decide), he.liveR⟩ stR0
         (.step ⟨memDR_of 0x1f00334#64 rfl (by decide), he.liveR⟩ stR1
         (.step ⟨memDR_of 0x1f00338#64 rfl (by decide), he.liveR⟩ stR2
@@ -2920,7 +2920,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
           (∀ j : BitVec 5, j.toNat ≥ 20 → rFb.regs.read j = r.regs.read j) →
           ∃ g, Core.Run HwS (InD DR) rFb g ∧ ExitObs Z f g := by
         intro rFb hpcFb hrunFb hspFb hmemFb hr2Fb hr8Fb hr13Fb hr19Fb hr20Fb
-        let rAt478 : State := { rFb with pc := 0x19ef478#64 }
+        let rAt478 : State := { rFb with pc := 0xa3b4c0#64 }
         have stB : HwS rFb rAt478 :=
           hwStep_b_to (s := rFb) hrunFb (by rw [hpcFb, hmemFb]; exact fetchMem_of_loaded he.loadRO hfO530 hdO530)
         have hTail : TailRel Z l4 rAt478 := {
@@ -2959,7 +2959,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
         have aux : ∀ s, s = l4 → Core.Run HwS (InD DL) s f → l.mem.canRead layout 8 = true := by
           intro s hs hrunS
           cases hrunS with
-          | done hnot => exact absurd ⟨memDL_of 0x19ef478#64 (hs ▸ rfl) (by decide), hs ▸ he.liveL⟩ hnot
+          | done hnot => exact absurd ⟨memDL_of 0xa3b4c0#64 (hs ▸ rfl) (by decide), hs ▸ he.liveL⟩ hnot
           | step _ hst rest =>
             subst hs
             have hlive5 := run_next_running rest hrunF
@@ -2978,12 +2978,12 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
         rw [exec_ldr64_off r4 (by decide) (by decide) 0#64 (by simpa [r4, r3] using hrdSzR)] at this
         simpa [r4, r5, r3, nw, hnwEq, State.advancePC, setR] using this
       by_cases hn0 : nw = 0#64
-      · -- `n == 0`: both exit immediately at `0x19ef534`!
-        let l5 : State := { l with pc := 0x19ef47c#64, regs := l3.regs.write 9#5 0#64 }
-        let l6 : State := { l with pc := 0x19ef480#64, regs := (l3.regs.write 9#5 0#64).write 8#5 0#64 }
+      · -- `n == 0`: both exit immediately at `0xa3b57c`!
+        let l5 : State := { l with pc := 0xa3b4c4#64, regs := l3.regs.write 9#5 0#64 }
+        let l6 : State := { l with pc := 0xa3b4c8#64, regs := (l3.regs.write 9#5 0#64).write 8#5 0#64 }
         let ps0 := (AddWithCarry64 0#64 (~~~0#64) true).2
-        let l7 : State := { l with pc := 0x19ef484#64, regs := l6.regs, pstate := ps0 }
-        let l8 : State := { l with pc := 0x19ef534#64, regs := l6.regs, pstate := ps0 }
+        let l7 : State := { l with pc := 0xa3b4cc#64, regs := l6.regs, pstate := ps0 }
+        let l8 : State := { l with pc := 0xa3b57c#64, regs := l6.regs, pstate := ps0 }
         have stL4 : HwS l4 l5 := by
           have := hwStep_of_fetch (s := l4) he.liveL (fetchMem_of_loaded he.loadL hfL478 hdL478) (by intro h; cases h)
           rw [exec_ldr64_off l4 (by decide) (by decide) 0#64 (by simpa [l4, l3] using hrdSzL)] at this
@@ -3005,13 +3005,13 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
           hwStep_bCond_to (s := l7) he.liveL (fetchMem_of_loaded he.loadL hfL484 hdL484)
             (by show ConditionHolds .LS ps0 = true; decide) (add_sub_cancel_bv _ _)
         have hfEq : f = l8 := run_end_of_not_mem (run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL))
-          (.step ⟨memDL_of (s := l4) 0x19ef478#64 rfl (by decide), he.liveL⟩ stL4
-          (.step ⟨memDL_of (s := l5) 0x19ef47c#64 rfl (by decide), he.liveL⟩ stL5
-          (.step ⟨memDL_of (s := l6) 0x19ef480#64 rfl (by decide), he.liveL⟩ stL6
-          (.step ⟨memDL_of (s := l7) 0x19ef484#64 rfl (by decide), he.liveL⟩ stL7 (.refl _))))) runL4)
-          (by show ¬ DL.mem 0x19ef534#64; decide)
+          (.step ⟨memDL_of (s := l4) 0xa3b4c0#64 rfl (by decide), he.liveL⟩ stL4
+          (.step ⟨memDL_of (s := l5) 0xa3b4c4#64 rfl (by decide), he.liveL⟩ stL5
+          (.step ⟨memDL_of (s := l6) 0xa3b4c8#64 rfl (by decide), he.liveL⟩ stL6
+          (.step ⟨memDL_of (s := l7) 0xa3b4cc#64 rfl (by decide), he.liveL⟩ stL7 (.refl _))))) runL4)
+          (by show ¬ DL.mem 0xa3b57c#64; decide)
         let r6 : State := { r with pc := 0x1f00534#64, regs := r5.regs }
-        let r7 : State := { r with pc := 0x19ef534#64, regs := r5.regs }
+        let r7 : State := { r with pc := 0xa3b57c#64, regs := r5.regs }
         have stR5 : HwS r5 r6 := hwStep_cbz64_to (s := r5) (isNZ := false) (r := 9#5) (by decide) he.liveR
           (fetchMem_of_loaded he.loadRO hfO344 hdO344) (by simp [r5, hn0]) (add_sub_cancel_bv _ _)
         have stR6 : HwS r6 r7 := hwStep_b_to (s := r6) he.liveR (fetchMem_of_loaded he.loadRO hfO534 hdO534)
@@ -3019,7 +3019,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
           (.step ⟨memDR_of 0x1f00340#64 rfl (by decide), he.liveR⟩ stR4
           (.step ⟨memDR_of 0x1f00344#64 rfl (by decide), he.liveR⟩ stR5
           (.step ⟨memDR_of 0x1f00534#64 rfl (by decide), he.liveR⟩ stR6 (.refl _)))))
-          (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x19ef534#64; decide))), .inl ?_⟩
+          (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3b57c#64; decide))), .inl ?_⟩
         rw [hfEq]
         refine ⟨rfl, rfl, he.liveL, he.liveR, he.spEq, he.memZ, fun j hj _ => ?_⟩
         have h8 : j ≠ 8#5 := by intro h; subst h; simp at hj
@@ -3198,7 +3198,7 @@ theorem tbApply_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l
               unfold tbApplyAllGuards at hAll'
               simp only [Bool.and_eq_true] at hAll'
               obtain ⟨hMeta, hArrG⟩ := hAll'
-              -- Original side runs `scalar_loop_to_exit` from `l4` (`0x19ef478`, `i = 0`) to `0x19ef534`!
+              -- Original side runs `scalar_loop_to_exit` from `l4` (`0xa3b4c0`, `i = 0`) to `0xa3b57c`!
               obtain ⟨lEnd, stLEnd, hpcLE, hrunLE, hspLE, hmemLE, hregLE⟩ :=
                 scalar_loop_to_exit (D := DL) (c := tbApplyOrigCode) (Z := Z) (fun _ _ _ => rfl) (fun _ h => h)
                   hn32 hm0 hl0 hMeta n 0 l4 (by omega) rfl he.liveL he.loadL hmokL
@@ -3323,8 +3323,8 @@ theorem tbApply_relSim (Z : Word → Prop) (l0 r0 : State) :
       (relSimInv (InD DL) (InD DR) (SafeEntryRel Z) (fun _ _ => ExitObs Z) l0 r0)
       (ExitObs Z) :=
   relSim_of_run_match
-    (fun _ _ h => ⟨⟨memDL_of 0x19ef468#64 h.1.pcL (by decide), h.1.liveL⟩,
-                   ⟨memDR_of 0x19ef468#64 h.1.pcR (by decide), h.1.liveR⟩⟩)
+    (fun _ _ h => ⟨⟨memDL_of 0xa3b4b0#64 h.1.pcL (by decide), h.1.liveL⟩,
+                   ⟨memDR_of 0xa3b4b0#64 h.1.pcR (by decide), h.1.liveR⟩⟩)
     (fun l r f h runL => tbApply_match_run l r f h.1 runL (h.2 f runL))
     l0 r0
 
@@ -3332,8 +3332,8 @@ theorem tbApply_relSim (Z : Word → Prop) (l0 r0 : State) :
 theorem tbApply_regionRefines (Z : Word → Prop) :
     Core.RegionRefines HwS HwS (InD DL) (InD DR) (tbApplyContract Z) :=
   regionRefines_of_run_match (hwStep_det Arm64.noSyscalls (InD DR))
-    (fun _ _ h => ⟨⟨memDL_of 0x19ef468#64 h.1.pcL (by decide), h.1.liveL⟩,
-                   ⟨memDR_of 0x19ef468#64 h.1.pcR (by decide), h.1.liveR⟩⟩)
+    (fun _ _ h => ⟨⟨memDL_of 0xa3b4b0#64 h.1.pcL (by decide), h.1.liveL⟩,
+                   ⟨memDR_of 0xa3b4b0#64 h.1.pcR (by decide), h.1.liveR⟩⟩)
     (fun l r f h runL => tbApply_match_run l r f h.1 runL (h.2 f runL))
 
 /-- **Standard NoCompiler `Core.PartialEquiv`** for `TripleBandLinearOp::apply`. -/

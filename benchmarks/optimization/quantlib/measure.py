@@ -112,11 +112,11 @@ def main() -> None:
         })
 
     with args.csv.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()), lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     with args.raw_csv.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(raw_rows[0].keys()))
+        w = csv.DictWriter(f, fieldnames=list(raw_rows[0].keys()), lineterminator="\n")
         w.writeheader()
         w.writerows(raw_rows)
     print(f"Saved {args.csv} and {args.raw_csv}")

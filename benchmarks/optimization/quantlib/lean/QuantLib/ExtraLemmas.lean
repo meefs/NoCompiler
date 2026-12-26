@@ -168,8 +168,7 @@ theorem exec_zip1_2d (s : State) (d n m : BitVec 5) :
         return acc) = pack2d (s.readVReg64 n) (s.readVReg64 m) := by
     simpa [State.readVReg64] using zip1_2d_bits (s.readVReg128 n) (s.readVReg128 m)
   unfold NoCompiler.ISA.AArch64.exec execInstWithSvc
-  simp only [show (3#3 == 1#3 || 3#3 == 5#3 || 3#3 == 3#3 || 3#3 == 7#3) = true by decide,
-    show (!(3#2 == 3#2 && !true)) = true by decide,
+  simp only [show (!(3#2 == 3#2 && !true)) = true by decide,
     show (3#3 == 1#3) = false by decide, show (3#3 == 5#3) = false by decide,
     show (3#3 == 3#3) = true by decide,
     ↓reduceIte, Bool.false_eq_true,

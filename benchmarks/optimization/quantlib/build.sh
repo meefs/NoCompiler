@@ -5,9 +5,9 @@
 #   - Hardware : Qualcomm Oryon AArch64 (implementer 0x51, part 0x001, variant 0x1, rev 1), 10 cores
 #   - OS       : Ubuntu 24.04 aarch64
 #   - Compiler : Ubuntu clang 15.0.7 (aarch64-unknown-linux-gnu)
-#   - Linker   : lld-15
+#   - Linker   : GNU ld for QuantLib, lld-15 for kernels
 #   - CMake    : 3.28.3, Ninja
-#   - QuantLib : commit c7690e5a88017fce0ce806832256fcab92e676c3 (v1.45.0)
+#   - QuantLib : commit c7690e5a88017fce0ce806832256fcab92e676c3 (1.45-dev)
 #
 # Usage:
 #   ./build.sh [WORK_DIR]
@@ -19,15 +19,17 @@ WORK_DIR="${1:-/tmp/ql-work}"
 QL_COMMIT="c7690e5a88017fce0ce806832256fcab92e676c3"
 CXX="${CXX:-/usr/bin/clang++-15}"
 CC="${CC:-/usr/bin/clang-15}"
-BOOST_INC="${BOOST_INC:-/usr/include}"
+BOOST_INC="${BOOST_INC:-$WORK_DIR/boost-root/usr/include}"
 
 mkdir -p "$WORK_DIR"
 
 echo "==> 1. Fetch QuantLib (${QL_COMMIT})"
 if [ ! -d "$WORK_DIR/QuantLib/.git" ]; then
-    git clone --filter=blob:none https://github.com/lballabio/QuantLib.git "$WORK_DIR/QuantLib"
+    git clone --no-checkout --filter=blob:none https://github.com/lballabio/QuantLib.git "$WORK_DIR/QuantLib"
 fi
-git -C "$WORK_DIR/QuantLib" fetch --depth 1 origin "$QL_COMMIT" || true
+if ! git -C "$WORK_DIR/QuantLib" cat-file -e "$QL_COMMIT^{commit}"; then
+    git -C "$WORK_DIR/QuantLib" fetch --depth 1 origin "$QL_COMMIT"
+fi
 git -C "$WORK_DIR/QuantLib" checkout "$QL_COMMIT"
 
 echo "==> 2. Configure & build original libQuantLib.so.1.45.0 (Release, shared, Clang 15)"
@@ -42,7 +44,7 @@ cmake -S "$WORK_DIR/QuantLib" -B "$WORK_DIR/build-native" -G Ninja \
     -DQL_BUILD_FUZZ_TEST_SUITE=OFF \
     -DBOOST_INCLUDEDIR="$BOOST_INC"
 
-cmake --build "$WORK_DIR/build-native" --parallel
+cmake --build "$WORK_DIR/build-native" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 cmake --install "$WORK_DIR/build-native"
 
 ORIG_SO="$WORK_DIR/install-orig/lib/libQuantLib.so.1.45.0"
@@ -106,13 +108,18 @@ mkdir -p "$WORK_DIR/opt"
     -L"$WORK_DIR/install-orig/lib" -lQuantLib -o "$WORK_DIR/opt/adversarial_check"
 
 echo "==> 5. Patch libQuantLib.so.1.45.0 with verified AArch64 kernels (checks EXPECTED_ORIG_SHA256)"
-python3 "$SCRIPT_DIR/patch.py" "$ORIG_SO" "$WORK_DIR/opt/libQuantLib.so.1.45.0"
+python3 "$SCRIPT_DIR/patch.py" "$ORIG_SO" "$WORK_DIR/opt"
 
 echo "==> 6. Run bit-exact differential test (orig vs patched)"
 LD_LIBRARY_PATH="$WORK_DIR/install-orig/lib" "$WORK_DIR/opt/adversarial_check" "$WORK_DIR/opt/orig.bin"
 LD_LIBRARY_PATH="$WORK_DIR/opt" "$WORK_DIR/opt/adversarial_check" "$WORK_DIR/opt/opt.bin"
 cmp "$WORK_DIR/opt/orig.bin" "$WORK_DIR/opt/opt.bin"
 echo "    adversarial_check: BIT-EXACT MATCH!"
+
+echo "==> 7. Run the two Boost.Test suites on both libraries"
+for lib in "$WORK_DIR/install-orig/lib" "$WORK_DIR/opt"; do
+    LD_LIBRARY_PATH="$lib" "$WORK_DIR/bench/price" --run_test=QuantLibTests --report_level=short
+done
 
 echo "==> Done. Run benchmarks via:"
 echo "    python3 $SCRIPT_DIR/measure.py --bin $WORK_DIR/bench/price --orig-lib $WORK_DIR/install-orig/lib --opt-lib $WORK_DIR/opt"

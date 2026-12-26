@@ -10,14 +10,14 @@ import Std.Tactic.BVDecide
 
 Proves bit-exact equivalence directly on **NoCompiler's standard `NoCompiler.ISA.AArch64.Step`**
 between the actual ELF code slices `QuantLib.Code.sobolOrigCode` and `QuantLib.Code.sobolOptCode`
-(`0x1a24c48..0x1a24d50` in `libQuantLib.so.1.45.0`), producing all four standard NoCompiler
+(`0x9fe69c..0x9fe7a4` in `libQuantLib.so.1.45.0`), producing all four standard NoCompiler
 theorems:
 - `sobol_relSim` (`NoCompiler.Core.RelSim`)
 - `sobol_regionRefines` (`NoCompiler.Core.RegionRefines`)
 - `sobol_partialEquiv` (`NoCompiler.Core.PartialEquiv` with `NoCompiler.ISA.AArch64.Rel.Obs.Eq`)
 - `sobol_condTotalRefine` (`NoCompiler.Core.CondTotalRefine`)
 
-Observable postcondition at `0x1a24d50`: `obs.Eq` (`⟨[9], 0⟩`, i.e., `pc`, `status`, `x9`,
+Observable postcondition at `0x9fe7a4`: `obs.Eq` (`⟨[9], 0⟩`, i.e., `pc`, `status`, `x9`,
 all AAPCS64 callee-saved registers `x19..x29, sp`, and EVERY byte of memory), plus exact
 preservation of `vregs`, `pstate`, `fpsr`, and all other GPRs except dead scratch `x8`, `x10`.
 -/
@@ -28,10 +28,10 @@ open QuantLib.Code QuantLib.Steps
 
 abbrev W := Word
 
-/-- Original Sobol bit-search domain: `0x1a24c48..0x1a24c54` and `0x1a24d3c..0x1a24d50`. -/
-def DL : Dom := [(0x1a24c48#64, 12), (0x1a24d3c#64, 20)]
-/-- Patched Sobol domain: `0x1a24c48..0x1a24c54` and `0x1a24d4c..0x1a24d50`. -/
-def DR : Dom := [(0x1a24c48#64, 12), (0x1a24d4c#64, 4)]
+/-- Original Sobol bit-search domain: `0x9fe69c..0x9fe6a8` and `0x9fe790..0x9fe7a4`. -/
+def DL : Dom := [(0x9fe69c#64, 12), (0x9fe790#64, 20)]
+/-- Patched Sobol domain: `0x9fe69c..0x9fe6a8` and `0x9fe7a0..0x9fe7a4`. -/
+def DR : Dom := [(0x9fe69c#64, 12), (0x9fe7a0#64, 4)]
 
 abbrev SL : State → State → Prop := NoCompiler.ISA.AArch64.Step sobolOrigCode Perm.top
 abbrev SR : State → State → Prop := NoCompiler.ISA.AArch64.Step sobolOptCode Perm.top
@@ -39,7 +39,7 @@ abbrev SR : State → State → Prop := NoCompiler.ISA.AArch64.Step sobolOptCode
 /-- Standard NoCompiler observation: `x9` + callee-saved GPRs + `sp` + all memory (zone = 0). -/
 def obs : NoCompiler.ISA.AArch64.Rel.Obs := ⟨[9], 0⟩
 
-/-- Full exact observation at `0x1a24d50` (stronger than `obs.Eq`: also keeps `vregs`, `pstate`, `fpsr`,
+/-- Full exact observation at `0x9fe7a4` (stronger than `obs.Eq`: also keeps `vregs`, `pstate`, `fpsr`,
     and every GPR except `x8`, `x10`). -/
 def FullObs (s0 l r : State) : Prop :=
   obs.Eq s0 l r ∧
@@ -163,19 +163,19 @@ private theorem trailingOnesFrom_le (x : BitVec 32) :
 
 /-! ## Kernel-Checked Instruction Fetch & `NoCompiler.ISA.AArch64.Step` Lemmas -/
 
-private theorem iL_c48 : instrAt sobolOrigCode 0x1a24c48#64 = some (.tbz .W32 true (.gpr 8#5) 0 0xf4#64) := by rfl
-private theorem iL_c4c : instrAt sobolOrigCode 0x1a24c4c#64 = some (.logicalShift .W64 .ORR (.gpr 9#5) .xzr .xzr .LSL 0) := by rfl
-private theorem iL_c50 : instrAt sobolOrigCode 0x1a24c50#64 = some (.b 0x100#64) := by rfl
-private theorem iL_d3c : instrAt sobolOrigCode 0x1a24d3c#64 = some (.logicalShift .W32 .ORR (.gpr 9#5) .xzr .xzr .LSL 0) := by rfl
-private theorem iL_d40 : instrAt sobolOrigCode 0x1a24d40#64 = some (.logicalShift .W32 .ORR (.gpr 10#5) .xzr (.gpr 8#5) .LSL 0) := by rfl
-private theorem iL_d44 : instrAt sobolOrigCode 0x1a24d44#64 = some (.bitfield .W32 .UBFM (.gpr 8#5) (.gpr 8#5) 1 31) := by rfl
-private theorem iL_d48 : instrAt sobolOrigCode 0x1a24d48#64 = some (.addSubImm .W32 .ADD (.gpr 9#5) (.gpr 9#5) 1#12 false) := by rfl
-private theorem iL_d4c : instrAt sobolOrigCode 0x1a24d4c#64 = some (.tbz .W32 true (.gpr 10#5) 1 (-12#64)) := by rfl
+private theorem iL_c48 : instrAt sobolOrigCode 0x9fe69c#64 = some (.tbz .W32 true (.gpr 8#5) 0 0xf4#64) := by rfl
+private theorem iL_c4c : instrAt sobolOrigCode 0x9fe6a0#64 = some (.logicalShift .W64 .ORR (.gpr 9#5) .xzr .xzr .LSL 0) := by rfl
+private theorem iL_c50 : instrAt sobolOrigCode 0x9fe6a4#64 = some (.b 0x100#64) := by rfl
+private theorem iL_d3c : instrAt sobolOrigCode 0x9fe790#64 = some (.logicalShift .W32 .ORR (.gpr 9#5) .xzr .xzr .LSL 0) := by rfl
+private theorem iL_d40 : instrAt sobolOrigCode 0x9fe794#64 = some (.logicalShift .W32 .ORR (.gpr 10#5) .xzr (.gpr 8#5) .LSL 0) := by rfl
+private theorem iL_d44 : instrAt sobolOrigCode 0x9fe798#64 = some (.bitfield .W32 .UBFM (.gpr 8#5) (.gpr 8#5) 1 31) := by rfl
+private theorem iL_d48 : instrAt sobolOrigCode 0x9fe79c#64 = some (.addSubImm .W32 .ADD (.gpr 9#5) (.gpr 9#5) 1#12 false) := by rfl
+private theorem iL_d4c : instrAt sobolOrigCode 0x9fe7a0#64 = some (.tbz .W32 true (.gpr 10#5) 1 (-12#64)) := by rfl
 
-private theorem iR_c48 : instrAt sobolOptCode 0x1a24c48#64 = some (.logicalShift .W32 .ORN (.gpr 9#5) .xzr (.gpr 8#5) .LSL 0) := by rfl
-private theorem iR_c4c : instrAt sobolOptCode 0x1a24c4c#64 = some (.dataProc1 .W32 .RBIT (.gpr 9#5) (.gpr 9#5)) := by rfl
-private theorem iR_c50 : instrAt sobolOptCode 0x1a24c50#64 = some (.b 0xfc#64) := by rfl
-private theorem iR_d4c : instrAt sobolOptCode 0x1a24d4c#64 = some (.dataProc1 .W32 .CLZ (.gpr 9#5) (.gpr 9#5)) := by rfl
+private theorem iR_c48 : instrAt sobolOptCode 0x9fe69c#64 = some (.logicalShift .W32 .ORN (.gpr 9#5) .xzr (.gpr 8#5) .LSL 0) := by rfl
+private theorem iR_c4c : instrAt sobolOptCode 0x9fe6a0#64 = some (.dataProc1 .W32 .RBIT (.gpr 9#5) (.gpr 9#5)) := by rfl
+private theorem iR_c50 : instrAt sobolOptCode 0x9fe6a4#64 = some (.b 0xfc#64) := by rfl
+private theorem iR_d4c : instrAt sobolOptCode 0x9fe7a0#64 = some (.dataProc1 .W32 .CLZ (.gpr 9#5) (.gpr 9#5)) := by rfl
 
 private theorem step_det_instr {c : Code} {s t : State} {i : Instr}
     (hi : instrAt c s.pc = some i) (hnsvc : i ≠ .system false 0#16)
@@ -296,17 +296,17 @@ private theorem shiftRight_add (v : BitVec 32) (a b : Nat) :
   apply BitVec.eq_of_getLsbD_eq; intro i
   simp [BitVec.getLsbD_ushiftRight, Nat.add_comm, Nat.add_left_comm]
 
-/-- Right side runs in 4 `SR` steps from `0x1a24c48` to `0x1a24d50`. -/
-theorem opt_run_exact (s : State) (hpc : s.pc = 0x1a24c48#64) (hrun : s.status = .Running) :
+/-- Right side runs in 4 `SR` steps from `0x9fe69c` to `0x9fe7a4`. -/
+theorem opt_run_exact (s : State) (hpc : s.pc = 0x9fe69c#64) (hrun : s.status = .Running) :
     Core.Run SR (InD DR) s
       { s with
-        pc := 0x1a24d50#64
+        pc := 0x9fe7a4#64
         regs := s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom ((s.regs.read 8#5).truncate 32) 32 0)) } := by
   let x := (s.regs.read 8#5).truncate 32
-  let s1 : State := { s with pc := 0x1a24c4c#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (~~~x)) }
-  let s2 : State := { s with pc := 0x1a24c50#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (reverseBits (~~~x))) }
-  let s3 : State := { s with pc := 0x1a24d4c#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (reverseBits (~~~x))) }
-  let s4 : State := { s with pc := 0x1a24d50#64, regs := s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom x 32 0)) }
+  let s1 : State := { s with pc := 0x9fe6a0#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (~~~x)) }
+  let s2 : State := { s with pc := 0x9fe6a4#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (reverseBits (~~~x))) }
+  let s3 : State := { s with pc := 0x9fe7a0#64, regs := s.regs.write 9#5 (BitVec.zeroExtend 64 (reverseBits (~~~x))) }
+  let s4 : State := { s with pc := 0x9fe7a4#64, regs := s.regs.write 9#5 (BitVec.ofNat 64 (trailingOnesFrom x 32 0)) }
   have st0 : SR s s1 := by
     have := step_pure (c := sobolOptCode) (s := s) hrun (hpc ▸ iR_c48) rfl (by rw [exec_mvn]; exact hrun)
     rw [exec_mvn, hpc] at this; exact this
@@ -337,18 +337,18 @@ theorem opt_run_exact (s : State) (hpc : s.pc = 0x1a24c48#64) (hrun : s.status =
     (.step ⟨by dsimp only [s1]; decide, hrun⟩ st1
     (.step ⟨by dsimp only [s2]; decide, hrun⟩ st2
     (.step ⟨by dsimp only [s3]; decide, hrun⟩ st3
-      (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x1a24d50#64; decide))))))
+      (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x9fe7a4#64; decide))))))
 
-/-- Left loop induction on `Core.Run SL (InD DL)` from `0x1a24d40` to `0x1a24d50`. -/
+/-- Left loop induction on `Core.Run SL (InD DL)` from `0x9fe794` to `0x9fe7a4`. -/
 private theorem orig_loop_run (x : BitVec 32) :
     ∀ (k j : Nat) (s f : State),
       k + j = 32 → j ≥ 1 →
-      s.pc = 0x1a24d40#64 → s.status = .Running →
+      s.pc = 0x9fe794#64 → s.status = .Running →
       (s.regs.read 8#5).truncate 32 = x >>> (j - 1) →
       (s.regs.read 9#5).truncate 32 = BitVec.ofNat 32 (j - 1) →
       Core.Run SL (InD DL) s f →
       ∃ r8 r10, f = { s with
-        pc := 0x1a24d50#64
+        pc := 0x9fe7a4#64
         regs := ((s.regs.write 10#5 r10).write 8#5 r8).write 9#5 (BitVec.ofNat 64 (trailingOnesFrom x k j)) } := by
   intro k
   induction k with
@@ -433,7 +433,7 @@ private theorem orig_loop_run (x : BitVec 32) :
                 all_goals rfl
             · simp only [hx, ↓reduceIte] at r4 ⊢
               let s1 : State := { s with
-                pc := 0x1a24d40#64,
+                pc := 0x9fe794#64,
                 regs := ((s.regs.write 10#5 (BitVec.zeroExtend 64 (x >>> (j - 1)))).write 8#5
                   (BitVec.zeroExtend 64 (x >>> (j - 1) >>> 1))).write 9#5
                   (BitVec.zeroExtend 64 (BitVec.ofNat 32 (j - 1) + 1#32)) }
@@ -501,8 +501,8 @@ theorem detR : Core.Det SR (InD DR) := by
     | svc _ hi _ _ => rw [extAt_none_of_instrAt hi] at he; cases he
   | svc _ hi _ _ => exact absurd hi hnsvc
 
-/-- Entry precondition for the Sobol region: running at `0x1a24c48`. -/
-def Pre (s : State) : Prop := s.pc = 0x1a24c48#64 ∧ s.status = .Running
+/-- Entry precondition for the Sobol region: running at `0x9fe69c`. -/
+def Pre (s : State) : Prop := s.pc = 0x9fe69c#64 ∧ s.status = .Running
 
 /-- Core run-matching theorem directly on `NoCompiler.ISA.AArch64.Step`. -/
 theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL) s f) :
@@ -538,7 +538,7 @@ theorem sobol_match_run (s f : State) (hpre : Pre s) (runL : Core.Run SL (InD DL
       | done hout => exact absurd ⟨by dsimp only; decide, hrun⟩ hout
       | step _ st1 r2 =>
         rw [step_det_instr iL_d3c (by decide) st1, exec_movz32] at r2
-        let s0 : State := { s with pc := 0x1a24d40#64, regs := s.regs.write 9#5 0#64 }
+        let s0 : State := { s with pc := 0x9fe794#64, regs := s.regs.write 9#5 0#64 }
         have h8_0 : (s0.regs.read 8#5).truncate 32 = x >>> 0 := by
           simp [s0, x, read_write_ne _ (by decide : (8#5 : BitVec 5) ≠ 9#5)]
         have h9_0 : (s0.regs.read 9#5).truncate 32 = BitVec.ofNat 32 0 := by

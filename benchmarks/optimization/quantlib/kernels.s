@@ -42,9 +42,9 @@
 .endm
 
 // ============================================================================
-// 1. PathIndependentCache<double>::get (entry 0x16c56a8)
+// 1. PathIndependentCache<double>::get (entry 0xd2d598)
 // Shrink-wrapped fast path: 0 stack frame, 0 callee-saved spills.
-// Replays the exact original prologue on cold throw exits 0x16c575c / 0x16c58a8.
+// Replays the exact original prologue on cold throw exits 0xd2d64c / 0xd2d798.
 // ============================================================================
 	.globl	nc_cache_get
 	.p2align 4
@@ -94,7 +94,7 @@ nc_cache_get:
 	mov	x29, sp
 	sub	sp, sp, #496
 	mov	x19, x0
-	b	orig_0x16c575c
+	b	orig_0xd2d64c
 
 .Lcache_cold_8a8_1:
 	stp	x29, x30, [sp, #-64]!
@@ -104,7 +104,7 @@ nc_cache_get:
 	mov	x29, sp
 	sub	sp, sp, #496
 	mov	x19, x0
-	b	orig_0x16c58a8
+	b	orig_0xd2d798
 
 .Lcache_cold_8a8_0:
 	stp	x29, x30, [sp, #-64]!
@@ -113,10 +113,10 @@ nc_cache_get:
 	stp	x20, x19, [sp, #48]
 	mov	x29, sp
 	sub	sp, sp, #496
-	b	orig_0x16c58a8
+	b	orig_0xd2d798
 
 // ============================================================================
-// 2. TripleBandLinearOp::mult (entry 0x19e32f4, exit 0x19e3330)
+// 2. TripleBandLinearOp::mult (entry 0xa3af70, exit 0xa3afac)
 // 2-way NEON .2d exact loop + 15-pair runtime disjointness fallback.
 // ============================================================================
 	.globl	nc_tb_mult
@@ -164,12 +164,12 @@ nc_tb_mult:
 	cmp	x9, x8
 	b.hs	.Lmult_done
 .Lmult_fb:
-	b	orig_0x19e32f8
+	b	orig_0xa3af74
 .Lmult_done:
-	b	orig_0x19e3330
+	b	orig_0xa3afac
 
 // ============================================================================
-// 3. TripleBandLinearOp::apply (entry 0x19ef468, exit 0x19ef534)
+// 3. TripleBandLinearOp::apply (entry 0xa3b4b0, exit 0xa3b57c)
 // Hoist mesher_->layout()->size() & r.data_ + 2-way NEON .2d exact stencil
 // + runtime disjointness + runtime index-bounds (< n) guard!
 // ============================================================================
@@ -239,19 +239,19 @@ nc_tb_apply:
 	lsr	x26, x16, #3
 .Ltb_fb:
 	// x19 and x8 are already loaded and non-null; w26 holds current index
-	b	orig_0x19ef478
+	b	orig_0xa3b4c0
 .Ltb_done:
-	b	orig_0x19ef534
+	b	orig_0xa3b57c
 .Ltb_fb_after_x19:
-	b	orig_0x19ef4cc
+	b	orig_0xa3b514
 .Ltb_fb_after_x8:
-	b	orig_0x19ef4fc
+	b	orig_0xa3b544
 
 // ============================================================================
-// 4. NinePointLinearOp::apply (entry 0x19eb1c8, exit 0x19eb26c)
+// 4. NinePointLinearOp::apply (entry 0xa35b3c, exit 0xa35be0)
 // 2-way NEON .2d exact stencil in Clang's exact 9-term FMA order
 // + 18-pair runtime disjointness + runtime index-bounds (< size) guard!
-// Hooks 0x19eb1c8 (pre-loop `ldr x19, [x20]`) so original loop head 0x19eb1cc
+// Hooks 0xa35b3c (pre-loop `ldr x19, [x20]`) so original loop head 0xa35b40
 // stays untouched and multi-iteration fallback never re-enters nc_np_apply.
 // ============================================================================
 	.globl	nc_np_apply
@@ -397,12 +397,12 @@ nc_np_apply:
 	cmp	x8, x22
 	b.hs	.Lnp_done
 .Lnp_fb:
-	b	orig_0x19eb1cc
+	b	orig_0xa35b40
 .Lnp_done:
-	b	orig_0x19eb26c
+	b	orig_0xa35be0
 
 // ============================================================================
-// 5. TripleBandLinearOp::solve_splitting DIRECT (entry 0x19e6e5c, exit 0x19e6f4c)
+// 5. TripleBandLinearOp::solve_splitting DIRECT (entry 0xa3bc84, exit 0xa3bd74)
 // 4-way scalar exact block-split Thomas solver!
 // Entry: x19=result, x24=size(>0), x22=this, x23=&r, x25=l, x26=d, x27=u, d9=a, d8=b
 // ============================================================================
@@ -651,14 +651,14 @@ nc_solve_direct:
 	CHECK_FINITE d23, x4, .Ldir_fb
 
 	mov	x20, x19
-	b	orig_0x19e6f4c
+	b	orig_0xa3bd74
 
 .Ldir_fb:
 	ldr	d0, [x26]
-	b	orig_0x19e6e60
+	b	orig_0xa3bc88
 
 // ============================================================================
-// 6. TripleBandLinearOp::solve_splitting INDIRECT (entry 0x19e6b40, exit 0x19e6f4c)
+// 6. TripleBandLinearOp::solve_splitting INDIRECT (entry 0xa3b968, exit 0xa3bd74)
 // 4-way adjacent-column scalar exact block-split Thomas solver!
 // Verifies regular 2D transpose layout rev[k*L + j] == j*lines + k and exact
 // IEEE-754 boundary decoupling before every batch.
@@ -927,8 +927,8 @@ nc_solve_indirect:
 	cmp	x10, x12
 	b.lo	.Lind_batch
 
-	b	orig_0x19e6f4c
+	b	orig_0xa3bd74
 
 .Lind_fb:
 	ldr	x10, [x9]
-	b	orig_0x19e6b48
+	b	orig_0xa3b970

@@ -9,8 +9,8 @@ Proves directly on NoCompiler's trusted `Arm64` IEEE-754 and `Memory` semantics
 (`fpMul64`, `fpDiv64`, `fp3Op`, `fpNeg`, `evalFpCmp64`, `Memory.read64`/`write64`)
 that both stateless 4-way exact block-split Thomas kernels in `kernels.s`:
 
-1. **`TripleBandLinearOp::solve_splitting` Direct** (`0x19e6e5c..0x19e6f4c` vs `nc_solve_direct`)
-2. **`TripleBandLinearOp::solve_splitting` Indirect** (`0x19e6b40..0x19e6c38` vs `nc_solve_indirect`)
+1. **`TripleBandLinearOp::solve_splitting` Direct** (`0xa3bc84..0xa3bd74` vs `nc_solve_direct`)
+2. **`TripleBandLinearOp::solve_splitting` Indirect** (`0xa3b968..0xa3ba60` vs `nc_solve_indirect`)
 
 produce **bit-for-bit identical `Memory` (BOTH `result[0..n-1]` AND `temp_[1..n-1]`)**
 to the original sequential Clang 15 `-O3` Thomas loops, with **ZERO persistent state**
@@ -36,7 +36,7 @@ def thomasInit (a b d0 r0 : W) : Option (W × W) :=
     some (beta, res)
 
 /-- Exact IEEE-754 forward recurrence step (`j -> j + 1`):
-    Matches `0x19e6e9c..0x19e6ef0` (Direct) and `0x19e6b8c..0x19e6be4` (Indirect) instruction-for-instruction! -/
+    Matches `0xa3bcc4..0xa3bd18` (Direct) and `0xa3b9b4..0xa3ba0c` (Indirect) instruction-for-instruction! -/
 def thomasFwdStep (a b uPrev lCurr dCurr rCurr prevBeta prevRes : W) : Option (W × W × W) :=
   let t     := fpMul64 prevBeta (fpMul64 uPrev a)
   let sub   := (fp3Op fpFormat64 false true t lCurr dCurr).1
@@ -50,7 +50,7 @@ def thomasFwdStep (a b uPrev lCurr dCurr rCurr prevBeta prevRes : W) : Option (W
     some (t, beta, res)
 
 /-- Exact IEEE-754 backward recurrence step (`j -> j - 1`):
-    Matches `0x19e6f24` (Direct) and `0x19e6c24` (Indirect): `fmsub(temp[j], nextRes, curRes)`. -/
+    Matches `0xa3bd4c` (Direct) and `0xa3ba4c` (Indirect): `fmsub(temp[j], nextRes, curRes)`. -/
 def thomasBwdStep (t nextRes curRes : W) : W :=
   (fp3Op fpFormat64 false true t nextRes curRes).1
 
@@ -202,7 +202,7 @@ theorem fwdSweep_decouple_block (arr : ThomasArrays) (π : Nat → Nat) (m len :
 
 /-- Pure functional specification of the backward sweep from step `hi` down to `hi - count + 1`,
     updating `res[π(t-1)] := fmsub(tmp[t], res[π t], res[π(t-1)])`.
-    Matches `0x19e6f0c..0x19e6f48` (Direct) and `0x19e6c00..0x19e6f48` (Indirect). -/
+    Matches `0xa3bd34..0xa3bd70` (Direct) and `0xa3ba28..0xa3bd70` (Indirect). -/
 def bwdSweep (π : Nat → Nat) (tmp : Nat → W) : Nat → Nat → (Nat → W) → (Nat → W)
   | _, 0, res => res
   | hi, k + 1, res =>

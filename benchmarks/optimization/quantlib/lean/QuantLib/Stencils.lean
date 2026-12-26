@@ -11,9 +11,9 @@ that our 2-way NEON `.2d` kernels produce **bit-for-bit identical `Memory`** to 
 original Clang 15 `-O3` scalar loops for ALL grid sizes `n` and ALL memory states
 (including arbitrary aliasing and out-of-bounds indices, handled via runtime guards):
 
-1. `TripleBandLinearOp::mult` (`0x19e32f4..0x19e3330` vs `nc_tb_mult`)
-2. `TripleBandLinearOp::apply` (`0x19ef468..0x19ef534` vs `nc_tb_apply`)
-3. `NinePointLinearOp::apply` (`0x19eb1cc..0x19eb26c` vs `nc_np_apply`)
+1. `TripleBandLinearOp::mult` (`0xa3af70..0xa3afac` vs `nc_tb_mult`)
+2. `TripleBandLinearOp::apply` (`0xa3b4b0..0xa3b57c` vs `nc_tb_apply`)
+3. `NinePointLinearOp::apply` (`0xa35b40..0xa35be0` vs `nc_np_apply`)
 -/
 namespace QuantLib.Stencils
 
@@ -80,7 +80,7 @@ private theorem neonFmla2d_lanes (acc a b : BitVec 128) :
     (neonFmla2d acc a b).extractLsb' 64 64 = fpFma64 (acc.extractLsb' 64 64) (a.extractLsb' 64 64) (b.extractLsb' 64 64) :=
   simd_fmla2d_exact acc a b
 
-/-! ## 1. `TripleBandLinearOp::mult` (`0x19e32f4..0x19e3330` vs `nc_tb_mult`) -/
+/-! ## 1. `TripleBandLinearOp::mult` (`0xa3af70..0xa3afac` vs `nc_tb_mult`) -/
 
 structure MultPtrs where
   r  : W   -- x10
@@ -91,7 +91,7 @@ structure MultPtrs where
   rd : W   -- x14 (output)
   ru : W   -- x16 (output)
 
-/-- One scalar iteration of original `TripleBandLinearOp::mult` (`0x19e32f8..0x19e332c`). -/
+/-- One scalar iteration of original `TripleBandLinearOp::mult` (`0xa3af74..0xa3afa8`). -/
 def tbMultScalarStep (p : MultPtrs) (m : Memory) (i : Nat) : Memory :=
   let off := off8 i
   let rv := m.read64 (p.r + off)
@@ -273,7 +273,7 @@ theorem tbMult_full_equiv (p : MultPtrs) (n : Nat) (m : Memory) :
       simp [tbMultScalarLoop]
   · rfl
 
-/-! ## 2. `TripleBandLinearOp::apply` (`0x19ef468..0x19ef534` vs `nc_tb_apply`) -/
+/-! ## 2. `TripleBandLinearOp::apply` (`0xa3b4b0..0xa3b57c` vs `nc_tb_apply`) -/
 
 structure TbApplyPtrs where
   r   : W   -- x10 (r.data_)
@@ -284,7 +284,7 @@ structure TbApplyPtrs where
   up  : W   -- x24 (upper_)
   ret : W   -- x22 (retVal)
 
-/-- One scalar iteration of original `TripleBandLinearOp::apply` (`0x19ef488..0x19ef4c0`). -/
+/-- One scalar iteration of original `TripleBandLinearOp::apply` (`0xa3b4d0..0xa3b508`). -/
 def tbApplyScalarStep (p : TbApplyPtrs) (m : Memory) (i : Nat) : Memory :=
   let off := off8 i
   let idx0 := m.read64 (p.i0 + off)
@@ -445,7 +445,7 @@ theorem tbApply_full_equiv (p : TbApplyPtrs) (n : Nat) (m : Memory) :
     simpa using h
   · rfl
 
-/-! ## 3. `NinePointLinearOp::apply` (`0x19eb1cc..0x19eb26c` vs `nc_np_apply`) -/
+/-! ## 3. `NinePointLinearOp::apply` (`0xa35b40..0xa35be0` vs `nc_np_apply`) -/
 
 structure NpApplyPtrs where
   ret : W   -- x0 (output)
@@ -470,7 +470,7 @@ structure NpApplyPtrs where
   c7 : W    -- x16
   c8 : W    -- x17
 
-/-- One scalar iteration of original `NinePointLinearOp::apply` (`0x19eb1cc..0x19eb268`)
+/-- One scalar iteration of original `NinePointLinearOp::apply` (`0xa35b40..0xa35bdc`)
     in Clang 15's exact 9-term FMA evaluation order. -/
 def npApplyScalarStep (p : NpApplyPtrs) (m : Memory) (i : Nat) : Memory :=
   let off := off8 i

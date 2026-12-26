@@ -10,7 +10,7 @@ import Std.Tactic.BVDecide
 /-!
 # Standard NoCompiler Machine-Code Equivalence Proof: `TripleBandLinearOp::mult`
 
-Connects the actual ELF machine code (`tbMultOrigCode` at `0x19e32f4..0x19e3330` vs
+Connects the actual ELF machine code (`tbMultOrigCode` at `0xa3af70..0xa3afac` vs
 `tbMultHookCode` + `tbMultOptCode` at `0x1f000e0..0x1f00330`) directly on **NoCompiler's
 standard `NoCompiler.ISA.AArch64.HwStep`** (`HwS`) to `QuantLib.Stencils.tbMult_full_equiv`,
 discharging all four standard NoCompiler theorems:
@@ -19,8 +19,8 @@ discharging all four standard NoCompiler theorems:
 - `tbMult_partialEquiv` (`NoCompiler.Core.PartialEquiv`)
 - `tbMult_condTotalRefine` (`NoCompiler.Core.CondTotalRefine`)
 
-Observable postcondition at `0x19e3330` (function epilogue):
-- `pc = 0x19e3330`, `status = .Running`
+Observable postcondition at `0xa3afac` (function epilogue):
+- `pc = 0xa3afac`, `status = .Running`
 - ALL AAPCS64 callee-saved GPRs (`x19..x29, sp`) and `x30` identical
 - EVERY byte of memory outside the patched code zone `Z` bit-for-bit identical!
 - Explicitly excluded (per `NoCompiler.ISA.AArch64.Rel.Spec.Obs.Eq`): caller-saved scratch
@@ -36,10 +36,10 @@ set_option maxHeartbeats 4000000
 
 abbrev W := Word
 
-/-- Original `TripleBandLinearOp::mult` loop domain (`0x19e32f4..0x19e3330`). -/
-def DL : Dom := [(0x19e32f4#64, 0x3c)]
+/-- Original `TripleBandLinearOp::mult` loop domain (`0xa3af70..0xa3afac`). -/
+def DL : Dom := [(0xa3af70#64, 0x3c)]
 /-- Patched domain: original slot (hook + untouched scalar fallback) + placed `nc_tb_mult`. -/
-def DR : Dom := [(0x19e32f4#64, 0x3c), (0x1f000e0#64, 0x250)]
+def DR : Dom := [(0xa3af70#64, 0x3c), (0x1f000e0#64, 0x250)]
 
 private theorem memDL_of {s : State} (a : Word) (h : s.pc = a) (ha : DL.mem a) : DL.mem s.pc := h ▸ ha
 private theorem memDR_of {s : State} (a : Word) (h : s.pc = a) (ha : DR.mem a) : DR.mem s.pc := h ▸ ha
@@ -67,9 +67,9 @@ private theorem and_neg2_eq (n : Nat) (hn : n < 2 ^ 32) :
 /-- Standard NoCompiler observation: callee-saved GPRs `x19..x29, sp` + memory outside `Z`. -/
 def obs : NoCompiler.ISA.AArch64.Rel.Obs := ⟨[], 0⟩
 
-/-- Observable exit relation at `0x19e3330` (modulo patched code zone `Z`). -/
+/-- Observable exit relation at `0xa3afac` (modulo patched code zone `Z`). -/
 def ExitObs (Z : Word → Prop) (l r : State) : Prop :=
-  l.pc = 0x19e3330#64 ∧ r.pc = 0x19e3330#64 ∧
+  l.pc = 0xa3afac#64 ∧ r.pc = 0xa3afac#64 ∧
   l.status = .Running ∧ r.status = .Running ∧
   l.sp = r.sp ∧
   MemZ Z l.mem r.mem ∧
@@ -164,29 +164,29 @@ private theorem memOk_write128 {Z : Word → Prop} {p : MultPtrs} {x19 : Word} {
     (h : MemOk Z p x19 n m) (a : Word) (v : BitVec 128) : MemOk Z p x19 n (m.write128 a v) := by
   rw [write128_eq]; exact memOk_write64 (memOk_write64 h _ _) _ _
 
-/-! ## 1. Exact Machine-Code Characterization of Original Scalar Loop (`0x19e32f8..0x19e3330`)
+/-! ## 1. Exact Machine-Code Characterization of Original Scalar Loop (`0xa3af74..0xa3afac`)
 
-Parameterized over ANY `D` containing `[0x19e32f8, 0x19e3330)` and ANY `c : Code` holding the
+Parameterized over ANY `D` containing `[0xa3af74, 0xa3afac)` and ANY `c : Code` holding the
 untouched 14 loop words, so it proves BOTH the original binary AND the patched binary's
 fallback / odd-tail path!
 -/
 
-/-- The 14 untouched scalar loop instructions at `0x19e32f8..0x19e3330`. -/
+/-- The 14 untouched scalar loop instructions at `0xa3af74..0xa3afac`. -/
 def HasOrigLoop (c : Code) : Prop :=
-  (c.fetch 0x19e32f8#64).bind Arm64.decode = some (.bitfield .W64 .UBFM (.gpr 17#5) (.gpr 9#5) 61 60) ∧
-  (c.fetch 0x19e32fc#64).bind Arm64.decode = some (.addSubImm .W32 .ADD (.gpr 9#5) (.gpr 9#5) 1#12 false) ∧
-  (c.fetch 0x19e3300#64).bind Arm64.decode = some (.addSubShift .W64 .SUBS .xzr (.gpr 8#5) (.gpr 9#5) .LSL 0) ∧
-  (c.fetch 0x19e3304#64).bind Arm64.decode = some (.ldrSimd .D64 0#5 (.RegOffset (.gpr 10#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e3308#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 11#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e330c#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 1#5) ∧
-  (c.fetch 0x19e3310#64).bind Arm64.decode = some (.strSimd .D64 1#5 (.RegOffset (.gpr 13#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e3314#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 12#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e3318#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 1#5) ∧
-  (c.fetch 0x19e331c#64).bind Arm64.decode = some (.strSimd .D64 1#5 (.RegOffset (.gpr 14#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e3320#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 15#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e3324#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 0#5) ∧
-  (c.fetch 0x19e3328#64).bind Arm64.decode = some (.strSimd .D64 0#5 (.RegOffset (.gpr 16#5) (.gpr 17#5) .UXTX 0)) ∧
-  (c.fetch 0x19e332c#64).bind Arm64.decode = some (.bCond .HI (-52#64))
+  (c.fetch 0xa3af74#64).bind Arm64.decode = some (.bitfield .W64 .UBFM (.gpr 17#5) (.gpr 9#5) 61 60) ∧
+  (c.fetch 0xa3af78#64).bind Arm64.decode = some (.addSubImm .W32 .ADD (.gpr 9#5) (.gpr 9#5) 1#12 false) ∧
+  (c.fetch 0xa3af7c#64).bind Arm64.decode = some (.addSubShift .W64 .SUBS .xzr (.gpr 8#5) (.gpr 9#5) .LSL 0) ∧
+  (c.fetch 0xa3af80#64).bind Arm64.decode = some (.ldrSimd .D64 0#5 (.RegOffset (.gpr 10#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3af84#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 11#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3af88#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 1#5) ∧
+  (c.fetch 0xa3af8c#64).bind Arm64.decode = some (.strSimd .D64 1#5 (.RegOffset (.gpr 13#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3af90#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 12#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3af94#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 1#5) ∧
+  (c.fetch 0xa3af98#64).bind Arm64.decode = some (.strSimd .D64 1#5 (.RegOffset (.gpr 14#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3af9c#64).bind Arm64.decode = some (.ldrSimd .D64 1#5 (.RegOffset (.gpr 15#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3afa0#64).bind Arm64.decode = some (.fpDataProc2 1#2 1#5 0#4 0#5 0#5) ∧
+  (c.fetch 0xa3afa4#64).bind Arm64.decode = some (.strSimd .D64 0#5 (.RegOffset (.gpr 16#5) (.gpr 17#5) .UXTX 0)) ∧
+  (c.fetch 0xa3afa8#64).bind Arm64.decode = some (.bCond .HI (-52#64))
 
 theorem origCode_hasLoop : HasOrigLoop tbMultOrigCode := by
   refine ⟨by rfl, by rfl, by rfl, by rfl, by rfl, by rfl, by rfl,
@@ -242,12 +242,12 @@ def ptrsOf (s : State) : MultPtrs where
   rd := s.regs.read 14#5
   ru := s.regs.read 16#5
 
-/-- One scalar iteration of the decoded original loop (`0x19e32f8..0x19e332c`) executes
+/-- One scalar iteration of the decoded original loop (`0xa3af74..0xa3afa8`) executes
     exact `tbMultScalarStep` on `HwS`! -/
 theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOrigLoop c)
-    (hD : ∀ k < 14, D.mem (0x19e32f8#64 + BitVec.ofNat 64 (4 * k)))
+    (hD : ∀ k < 14, D.mem (0xa3af74#64 + BitVec.ofNat 64 (4 * k)))
     {s : State} {n i : Nat}
-    (hpc : s.pc = 0x19e32f8#64) (hrun : s.status = .Running)
+    (hpc : s.pc = 0xa3af74#64) (hrun : s.status = .Running)
     (hl : c.LoadedA s.mem)
     (hn32 : n < 2 ^ 32) (hi : i < n)
     (hx8 : s.regs.read 8#5 = BitVec.ofNat 64 n)
@@ -256,7 +256,7 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
     ∃ v0 v1 fpsr' ps',
       Core.Steps HwS (InD D) s
         { s with
-          pc := if i + 1 < n then 0x19e32f8#64 else 0x19e3330#64
+          pc := if i + 1 < n then 0xa3af74#64 else 0xa3afac#64
           regs := (s.regs.write 17#5 (off8 i)).write 9#5 (BitVec.ofNat 64 (i + 1))
           vregs := (s.vregs.write 0#5 v0).write 1#5 v1
           pstate := ps'
@@ -304,20 +304,20 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
   have hm2_l : c.LoadedA m2 := loadedA_write64 hm1_l (canWrite_write64 (hmok.wrRD i hi))
   have hm3_l : c.LoadedA m3 := loadedA_write64 hm2_l (canWrite_write64 (canWrite_write64 (hmok.wrRU i hi)))
   -- Build the 14 intermediate states cleanly
-  let s1  : State := { s with pc := 0x19e32fc#64, regs := rf1 }
-  let s2  : State := { s with pc := 0x19e3300#64, regs := rf2 }
-  let s3  : State := { s with pc := 0x19e3304#64, regs := rf2, pstate := ps }
-  let s4  : State := { s3 with pc := 0x19e3308#64, vregs := s.vregs.write 0#5 (rv.zeroExtend 128) }
-  let s5  : State := { s4 with pc := 0x19e330c#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (lv.zeroExtend 128) }
-  let s6  : State := { s5 with pc := 0x19e3310#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (rlVal.zeroExtend 128), fpsr := f1 }
-  let s7  : State := { s6 with pc := 0x19e3314#64, mem := m1 }
-  let s8  : State := { s7 with pc := 0x19e3318#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (dv.zeroExtend 128) }
-  let s9  : State := { s8 with pc := 0x19e331c#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (rdVal.zeroExtend 128), fpsr := f2 }
-  let s10 : State := { s9 with pc := 0x19e3320#64, mem := m2 }
-  let s11 : State := { s10 with pc := 0x19e3324#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (uv.zeroExtend 128) }
-  let s12 : State := { s11 with pc := 0x19e3328#64, vregs := ((s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (uv.zeroExtend 128)).write 0#5 (ruVal.zeroExtend 128), fpsr := f3 }
-  let s13 : State := { s12 with pc := 0x19e332c#64, mem := m3 }
-  let s14 : State := { s13 with pc := if i + 1 < n then 0x19e32f8#64 else 0x19e3330#64 }
+  let s1  : State := { s with pc := 0xa3af78#64, regs := rf1 }
+  let s2  : State := { s with pc := 0xa3af7c#64, regs := rf2 }
+  let s3  : State := { s with pc := 0xa3af80#64, regs := rf2, pstate := ps }
+  let s4  : State := { s3 with pc := 0xa3af84#64, vregs := s.vregs.write 0#5 (rv.zeroExtend 128) }
+  let s5  : State := { s4 with pc := 0xa3af88#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (lv.zeroExtend 128) }
+  let s6  : State := { s5 with pc := 0xa3af8c#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (rlVal.zeroExtend 128), fpsr := f1 }
+  let s7  : State := { s6 with pc := 0xa3af90#64, mem := m1 }
+  let s8  : State := { s7 with pc := 0xa3af94#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (dv.zeroExtend 128) }
+  let s9  : State := { s8 with pc := 0xa3af98#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (rdVal.zeroExtend 128), fpsr := f2 }
+  let s10 : State := { s9 with pc := 0xa3af9c#64, mem := m2 }
+  let s11 : State := { s10 with pc := 0xa3afa0#64, vregs := (s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (uv.zeroExtend 128) }
+  let s12 : State := { s11 with pc := 0xa3afa4#64, vregs := ((s.vregs.write 0#5 (rv.zeroExtend 128)).write 1#5 (uv.zeroExtend 128)).write 0#5 (ruVal.zeroExtend 128), fpsr := f3 }
+  let s13 : State := { s12 with pc := 0xa3afa8#64, mem := m3 }
+  let s14 : State := { s13 with pc := if i + 1 < n then 0xa3af74#64 else 0xa3afac#64 }
   have st0 : HwS s s1 := by
     have := hwStep_of_fetch (s := s) hrun (fetchMem_of_loaded hl (hpc ▸ hf0) hd0) (by intro h; cases h)
     rw [exec_lsl3_64 s (by decide) (by decide)] at this
@@ -439,7 +439,7 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
     · by_cases hk0 : k = 0#5
       · subst hk0; simp [VRegFile.write]
       · simp [VRegFile.write, hk1, hk0]
-  have hD0 : D.mem 0x19e32f8#64 := by simpa using hD 0 (by omega)
+  have hD0 : D.mem 0xa3af74#64 := by simpa using hD 0 (by omega)
   refine ⟨ruVal.zeroExtend 128, uv.zeroExtend 128, f3, ps, ?_⟩
   have hst : Core.Steps HwS (InD D) s s14 :=
     .step ⟨hpc ▸ hD0, hrun⟩ st0
@@ -459,13 +459,13 @@ theorem orig_scalar_iter {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOr
   have hmemEq : m3 = tbMultScalarStep (ptrsOf s) s.mem i := rfl
   simpa [s14, s13, s12, s11, s10, s9, s8, s7, s6, s5, s4, s3, hvComm, hmemEq] using hst
 
-/-- Full scalar loop execution from `i` to `n` (`k = n - i` iterations, `k ≥ 1`) reaches `0x19e3330`
+/-- Full scalar loop execution from `i` to `n` (`k = n - i` iterations, `k ≥ 1`) reaches `0xa3afac`
     with `mem := tbMultScalarLoop (ptrsOf s) i k s.mem`! -/
 theorem orig_scalar_loop_steps {D : Dom} {c : Code} {Z : Word → Prop} (hloop : HasOrigLoop c)
-    (hD : ∀ k < 14, D.mem (0x19e32f8#64 + BitVec.ofNat 64 (4 * k))) :
+    (hD : ∀ k < 14, D.mem (0xa3af74#64 + BitVec.ofNat 64 (4 * k))) :
     ∀ (k i n : Nat) (s : State),
       k ≥ 1 → i + k = n → n < 2 ^ 32 →
-      s.pc = 0x19e32f8#64 → s.status = .Running →
+      s.pc = 0xa3af74#64 → s.status = .Running →
       c.LoadedA s.mem →
       s.regs.read 8#5 = BitVec.ofNat 64 n →
       s.regs.read 9#5 = BitVec.ofNat 64 i →
@@ -473,7 +473,7 @@ theorem orig_scalar_loop_steps {D : Dom} {c : Code} {Z : Word → Prop} (hloop :
       ∃ r17 v0 v1 fpsr' ps',
         Core.Steps HwS (InD D) s
           { s with
-            pc := 0x19e3330#64
+            pc := 0xa3afac#64
             regs := (s.regs.write 17#5 r17).write 9#5 (BitVec.ofNat 64 n)
             vregs := (s.vregs.write 0#5 v0).write 1#5 v1
             pstate := ps'
@@ -489,13 +489,13 @@ theorem orig_scalar_loop_steps {D : Dom} {c : Code} {Z : Word → Prop} (hloop :
     | zero =>
       have hni : ¬ (i + 1 < n) := by omega
       have heq : i + 1 = n := by omega
-      simp only [hni, heq] at st
+      simp only [heq] at st
       exact ⟨off8 i, v0, v1, f', ps', by simpa [tbMultScalarLoop] using st⟩
     | succ k' =>
       have hlt : i + 1 < n := by omega
       simp only [hlt, ↓reduceIte] at st
       let s' : State := { s with
-        pc := 0x19e32f8#64
+        pc := 0xa3af74#64
         regs := (s.regs.write 17#5 (off8 i)).write 9#5 (BitVec.ofNat 64 (i + 1))
         vregs := (s.vregs.write 0#5 v0).write 1#5 v1
         pstate := ps'
@@ -799,7 +799,7 @@ theorem opt_vec_loop_steps {Z : Word → Prop} :
     | zero =>
       have hge : ¬ (i + 2 < 2 * pairs) := by omega
       have heq : i + 2 = 2 * pairs := by omega
-      simp only [hge, heq] at st
+      simp only [heq] at st
       exact ⟨v0, v1, f', ps', by simpa [tbMultVecLoop] using st⟩
     | succ rem' =>
       have hlt : i + 2 < 2 * pairs := by omega
@@ -990,13 +990,13 @@ theorem opt_all_15_guards {s : State} {n : Nat}
 
 /-! ## 4. Top-Level Entry Relation & Standard NoCompiler Equivalence Theorems -/
 
-/-- Entry relation for `TripleBandLinearOp::mult` (`0x19e32f4`):
-    - Both sides at `0x19e32f4`, running, identical GPRs/SP/VRegs, `x9 = 0`, `1 ≤ n < 2^32`.
+/-- Entry relation for `TripleBandLinearOp::mult` (`0xa3af70`):
+    - Both sides at `0xa3af70`, running, identical GPRs/SP/VRegs, `x9 = 0`, `1 ≤ n < 2^32`.
     - Original image holds `tbMultOrigCode`; patched image holds `tbMultHookCode` + `tbMultOptCode`.
     - Memories agree outside code patch zone `Z`, with valid read/write permissions `MemOk`. -/
 structure EntryRel (Z : Word → Prop) (l r : State) : Prop where
-  pcL    : l.pc = 0x19e32f4#64
-  pcR    : r.pc = 0x19e32f4#64
+  pcL    : l.pc = 0xa3af70#64
+  pcR    : r.pc = 0xa3af70#64
   liveL  : l.status = .Running
   liveR  : r.status = .Running
   regsEq : l.regs = r.regs
@@ -1047,8 +1047,8 @@ private theorem memZ_tbMultScalarLoop {Z : Word → Prop} {p : MultPtrs} {x19 : 
     unfold tbMultScalarStep
     exact memOk_write64 (memOk_write64 (memOk_write64 hok _ _) _ _) _ _
 
-private theorem dec_L0 : (tbMultOrigCode.fetch 0x19e32f4#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 16#5) (.Offset (.gpr 19#5) 56#64)) := by rfl
-private theorem dec_Rb : (tbMultHookCode.fetch 0x19e32f4#64).bind Arm64.decode = some (.b (0x1f000e0#64 - 0x19e32f4#64)) := by rfl
+private theorem dec_L0 : (tbMultOrigCode.fetch 0xa3af70#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 16#5) (.Offset (.gpr 19#5) 56#64)) := by rfl
+private theorem dec_Rb : (tbMultHookCode.fetch 0xa3af70#64).bind Arm64.decode = some (.b (0x1f000e0#64 - 0xa3af70#64)) := by rfl
 private theorem dec_Re0 : (tbMultOptCode.fetch 0x1f000e0#64).bind Arm64.decode = some (.ldr .W64 .X64 false (.gpr 16#5) (.Offset (.gpr 19#5) 56#64)) := by rfl
 private theorem dec_Re4 : (tbMultOptCode.fetch 0x1f000e4#64).bind Arm64.decode = some (.addSubImm .W64 .SUBS .xzr (.gpr 8#5) 2#12 false) := by rfl
 private theorem dec_Re8 : (tbMultOptCode.fetch 0x1f000e8#64).bind Arm64.decode = some (.bCond .CC (0x1f00324#64 - 0x1f000e8#64)) := by rfl
@@ -1061,22 +1061,22 @@ private theorem dec_R2e0 : (tbMultOptCode.fetch 0x1f002e0#64).bind Arm64.decode 
 private theorem dec_R318 : (tbMultOptCode.fetch 0x1f00318#64).bind Arm64.decode = some (.bitfield .W64 .UBFM (.gpr 9#5) (.gpr 0#5) 3 63) := by rfl
 private theorem dec_R31c : (tbMultOptCode.fetch 0x1f0031c#64).bind Arm64.decode = some (.addSubShift .W64 .SUBS .xzr (.gpr 9#5) (.gpr 8#5) .LSL 0) := by rfl
 private theorem dec_R320 : (tbMultOptCode.fetch 0x1f00320#64).bind Arm64.decode = some (.bCond .CS (0x1f00328#64 - 0x1f00320#64)) := by rfl
-private theorem dec_R324 : (tbMultOptCode.fetch 0x1f00324#64).bind Arm64.decode = some (.b (0x19e32f8#64 - 0x1f00324#64)) := by rfl
-private theorem dec_R328 : (tbMultOptCode.fetch 0x1f00328#64).bind Arm64.decode = some (.b (0x19e3330#64 - 0x1f00328#64)) := by rfl
+private theorem dec_R324 : (tbMultOptCode.fetch 0x1f00324#64).bind Arm64.decode = some (.b (0xa3af74#64 - 0x1f00324#64)) := by rfl
+private theorem dec_R328 : (tbMultOptCode.fetch 0x1f00328#64).bind Arm64.decode = some (.b (0xa3afac#64 - 0x1f00328#64)) := by rfl
 
-private theorem tbMult_DL_loop : ∀ k < 14, DL.mem (0x19e32f8#64 + BitVec.ofNat 64 (4 * k)) := by
+private theorem tbMult_DL_loop : ∀ k < 14, DL.mem (0xa3af74#64 + BitVec.ofNat 64 (4 * k)) := by
   intro k hk; unfold DL Machine.Dom.mem
   simp only [List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq]
-  have : (0x19e32f8#64 + BitVec.ofNat 64 (4 * k) - 0x19e32f4#64).toNat = 4 + 4 * k := by
-    have hsub : 0x19e32f8#64 + BitVec.ofNat 64 (4 * k) - 0x19e32f4#64 = 4#64 + BitVec.ofNat 64 (4 * k) := by bv_decide
+  have : (0xa3af74#64 + BitVec.ofNat 64 (4 * k) - 0xa3af70#64).toNat = 4 + 4 * k := by
+    have hsub : 0xa3af74#64 + BitVec.ofNat 64 (4 * k) - 0xa3af70#64 = 4#64 + BitVec.ofNat 64 (4 * k) := by bv_decide
     rw [hsub, BitVec.toNat_add]; simp; omega
   omega
 
-private theorem tbMult_DR_loop : ∀ k < 14, DR.mem (0x19e32f8#64 + BitVec.ofNat 64 (4 * k)) := by
+private theorem tbMult_DR_loop : ∀ k < 14, DR.mem (0xa3af74#64 + BitVec.ofNat 64 (4 * k)) := by
   intro k hk; unfold DR Machine.Dom.mem
   simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_true, decide_eq_true_eq]
   left
-  have hsub : 0x19e32f8#64 + BitVec.ofNat 64 (4 * k) - 0x19e32f4#64 = 4#64 + BitVec.ofNat 64 (4 * k) := by bv_decide
+  have hsub : 0xa3af74#64 + BitVec.ofNat 64 (4 * k) - 0xa3af70#64 = 4#64 + BitVec.ofNat 64 (4 * k) := by bv_decide
   rw [hsub, BitVec.toNat_add]; simp; omega
 
 private theorem tbMult_vec_pres {Z : Word → Prop} {p : MultPtrs} {x19 : Word} {n : Nat}
@@ -1112,7 +1112,7 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
     (hruEq : l.mem.read64 (l.regs.read 19#5 + 56#64) = r.mem.read64 (r.regs.read 19#5 + 56#64))
     (hG : tbMultGuards p n = true)
     (hRunL_end : f = { l with
-      pc := 0x19e3330#64
+      pc := 0xa3afac#64
       regs := ((l.regs.write 16#5 (l.mem.read64 (l.regs.read 19#5 + 56#64))).write 17#5 r17L).write 9#5 (BitVec.ofNat 64 n)
       vregs := (l.vregs.write 0#5 v0L).write 1#5 v1L, pstate := psL, fpsr := fL
       mem := tbMultScalarLoop p 0 n l.mem })
@@ -1241,14 +1241,14 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
     have hmod : (n % 2 == 1) = false := by simp [hEven]
     simp only [hmod, Bool.false_eq_true, ↓reduceIte] at hExact
     let r15 : State := { r with pc := 0x1f00328#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
-    let r16 : State := { r with pc := 0x19e3330#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
+    let r16 : State := { r with pc := 0xa3afac#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
     have st320 : HwS r14 r15 := by
       have := hwStep_of_fetch (s := r14) he.liveR (fetchMem_of_loaded hVecRO hf320 hd320) (by intro h; cases h)
       rw [exec_bCond] at this; simpa [r14, r15, hhs, hle, State.setPC] using this
     have st328 : HwS r15 r16 :=
-      hwStep_b_to (s := r15) (target := 0x19e3330#64) he.liveR (fetchMem_of_loaded hVecRO hfR328 hdR328)
+      hwStep_b_to (s := r15) (target := 0xa3afac#64) he.liveR (fetchMem_of_loaded hVecRO hfR328 hdR328)
     refine ⟨r16, steps_trans_run stAllVec (.step ⟨memDR_of 0x1f00320#64 rfl (by decide), he.liveR⟩ st320
-      (.step ⟨memDR_of 0x1f00328#64 rfl (by decide), he.liveR⟩ st328 (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x19e3330#64; decide))))), ?_⟩
+      (.step ⟨memDR_of 0x1f00328#64 rfl (by decide), he.liveR⟩ st328 (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide))))), ?_⟩
     rw [hRunL_end]
     have hmZ : MemZ Z (tbMultScalarLoop p 0 n l.mem) mVec := by
       have := memZ_tbMultScalarLoop n 0 l.mem r.mem (by omega) he.memZ hmemOkL_n
@@ -1269,12 +1269,12 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
       rw [h1]; rfl
     simp only [hmod, ↓reduceIte] at hExact
     let r15 : State := { r with pc := 0x1f00324#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
-    let r16 : State := { r with pc := 0x19e32f8#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
+    let r16 : State := { r with pc := 0xa3af74#64, regs := rf13, vregs := vrV, pstate := psEnd, fpsr := fV, mem := mVec }
     have st320 : HwS r14 r15 := by
       have := hwStep_of_fetch (s := r14) he.liveR (fetchMem_of_loaded hVecRO hf320 hd320) (by intro h; cases h)
       rw [exec_bCond] at this; simpa [r14, r15, hhs, hnle, State.advancePC] using this
     have st324 : HwS r15 r16 :=
-      hwStep_b_to (s := r15) (target := 0x19e32f8#64) he.liveR (fetchMem_of_loaded hVecRO hfR324 hdR324)
+      hwStep_b_to (s := r15) (target := 0xa3af74#64) he.liveR (fetchMem_of_loaded hVecRO hfR324 hdR324)
     have hptrsR16 : ptrsOf r16 = p := by
       rw [← hptrsR11]; unfold ptrsOf
       simp [r16, rf13, rf12,
@@ -1306,7 +1306,7 @@ private theorem tbMult_fast_branch {Z : Word → Prop} {l r f : State} {n : Nat}
         rw [h19]; exact hVecOk)
     refine ⟨_, steps_trans_run stAllVec (.step ⟨memDR_of 0x1f00320#64 rfl (by decide), he.liveR⟩ st320
       (.step ⟨memDR_of 0x1f00324#64 rfl (by decide), he.liveR⟩ st324
-        (steps_trans_run stTail (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x19e3330#64; decide)))))), ?_⟩
+        (steps_trans_run stTail (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide)))))), ?_⟩
     rw [hRunL_end, hptrsR16]
     have hmZ : MemZ Z (tbMultScalarLoop p 0 n l.mem) (tbMultScalarLoop p (2 * (n / 2)) 1 mVec) := by
       have := memZ_tbMultScalarLoop n 0 l.mem r.mem (by omega) he.memZ hmemOkL_n
@@ -1339,7 +1339,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
   let ru := l.mem.read64 (l.regs.read 19#5 + 56#64)
   let p : MultPtrs := { ptrsOf l with ru := ru }
   obtain ⟨_, hfL0, hdL0⟩ := Option.bind_eq_some_iff.mp dec_L0
-  let l1 : State := { l with pc := 0x19e32f8#64, regs := l.regs.write 16#5 ru }
+  let l1 : State := { l with pc := 0xa3af74#64, regs := l.regs.write 16#5 ru }
   have stL0 : HwS l l1 := by
     have := hwStep_of_fetch (s := l) he.liveL (fetchMem_of_loaded he.loadL (he.pcL ▸ hfL0) hdL0) (by intro h; cases h)
     rw [exec_ldr64_off l (by decide) (by decide) 56#64 he.memOkL.hdrRead] at this
@@ -1357,13 +1357,13 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
     (by simp [l1, read_write_ne _ (by decide : (9#5 : BitVec 5) ≠ 16#5), he.x9Zero])
     (by rw [hptrsL1]; simpa [l1, p, ru, read_write_ne _ (by decide : (19#5 : BitVec 5) ≠ 16#5)] using he.memOkL)
   have hRunL_end : f = { l1 with
-      pc := 0x19e3330#64
+      pc := 0xa3afac#64
       regs := (l1.regs.write 17#5 r17L).write 9#5 (BitVec.ofNat 64 n)
       vregs := (l1.vregs.write 0#5 v0L).write 1#5 v1L
       pstate := psL, fpsr := fL, mem := tbMultScalarLoop p 0 n l.mem } := by
-    have hfull := Core.Steps.step ⟨memDL_of 0x19e32f4#64 he.pcL (by decide), he.liveL⟩ stL0 stLloop
+    have hfull := Core.Steps.step ⟨memDL_of 0xa3af70#64 he.pcL (by decide), he.liveL⟩ stL0 stLloop
     have rRest := run_drop_steps (hwStep_det Arm64.noSyscalls (InD DL)) hfull runL
-    have heq := run_end_of_not_mem rRest (by show ¬ DL.mem 0x19e3330#64; decide)
+    have heq := run_end_of_not_mem rRest (by show ¬ DL.mem 0xa3afac#64; decide)
     simpa [l1, hptrsL1] using heq
   obtain ⟨_, hfRb, hdRb⟩ := Option.bind_eq_some_iff.mp dec_Rb
   obtain ⟨_, hfRe0, hdRe0⟩ := Option.bind_eq_some_iff.mp dec_Re0
@@ -1399,9 +1399,9 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
       ∃ g, Core.Run HwS (InD DR) { r with pc := 0x1f00324#64, regs := rf, pstate := ps' } g ∧ ExitObs Z f g := by
     intro rf ps' hrf
     let u0 : State := { r with pc := 0x1f00324#64, regs := rf, pstate := ps' }
-    let u1 : State := { r with pc := 0x19e32f8#64, regs := rf, pstate := ps' }
+    let u1 : State := { r with pc := 0xa3af74#64, regs := rf, pstate := ps' }
     have stFb : HwS u0 u1 :=
-      hwStep_b_to (s := u0) (target := 0x19e32f8#64) he.liveR (fetchMem_of_loaded he.loadRO hfR324 hdR324)
+      hwStep_b_to (s := u0) (target := 0xa3af74#64) he.liveR (fetchMem_of_loaded he.loadRO hfR324 hdR324)
     have hptrsU : ptrsOf u1 = p := by
       rw [← hptrsR2]; unfold ptrsOf
       simp [u1, hrf 10#5 (by decide) (by decide) (by decide), hrf 11#5 (by decide) (by decide) (by decide),
@@ -1421,7 +1421,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
           simp [p, ptrsOf, he.regsEq, ru, hruEq]
         rw [hpr, ← hnEq]; exact he.memOkR)
     refine ⟨_, .step ⟨memDR_of 0x1f00324#64 rfl (by decide), he.liveR⟩ stFb
-      (steps_trans_run stLoopR (.done (fun h => absurd h.1 (by show ¬ DR.mem 0x19e3330#64; decide)))), ?_⟩
+      (steps_trans_run stLoopR (.done (fun h => absurd h.1 (by show ¬ DR.mem 0xa3afac#64; decide)))), ?_⟩
     rw [hRunL_end, hptrsU]
     refine ⟨rfl, rfl, he.liveL, he.liveR, he.spEq, memZ_tbMultScalarLoop n 0 l.mem r.mem (by omega) he.memZ he.memOkL, ?_⟩
     intro j hj
@@ -1439,7 +1439,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
       simp only [r3, hlo2, hn2, decide_true, ↓reduceIte, State.setPC] at this
       exact this
     obtain ⟨g, runFb, hobs⟩ := finish_from_fb r2.regs ps2 (fun _ _ _ _ => rfl)
-    exact ⟨g, .step ⟨memDR_of 0x19e32f4#64 he.pcR (by decide), he.liveR⟩ stRb
+    exact ⟨g, .step ⟨memDR_of 0xa3af70#64 he.pcR (by decide), he.liveR⟩ stRb
       (.step ⟨memDR_of 0x1f000e0#64 rfl (by decide), he.liveR⟩ stRe0
       (.step ⟨memDR_of 0x1f000e4#64 rfl (by decide), he.liveR⟩ stRe4
       (.step ⟨memDR_of 0x1f000e8#64 rfl (by decide), he.liveR⟩ stRe8 runFb))), hobs⟩
@@ -1482,7 +1482,7 @@ theorem tbMult_match_run {Z : Word → Prop} (l r f : State) (he : EntryRel Z l 
     obtain ⟨g0, g1, gps, stGuards⟩ := opt_all_15_guards (s := r7) (n := n) rfl he.liveR he.loadRO (by simp [r7])
     rw [hptrsR7] at stGuards
     have stPrefix : Core.Steps HwS (InD DR) r r7 :=
-      .step ⟨memDR_of 0x19e32f4#64 he.pcR (by decide), he.liveR⟩ stRb
+      .step ⟨memDR_of 0xa3af70#64 he.pcR (by decide), he.liveR⟩ stRb
       (.step ⟨memDR_of 0x1f000e0#64 rfl (by decide), he.liveR⟩ stRe0
       (.step ⟨memDR_of 0x1f000e4#64 rfl (by decide), he.liveR⟩ stRe4
       (.step ⟨memDR_of 0x1f000e8#64 rfl (by decide), he.liveR⟩ stRe8

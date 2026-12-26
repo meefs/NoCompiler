@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bind actual original and patched QuantLib 1.45.0 ELF binaries into
 benchmarks/optimization/quantlib/lean/QuantLib/Code.lean as `NoCompiler.Code`
-slices and audit byte-level `SameOutside` across the full 39.6 MB shared library.
+slices and audit byte-level `SameOutside` across the full 39.2 MB shared library.
 
 Usage:
   python3 bind.py <orig.so> <opt_dir>
@@ -88,8 +88,8 @@ def main() -> None:
     for site in manifest["jump_sites"]:
         foff = vaddr_to_off(orig_loads, site["src"])
         allowed_orig_offs.update(range(foff, foff + 4))
-    # Sobol in-place edits (12 bytes at 0x1a24c48 + 4 bytes at 0x1a24d4c)
-    for va, sz in [(0x1a24c48, 12), (0x1a24d4c, 4)]:
+    # Sobol in-place edits (12 bytes at 0x9fe69c + 4 bytes at 0x9fe7a0)
+    for va, sz in [(0x9fe69c, 12), (0x9fe7a0, 4)]:
         foff = vaddr_to_off(orig_loads, va)
         allowed_orig_offs.update(range(foff, foff + sz))
 
@@ -113,62 +113,62 @@ def main() -> None:
     blocks = []
 
     # 1. Sobol (in-place)
-    blocks.append(fmt_code("sobolOrigCode", 0x1a24c48, read_words(orig_bytes, orig_loads, 0x1a24c48, 0x1a24d50),
+    blocks.append(fmt_code("sobolOrigCode", 0x9fe69c, read_words(orig_bytes, orig_loads, 0x9fe69c, 0x9fe7a4),
                            "Original `SobolRsg::nextInt32Sequence` trailing-ones region"))
-    blocks.append(fmt_code("sobolOptCode", 0x1a24c48, read_words(patched_bytes, patched_loads, 0x1a24c48, 0x1a24d50),
+    blocks.append(fmt_code("sobolOptCode", 0x9fe69c, read_words(patched_bytes, patched_loads, 0x9fe69c, 0x9fe7a4),
                            "Patched `SobolRsg::nextInt32Sequence` branchless `mvn; rbit; b; clz` region"))
 
     # 2. PathIndependentCache<double>::get
-    blocks.append(fmt_code("cacheOrigCode", 0x16c56a8, read_words(orig_bytes, orig_loads, 0x16c56a8, 0x16c575c),
+    blocks.append(fmt_code("cacheOrigCode", 0xd2d598, read_words(orig_bytes, orig_loads, 0xd2d598, 0xd2d64c),
                            "Original `PathIndependentCache<double>::get` fast path"))
-    blocks.append(fmt_code("cacheHookCode", 0x16c56a8, read_words(patched_bytes, patched_loads, 0x16c56a8, 0x16c575c),
+    blocks.append(fmt_code("cacheHookCode", 0xd2d598, read_words(patched_bytes, patched_loads, 0xd2d598, 0xd2d64c),
                            "Patched `PathIndependentCache<double>::get` entry hook + untouched body"))
     s, e = sym_ranges["nc_cache_get"]
     blocks.append(fmt_code("cacheOptCode", s, read_words(patched_bytes, patched_loads, s, e),
                            "Placed `nc_cache_get` shrink-wrapped kernel"))
 
     # 3. TripleBandLinearOp::mult
-    blocks.append(fmt_code("tbMultOrigCode", 0x19e32f4, read_words(orig_bytes, orig_loads, 0x19e32f4, 0x19e3330),
+    blocks.append(fmt_code("tbMultOrigCode", 0xa3af70, read_words(orig_bytes, orig_loads, 0xa3af70, 0xa3afac),
                            "Original `TripleBandLinearOp::mult` loop"))
-    blocks.append(fmt_code("tbMultHookCode", 0x19e32f4, read_words(patched_bytes, patched_loads, 0x19e32f4, 0x19e3330),
+    blocks.append(fmt_code("tbMultHookCode", 0xa3af70, read_words(patched_bytes, patched_loads, 0xa3af70, 0xa3afac),
                            "Patched `TripleBandLinearOp::mult` hook + untouched fallback loop"))
     s, e = sym_ranges["nc_tb_mult"]
     blocks.append(fmt_code("tbMultOptCode", s, read_words(patched_bytes, patched_loads, s, e),
                            "Placed `nc_tb_mult` 2-way NEON kernel"))
 
     # 4. TripleBandLinearOp::apply
-    blocks.append(fmt_code("tbApplyOrigCode", 0x19ef468, read_words(orig_bytes, orig_loads, 0x19ef468, 0x19ef4cc),
+    blocks.append(fmt_code("tbApplyOrigCode", 0xa3b4b0, read_words(orig_bytes, orig_loads, 0xa3b4b0, 0xa3b514),
                            "Original `TripleBandLinearOp::apply` main loop"))
-    blocks.append(fmt_code("tbApplyHookCode", 0x19ef468, read_words(patched_bytes, patched_loads, 0x19ef468, 0x19ef4cc),
+    blocks.append(fmt_code("tbApplyHookCode", 0xa3b4b0, read_words(patched_bytes, patched_loads, 0xa3b4b0, 0xa3b514),
                            "Patched `TripleBandLinearOp::apply` hook + untouched fallback loop"))
     s, e = sym_ranges["nc_tb_apply"]
     blocks.append(fmt_code("tbApplyOptCode", s, read_words(patched_bytes, patched_loads, s, e),
                            "Placed `nc_tb_apply` 2-way NEON kernel"))
 
     # 5. NinePointLinearOp::apply
-    blocks.append(fmt_code("npApplyOrigCode", 0x19eb1c8, read_words(orig_bytes, orig_loads, 0x19eb1c8, 0x19eb26c),
+    blocks.append(fmt_code("npApplyOrigCode", 0xa35b3c, read_words(orig_bytes, orig_loads, 0xa35b3c, 0xa35be0),
                            "Original `NinePointLinearOp::apply` pre-loop load + scalar loop"))
-    blocks.append(fmt_code("npApplyHookCode", 0x19eb1c8, read_words(patched_bytes, patched_loads, 0x19eb1c8, 0x19eb26c),
+    blocks.append(fmt_code("npApplyHookCode", 0xa35b3c, read_words(patched_bytes, patched_loads, 0xa35b3c, 0xa35be0),
                            "Patched `NinePointLinearOp::apply` pre-loop hook + untouched fallback loop"))
     s, e = sym_ranges["nc_np_apply"]
     blocks.append(fmt_code("npApplyOptCode", s, read_words(patched_bytes, patched_loads, s, e),
                            "Placed `nc_np_apply` 2-way NEON kernel"))
 
     # 6. TripleBandLinearOp::solve_splitting (direct)
-    blocks.append(fmt_code("solveDirectOrigCode", 0x19e6e5c, read_words(orig_bytes, orig_loads, 0x19e6e5c, 0x19e6f4c),
+    blocks.append(fmt_code("solveDirectOrigCode", 0xa3bc84, read_words(orig_bytes, orig_loads, 0xa3bc84, 0xa3bd74),
                            "Original `TripleBandLinearOp::solve_splitting` direct loop"))
-    blocks.append(fmt_code("solveDirectHookCode", 0x19e6e5c, read_words(patched_bytes, patched_loads, 0x19e6e5c, 0x19e6f4c),
+    blocks.append(fmt_code("solveDirectHookCode", 0xa3bc84, read_words(patched_bytes, patched_loads, 0xa3bc84, 0xa3bd74),
                            "Patched `TripleBandLinearOp::solve_splitting` direct hook + untouched fallback loop"))
     s, e = sym_ranges["nc_solve_direct"]
     blocks.append(fmt_code("solveDirectOptCode", s, read_words(patched_bytes, patched_loads, s, e),
                            "Placed `nc_solve_direct` 4-way Thomas kernel"))
 
     # 7. TripleBandLinearOp::solve_splitting (indirect)
-    blocks.append(fmt_code("solveIndirectOrigCode", 0x19e6b40, read_words(orig_bytes, orig_loads, 0x19e6b40, 0x19e6c3c),
+    blocks.append(fmt_code("solveIndirectOrigCode", 0xa3b968, read_words(orig_bytes, orig_loads, 0xa3b968, 0xa3ba64),
                            "Original `TripleBandLinearOp::solve_splitting` indirect loop"))
-    blocks.append(fmt_code("solveIndirectTailCode", 0x19e6f38, read_words(orig_bytes, orig_loads, 0x19e6f38, 0x19e6f4c),
-                           "Shared final back-sub tail (`0x19e6f38..0x19e6f4c`) for indirect solver"))
-    blocks.append(fmt_code("solveIndirectHookCode", 0x19e6b40, read_words(patched_bytes, patched_loads, 0x19e6b40, 0x19e6c3c),
+    blocks.append(fmt_code("solveIndirectTailCode", 0xa3bd60, read_words(orig_bytes, orig_loads, 0xa3bd60, 0xa3bd74),
+                           "Shared final back-sub tail (`0xa3bd60..0xa3bd74`) for indirect solver"))
+    blocks.append(fmt_code("solveIndirectHookCode", 0xa3b968, read_words(patched_bytes, patched_loads, 0xa3b968, 0xa3ba64),
                            "Patched `TripleBandLinearOp::solve_splitting` indirect hook + untouched fallback loop"))
     s, e = sym_ranges["nc_solve_indirect"]
     blocks.append(fmt_code("solveIndirectOptCode", s, read_words(patched_bytes, patched_loads, s, e),
