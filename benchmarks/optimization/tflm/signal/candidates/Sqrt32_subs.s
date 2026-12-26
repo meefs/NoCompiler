@@ -44,5 +44,5 @@ Sqrt32:
     cinc w0, w9, ne
     ldp x29, x30, [sp], #32
 .LSqrt32_88:
-    ret 
+    ret
     .size Sqrt32, .-Sqrt32
