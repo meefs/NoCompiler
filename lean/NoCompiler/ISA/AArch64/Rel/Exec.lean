@@ -527,6 +527,16 @@ def fpRd (σ : Side) (r : BitVec 5) : Tm := rdL σ r.toNat 64 0
 /-- The data-processing (1 source) opcodes covered: `fabs`, `fneg`, `fsqrt`. -/
 def fp1Op (opc : Nat) : Bool := opc = 1 || opc = 2 || opc = 3
 
+/-- A square root compared with itself (\`fsqrt d, m; fcmp d, d\`): its operand \`m\`. Its V (unordered)
+    is \`m\`'s \`lt\` against \`0\` (\`FP.fpSqrt32_nan\`), so the NaN check after an inlined \`sqrtf\`
+    follows from the operand's sign test before it. -/
+def sqrtArg (dbl : Bool) (a b : Tm) : Option Tm :=
+  if a == b then
+    match a with
+    | .uf k m (.lit 0) (.lit 0) => if k = fpK 3 dbl 3 then some m else none
+    | _ => none
+  else none
+
 def fpStep (σ : Side) : Arm64.Instr → Option Side
   | .simdFaddpScalar sz rn rd =>
     let e := if sz then 64 else 32
@@ -568,7 +578,10 @@ def fpStep (σ : Side) : Arm64.Instr → Option Side
         let sig := if opc2.getLsbD 4 then 1 else 0
         let b := if opc2.getLsbD 3 then .lit 0 else fpRd σ rm
         let fl := fun j => Tm.br .bne (.uf (fpK 6 dbl (sig + 2 * j)) (fpRd σ rn) b (.lit 0)) (.lit 0)
-        some (setFl σ (fl 0) (fl 1) (fl 2) (fl 3) (fl 4) (fl 5) (fl 6))
+        let v := match sqrtArg dbl (fpRd σ rn) b with
+          | some m => Tm.br .bne (.uf (fpK 6 dbl (sig + 2 * 4)) m (.lit 0) (.lit 0)) (.lit 0)
+          | none => fl 3
+        some (setFl σ (fl 0) (fl 1) (fl 2) v (fl 4) (fl 5) (fl 6))
       else none
     | none => none
   | .fpCondSelect ftype rm cond rn rd =>
