@@ -350,6 +350,8 @@ body > section { position: relative; padding: 72px var(--gut); border-bottom: 1p
 .flow-lane-current h3, .flow-agent { color: var(--spot); }
 .flow-output { border-color: var(--spot); font-weight: 700; }
 .flow-output svg { color: var(--spot); }
+.flow-proof { color: var(--spot); text-align: center; font-size: 15px; line-height: 1.3; text-wrap: balance; }
+.flow-proof svg { display: block; width: 80px; height: 26px; margin: 0 auto 5px; }
 .hub-gains { margin-top: 26px; }
 .hub-gains-title { color: var(--ink); font-size: 15px; line-height: 1.4; }
 .hub-gains ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding: 0; list-style: none; }
@@ -560,7 +562,15 @@ body > footer { padding: 22px var(--gut); }
           <p class="flow-action"><span class="flow-arrow" aria-hidden="true">↓</span><span>Compile</span></p>
           <p class="flow-node"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-binary"></use></svg>Binary</p>
           <p class="flow-action flow-agent"><span class="flow-arrow" aria-hidden="true">↓</span><span><svg aria-hidden="true" focusable="false"><use href="#flow-icon-ai-agent"></use></svg>AI agent edits</span></p>
-          <p class="flow-node flow-output"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-binary"></use></svg>Optimized binary</p>
+          <div>
+            <p class="flow-node flow-output"><svg aria-hidden="true" focusable="false"><use href="#flow-icon-binary"></use></svg>Optimized binary</p>
+            <p class="flow-proof">
+              <svg viewBox="0 0 80 26" aria-hidden="true" focusable="false">
+                <path d="M8 0v12a12 12 0 0 0 12 12h40a12 12 0 0 0 12-12V2m-5 6 5-6 5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              Correctness verified in Lean 4
+            </p>
+          </div>
         </div>
       </div>
       <div class="hub-gains">
@@ -598,6 +608,7 @@ body > footer { padding: 22px var(--gut); }
 
 <section id="verification">
   <h2 id="three-steps" class="section-title" data-dots>Three Steps to Make Your Software <em>Blazingly Fast</em></h2>
+  <p class="section-sub">NoCompiler fits into your existing workflow without requiring changes to your source code, programming language, compiler, CI/CD pipeline, or infrastructure.</p>
   <ol class="vf-steps" role="list">
     <li>
       <h3><span>STEP 01</span>Compile as usual</h3>
