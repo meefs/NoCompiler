@@ -26,7 +26,8 @@ NoCompiler is a typed assembly framework that enables AI agents to directly edit
 |---|:---:|:---:|:---:|
 | Typed assembly | ✅ | ✅ | ✅ |
 | Memory safety verification | ✅ | ✅ | ✅ |
-| Functional equivalence verification | ✅ | ✅ | ✅ (partial: finished runs) |
+| Functional equivalence verification | ✅ | ✅ | ✅ |
+| Approximate equivalence verification | - | ✅ | - |
 | Compilation from C/C++ | ✅ | ✅ | ✅ |
 | Compilation from Rust | ✅ | ✅ | ✅ |
 
